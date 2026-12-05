@@ -56,6 +56,8 @@ class MainActivity : Activity() {
     private var padVolume = 0.45f
     private var reverbLevel = 0f
     private var delayLevel = 0f
+    private var reverbEnabled = false
+    private var delayEnabled = false
     private var selectedDrumKit = 0
     private var drumPresetLibraryVisible = false
     private data class DrumKitChoice(val name: String, val program: Int, val description: String)
@@ -144,7 +146,7 @@ class MainActivity : Activity() {
                     NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     NativeSynth.gain(0.55f)
                     NativeSynth.setPad(padEnabled, padVolume)
-                    NativeSynth.setEffects(reverbLevel, delayLevel)
+                    NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     if (selectedOutputDeviceId > 0) {
                         status("Áudio preparado · tentando ${selectedOutputLabel()}", true)
                     } else {
@@ -611,6 +613,30 @@ class MainActivity : Activity() {
         }
         panel.addView(padSwitch, LinearLayout.LayoutParams(-1, dp(46)))
 
+        val reverbSwitch = Switch(this).apply {
+            text = "REVERB · LIGAR / DESLIGAR"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            isChecked = reverbEnabled
+            setOnCheckedChangeListener { _, checked ->
+                reverbEnabled = checked
+                if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            }
+        }
+        panel.addView(reverbSwitch, LinearLayout.LayoutParams(-1, dp(44)))
+
+        val delaySwitch = Switch(this).apply {
+            text = "DELAY · LIGAR / DESLIGAR"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            isChecked = delayEnabled
+            setOnCheckedChangeListener { _, checked ->
+                delayEnabled = checked
+                if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            }
+        }
+        panel.addView(delaySwitch, LinearLayout.LayoutParams(-1, dp(44)))
+
         fun addControl(title: String, initial: Float, onChange: (Float) -> Unit) {
             val header = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -645,11 +671,11 @@ class MainActivity : Activity() {
         }
         addControl("REVERB · AMBIÊNCIA", reverbLevel) { amount ->
             reverbLevel = amount
-            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel)
+            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
         }
         addControl("DELAY · REPETIÇÃO", delayLevel) { amount ->
             delayLevel = amount
-            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel)
+            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
         }
 
         AlertDialog.Builder(this)
