@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     private lateinit var knobsButton: TextView
     private lateinit var editPadsButton: TextView
     private var masterVolumeSeek: SeekBar? = null
+    private var padLayerSwitch: Switch? = null
+    private var reverbSwitchControl: Switch? = null
+    private var delaySwitchControl: Switch? = null
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
@@ -693,6 +696,188 @@ class MainActivity : Activity() {
         renderGrid()
     }
 
+    private fun setMasterLevel(level: Float) {
+        masterLevel = level.coerceIn(0f, 1.5f)
+        if (ready) NativeSynth.gain(masterLevel)
+        val progress = (masterLevel / 1.5f * 100f).toInt()
+        masterVolumeSeek?.let { if (it.progress != progress) it.progress = progress }
+    }
+
+    private fun setPadVolume(level: Float) {
+        padVolume = level.coerceIn(0f, 1f)
+        if (ready) NativeSynth.setPad(padEnabled, padVolume)
+    }
+
+    private fun setPadEnabled(enabled: Boolean) {
+        padEnabled = enabled
+        if (ready) NativeSynth.setPad(padEnabled, padVolume)
+        padLayerSwitch?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+    }
+
+    private fun syncEffects() {
+        if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+    }
+
+    private fun setReverbLevel(level: Float) {
+        reverbLevel = level.coerceIn(0f, 1f)
+        syncEffects()
+    }
+
+    private fun setDelayLevel(level: Float) {
+        delayLevel = level.coerceIn(0f, 1f)
+        syncEffects()
+    }
+
+    private fun setReverbEnabled(enabled: Boolean) {
+        reverbEnabled = enabled
+        syncEffects()
+        reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+    }
+
+    private fun setDelayEnabled(enabled: Boolean) {
+        delayEnabled = enabled
+        syncEffects()
+        delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+    }
+
+    private fun loadKnobSettings() {
+        for (index in 0 until 8) {
+            val savedTarget = knobPreferences.getString("k${index + 1}_target", null)
+            if (savedTarget != null && knobTargets.contains(savedTarget))
+                knobTargets[index] = savedTarget
+            val cc = knobPreferences.getInt("k${index + 1}_cc", -1)
+            val channel = knobPreferences.getInt("k${index + 1}_channel", -1)
+            if (cc in 0..127 && channel in 0..15) {
+                knobBindings[index] = KnobBinding(channel, cc)
+            }
+        }
+    }
+
+    private fun saveKnobTarget(index: Int, target: String) {
+        if (index !in 0 until 8 || target !in knobTargetsTargetChoices()) return
+        knobTargets[index] = target
+        knobPreferences.edit().putString("k${index + 1}_target", target).apply()
+    }
+
+    private fun knobTargetsTargetChoices(): List<String> =
+        listOf("MASTER", "DELAY", "REVERB", "PAD_VOLUME",
+            "REVERB_TOGGLE", "DELAY_TOGGLE", "PAD_TOGGLE", "NONE")
+
+    private fun showKnobMappingDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        content.addView(label(
+            "Escolha a função de cada knob. Depois toque em APRENDER e gire somente o knob indicado no controlador MIDI.",
+            10, muted, false
+        ).apply { setPadding(0, 0, 0, dp(10)) })
+
+        for (index in 0 until 8) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(label("K${index + 1}", 12, Color.WHITE, true),
+                LinearLayout.LayoutParams(dp(30), dp(42)))
+            val spinner = Spinner(this)
+            spinner.adapter = ArrayAdapter(
+                this, android.R.layout.simple_spinner_item, knobTargetLabels
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            val selectedTarget = knobTargetsTargetChoices().indexOf(knobTargets[index]).coerceAtLeast(0)
+            spinner.setSelection(selectedTarget)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val target = knobTargetsTargetChoices().getOrNull(position) ?: "NONE"
+                    saveKnobTarget(index, target)
+                }
+            }
+            row.addView(spinner, LinearLayout.LayoutParams(0, dp(44), 1f))
+            val learnButton = tile("APRENDER", 9).apply {
+                background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 9)
+                setPadding(dp(5), dp(4), dp(5), dp(4))
+                setOnClickListener {
+                    pendingKnobLearn = index
+                    knobTargetStatus[index]?.text = "Gire K${index + 1} agora..."
+                    Toast.makeText(this@MainActivity,
+                        "Gire apenas o knob K${index + 1} no seu controlador",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+            row.addView(learnButton, LinearLayout.LayoutParams(dp(82), dp(36)).apply {
+                leftMargin = dp(5)
+            })
+            content.addView(row)
+            val binding = knobBindings[index]
+            val bindingText = if (binding == null) "MIDI não aprendido" else
+                "Canal ${binding.channel + 1} · CC ${binding.controller}"
+            val statusView = label(bindingText, 9, muted, false).apply {
+                setPadding(dp(32), 0, 0, dp(5))
+            }
+            knobTargetStatus[index] = statusView
+            content.addView(statusView)
+            content.addView(View(this).apply {
+                setBackgroundColor(Color.parseColor("#28313D"))
+            }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+                bottomMargin = dp(5)
+            })
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("CONTROLES MIDI · K1–K8")
+            .setView(scroll)
+            .setPositiveButton("FECHAR", null)
+            .show()
+    }
+
+    private fun handleMidiControlChange(channel: Int, controller: Int, value: Int): Boolean {
+        if (controller !in 0..127 || value !in 0..127 || channel !in 0..15) return false
+        val learning = pendingKnobLearn
+        if (learning in 0 until 8) {
+            val binding = KnobBinding(channel, controller)
+            knobBindings[learning] = binding
+            knobPreferences.edit()
+                .putInt("k${learning + 1}_cc", controller)
+                .putInt("k${learning + 1}_channel", channel)
+                .putString("k${learning + 1}_target", knobTargets[learning])
+                .apply()
+            pendingKnobLearn = -1
+            applyKnobValue(learning, value)
+            ui.post {
+                knobTargetStatus[learning]?.text =
+                    "Aprendido · Canal ${channel + 1} · CC ${controller}"
+                Toast.makeText(this, "K${learning + 1} aprendido com sucesso", Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
+
+        val mappedIndex = knobBindings.indexOfFirst {
+            it != null && it.channel == channel && it.controller == controller
+        }
+        if (mappedIndex < 0) return false
+        applyKnobValue(mappedIndex, value)
+        return true
+    }
+
+    private fun applyKnobValue(index: Int, midiValue: Int) {
+        if (index !in 0 until 8) return
+        val amount = midiValue.coerceIn(0, 127) / 127f
+        when (knobTargets[index]) {
+            "MASTER" -> setMasterLevel(amount * 1.5f)
+            "DELAY" -> setDelayLevel(amount)
+            "REVERB" -> setReverbLevel(amount)
+            "PAD_VOLUME" -> setPadVolume(amount)
+            "REVERB_TOGGLE" -> setReverbEnabled(midiValue >= 64)
+            "DELAY_TOGGLE" -> setDelayEnabled(midiValue >= 64)
+            "PAD_TOGGLE" -> setPadEnabled(midiValue >= 64)
+        }
+    }
+
     private fun showPadEffectsDialog() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -705,10 +890,10 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             isChecked = padEnabled
             setOnCheckedChangeListener { _, checked ->
-                padEnabled = checked
-                if (ready) NativeSynth.setPad(padEnabled, padVolume)
+                setPadEnabled(checked)
             }
         }
+        padLayerSwitch = padSwitch
         panel.addView(padSwitch, LinearLayout.LayoutParams(-1, dp(46)))
 
         val reverbSwitch = Switch(this).apply {
@@ -717,10 +902,10 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             isChecked = reverbEnabled
             setOnCheckedChangeListener { _, checked ->
-                reverbEnabled = checked
-                if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+                setReverbEnabled(checked)
             }
         }
+        reverbSwitchControl = reverbSwitch
         panel.addView(reverbSwitch, LinearLayout.LayoutParams(-1, dp(44)))
 
         val delaySwitch = Switch(this).apply {
@@ -729,10 +914,10 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             isChecked = delayEnabled
             setOnCheckedChangeListener { _, checked ->
-                delayEnabled = checked
-                if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+                setDelayEnabled(checked)
             }
         }
+        delaySwitchControl = delaySwitch
         panel.addView(delaySwitch, LinearLayout.LayoutParams(-1, dp(44)))
 
         fun addControl(title: String, initial: Float, onChange: (Float) -> Unit) {
@@ -764,16 +949,13 @@ class MainActivity : Activity() {
         }
 
         addControl("VOLUME DO PAD", padVolume) { amount ->
-            padVolume = amount
-            if (ready) NativeSynth.setPad(padEnabled, padVolume)
+            setPadVolume(amount)
         }
         addControl("REVERB · AMBIÊNCIA", reverbLevel) { amount ->
-            reverbLevel = amount
-            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            setReverbLevel(amount)
         }
         addControl("DELAY · REPETIÇÃO", delayLevel) { amount ->
-            delayLevel = amount
-            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            setDelayLevel(amount)
         }
 
         AlertDialog.Builder(this)
