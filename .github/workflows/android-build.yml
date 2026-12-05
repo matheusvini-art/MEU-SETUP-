@@ -1,0 +1,58 @@
+name: Build KeysWorship2 APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Reassemble Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f KeysWorship2.zip.part-00
+          test -f KeysWorship2.zip.part-01
+          cat KeysWorship2.zip.part-00 KeysWorship2.zip.part-01 > "$RUNNER_TEMP/KeysWorship2.zip"
+          unzip -q "$RUNNER_TEMP/KeysWorship2.zip" -d .
+          test -f KeysWorship2/app/build.gradle.kts
+          test -f KeysWorship2/settings.gradle.kts
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build components
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        run: |
+          cd KeysWorship2
+          gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeysWorship2-debug-apk
+          path: KeysWorship2/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
