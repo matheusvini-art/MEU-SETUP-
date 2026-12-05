@@ -396,7 +396,7 @@ class MainActivity : Activity() {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            addView(sidebar, ScrollView.LayoutParams(-1, -2))
+            addView(sidebar)
         }
         root.addView(sidebarScroll, LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT))
 
