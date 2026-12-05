@@ -149,8 +149,6 @@ static bool openStream() {
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
-    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
     const int32_t preferredDevice = g_outputDeviceId.load(std::memory_order_acquire);
     if (preferredDevice > 0) AAudioStreamBuilder_setDeviceId(builder, preferredDevice);
     AAudioStreamBuilder_setChannelCount(builder, 2);
