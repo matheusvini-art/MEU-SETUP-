@@ -968,18 +968,43 @@ class MainActivity : Activity() {
             Toast.makeText(this, "O áudio ainda está carregando", Toast.LENGTH_SHORT).show()
             return
         }
-        val options = mutableListOf("IMPORTAR ÁUDIO DO APARELHO", "RENOMEAR PAD")
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions.add("ESCOLHER SOM DO KIT (BUMBO, CAIXA...)") { choosePadKitSound(index) }
+        actions.add("IMPORTAR ÁUDIO DO APARELHO") { requestPadAudio(index) }
+        actions.add("RENOMEAR PAD") { renameDrumPad(index) }
         if (customPadSamples.containsKey(index)) {
-            options.add("REMOVER SOM IMPORTADO")
+            actions.add("REMOVER SAMPLE E VOLTAR AO KIT") { removeCustomPad(index) }
         }
         AlertDialog.Builder(this)
             .setTitle("PAD ${index + 1} · ${drumPadTitle(index)}")
-            .setItems(options.toTypedArray()) { _, selected ->
-                when (selected) {
-                    0 -> requestPadAudio(index)
-                    1 -> renameDrumPad(index)
-                    2 -> removeCustomPad(index)
-                }
+            .setItems(actions.map { it.first }.toTypedArray()) { _, selected ->
+                actions.getOrNull(selected)?.second?.invoke()
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun choosePadKitSound(index: Int) {
+        val choices = drumPads.map { "${it.name} · nota MIDI ${it.note}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("QUAL SOM O PAD ${index + 1} VAI TOCAR?")
+            .setItems(choices) { _, selected ->
+                val chosen = drumPads[selected]
+                val previous = customPadSamples.remove(index)
+                NativeSynth.clearCustomPad(index)
+                previous?.let { File(it.path).delete() }
+                customPadLabels.remove(index)
+                customPadNotes[index] = chosen.note
+                padPreferences.edit()
+                    .remove("pad_${index}_path")
+                    .remove("pad_${index}_title")
+                    .remove("pad_${index}_label")
+                    .putInt("pad_${index}_note", chosen.note)
+                    .apply()
+                renderGrid()
+                Toast.makeText(this,
+                    "Pad ${index + 1} configurado como ${chosen.name}",
+                    Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("CANCELAR", null)
             .show()
@@ -1046,18 +1071,22 @@ class MainActivity : Activity() {
         NativeSynth.clearCustomPad(index)
         previous?.let { File(it.path).delete() }
         customPadLabels.remove(index)
+        customPadNotes.remove(index)
         padPreferences.edit()
             .remove("pad_${index}_path")
             .remove("pad_${index}_title")
             .remove("pad_${index}_label")
+            .remove("pad_${index}_note")
             .apply()
         renderGrid()
-        Toast.makeText(this, "Pad ${index + 1} voltou ao som do kit", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Pad ${index + 1} voltou ao som original do kit", Toast.LENGTH_SHORT).show()
     }
 
     private fun restoreSavedPadSamples() {
         val saved = mutableListOf<Triple<Int, String, String>>()
         for (index in 0 until 16) {
+            val savedNote = padPreferences.getInt("pad_${index}_note", -1)
+            if (savedNote in 0..127) customPadNotes[index] = savedNote
             val path = padPreferences.getString("pad_${index}_path", null)
             val title = padPreferences.getString("pad_${index}_title", null)
             val label = padPreferences.getString("pad_${index}_label", null)
