@@ -128,6 +128,19 @@ class MainActivity : Activity() {
     private val customPadSamples = mutableMapOf<Int, CustomPad>()
     private val customPadLabels = mutableMapOf<Int, String>()
     private val customPadNotes = mutableMapOf<Int, Int>()
+    private val customPadColors = mutableMapOf<Int, Int>()
+    private val padColorPalette = listOf(
+        "AZUL" to 0xFF3D7BFF.toInt(),
+        "CIANO" to 0xFF16B8C8.toInt(),
+        "ROXO" to 0xFF9164F7.toInt(),
+        "ROSA" to 0xFFE45B9A.toInt(),
+        "CORAL" to 0xFFFF6B5E.toInt(),
+        "LARANJA" to 0xFFF39A38.toInt(),
+        "AMARELO" to 0xFFE0B83F.toInt(),
+        "VERDE" to 0xFF38B889.toInt(),
+        "MENTA" to 0xFF57CDB0.toInt(),
+        "VIOLETA" to 0xFFB06BE8.toInt()
+    )
     private val padImportTokens = IntArray(16)
     private var pendingPadPickerIndex = -1
     private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
@@ -145,21 +158,21 @@ class MainActivity : Activity() {
     @Volatile private var pendingKnobLearn = -1
     private val drumPads = listOf(
         DrumPad("BUMBO", 36, 0xFF3D7BFF.toInt()),
-        DrumPad("CAIXA", 38, 0xFFFF9F43.toInt()),
-        DrumPad("ARO", 37, 0xFFFF9F43.toInt()),
-        DrumPad("CLAP", 39, 0xFFFF9F43.toInt()),
-        DrumPad("CHIMBAL FECHADO", 42, 0xFF3FD0C0.toInt()),
-        DrumPad("CHIMBAL ABERTO", 46, 0xFF3FD0C0.toInt()),
-        DrumPad("CRASH", 49, 0xFFB074FF.toInt()),
-        DrumPad("RIDE", 51, 0xFFB074FF.toInt()),
-        DrumPad("TOM BAIXO", 43, 0xFFFF6FA8.toInt()),
-        DrumPad("TOM MÉDIO", 47, 0xFFFF6FA8.toInt()),
-        DrumPad("TOM ALTO", 50, 0xFFFF6FA8.toInt()),
-        DrumPad("PERCUSSÃO", 54, 0xFF9BD65B.toInt()),
-        DrumPad("COWBELL", 56, 0xFF9BD65B.toInt()),
-        DrumPad("TAMBORIM", 70, 0xFF9BD65B.toInt()),
-        DrumPad("BELL", 53, 0xFF9BD65B.toInt()),
-        DrumPad("SHAKER", 82, 0xFF9BD65B.toInt())
+        DrumPad("CAIXA", 38, 0xFFF39A38.toInt()),
+        DrumPad("ARO", 37, 0xFFE45B9A.toInt()),
+        DrumPad("CLAP", 39, 0xFF9164F7.toInt()),
+        DrumPad("CHIMBAL FECHADO", 42, 0xFF16B8C8.toInt()),
+        DrumPad("CHIMBAL ABERTO", 46, 0xFF38B889.toInt()),
+        DrumPad("CRASH", 49, 0xFFE0B83F.toInt()),
+        DrumPad("RIDE", 51, 0xFF7D8CFF.toInt()),
+        DrumPad("TOM BAIXO", 43, 0xFFFF6B5E.toInt()),
+        DrumPad("TOM MÉDIO", 47, 0xFF00A99D.toInt()),
+        DrumPad("TOM ALTO", 50, 0xFFB06BE8.toInt()),
+        DrumPad("PERCUSSÃO", 54, 0xFFE45B9A.toInt()),
+        DrumPad("COWBELL", 56, 0xFF73B5FF.toInt()),
+        DrumPad("TAMBORIM", 70, 0xFF57CDB0.toInt()),
+        DrumPad("BELL", 53, 0xFFCF9B37.toInt()),
+        DrumPad("SHAKER", 82, 0xFF9B87F5.toInt())
     )
 
     private val REQUEST_PAD_AUDIO = 4107
@@ -171,6 +184,27 @@ class MainActivity : Activity() {
             setColor(fill)
             cornerRadius = dp(r).toFloat()
             if (strokeW > 0) setStroke(dp(strokeW), stroke)
+        }
+
+    private fun shadeColor(color: Int, factor: Float): Int = Color.rgb(
+        (Color.red(color) * factor).toInt().coerceIn(0, 255),
+        (Color.green(color) * factor).toInt().coerceIn(0, 255),
+        (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+    )
+
+    private fun padColor(index: Int): Int =
+        customPadColors[index] ?: drumPads[index].color
+
+    private fun padBackground(color: Int, editing: Boolean): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(shadeColor(color, 1.18f), shadeColor(color, 0.62f))
+        ).apply {
+            cornerRadius = dp(17).toFloat()
+            setStroke(
+                dp(if (editing) 2 else 1),
+                if (editing) Color.WHITE else shadeColor(color, 1.35f)
+            )
         }
 
     override fun onCreate(s: Bundle?) {
@@ -349,7 +383,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(bg)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
         // Painel lateral: conexão, áudio e controles.
@@ -358,7 +392,13 @@ class MainActivity : Activity() {
             background = rounded(Color.parseColor("#151B24"), 0, 0, 22)
             setPadding(dp(16), dp(15), dp(16), dp(14))
         }
-        root.addView(sidebar, LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT))
+        val sidebarScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(sidebar, ScrollView.LayoutParams(-1, -2))
+        }
+        root.addView(sidebarScroll, LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT))
 
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -523,7 +563,7 @@ class MainActivity : Activity() {
         })
 
         val actionSpacer = View(this)
-        sidebar.addView(actionSpacer, LinearLayout.LayoutParams(-1, 0, 1f))
+        sidebar.addView(actionSpacer, LinearLayout.LayoutParams(-1, dp(12)))
         recordButton = tile("●  GRAVAR WAV", 12).apply {
             background = rounded(Color.parseColor("#24543D"), 0, 0, 12)
         }
@@ -552,11 +592,11 @@ class MainActivity : Activity() {
 
         val mainPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#151B24"), 0, 0, 22)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(Color.parseColor("#151B24"), Color.parseColor("#263445"), 1, 22)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         root.addView(mainPanel, LinearLayout.LayoutParams(0, -1, 1f).apply {
-            leftMargin = dp(12)
+            leftMargin = dp(10)
         })
 
         val gridHeader = LinearLayout(this).apply {
@@ -643,18 +683,19 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "Preset ${kit.name} carregado", Toast.LENGTH_SHORT).show()
                     }
                 } else if (drumMode) {
-                    val pad = drumPads[idx]
-                    val padSource = if (customPadSamples.containsKey(idx)) "SAMPLE" else "KIT"
-                    val actionLabel = if (drumEditMode) "TOQUE PARA EDITAR" else "TOQUE PARA TOCAR"
-                    t = tile(String.format(Locale.getDefault(), "%02d\n%s\n%s · %s",
-                        idx + 1, drumPadTitle(idx), padSource, actionLabel), 9).apply {
-                        background = rounded(
-                            if (drumEditMode) Color.parseColor("#26384A") else Color.parseColor("#202936"),
-                            if (drumEditMode) Color.parseColor("#3D7BFF") else pad.color,
-                            if (drumEditMode) 2 else 1, 15
-                        )
+                    val padSource = if (customPadSamples.containsKey(idx)) "SAMPLE" else "KIT GM"
+                    t = tile(String.format(Locale.getDefault(), "%02d\n%s\n%s",
+                        idx + 1, drumPadTitle(idx), padSource), 10).apply {
+                        background = padBackground(padColor(idx), drumEditMode)
                         setTextColor(Color.WHITE)
-                        setPadding(dp(4), dp(4), dp(4), dp(4))
+                        setPadding(dp(7), dp(7), dp(7), dp(7))
+                        gravity = Gravity.CENTER
+                        maxLines = 3
+                        includeFontPadding = false
+                        letterSpacing = 0.035f
+                        setLineSpacing(dp(3).toFloat(), 1.05f)
+                        setShadowLayer(2.5f, 0f, dp(1).toFloat(), Color.parseColor("#66000000"))
+                        elevation = dp(3).toFloat()
                     }
                     t.setOnClickListener {
                         if (!ready) return@setOnClickListener
@@ -676,7 +717,7 @@ class MainActivity : Activity() {
                     t.setOnClickListener { if (ready) choose(idx) }
                 }
                 line.addView(t, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                    setMargins(dp(5), dp(5), dp(5), dp(5))
+                    setMargins(dp(7), dp(7), dp(7), dp(7))
                 })
             }
         }
@@ -1232,6 +1273,7 @@ class MainActivity : Activity() {
         actions.add("ESCOLHER SOM DO KIT (BUMBO, CAIXA...)" to { choosePadKitSound(index) })
         actions.add("IMPORTAR ÁUDIO DO APARELHO" to { requestPadAudio(index) })
         actions.add("RENOMEAR PAD" to { renameDrumPad(index) })
+        actions.add("PERSONALIZAR COR DO PAD" to { showPadColorPicker(index) })
         if (customPadSamples.containsKey(index)) {
             actions.add("REMOVER SAMPLE E VOLTAR AO KIT" to { removeCustomPad(index) })
         }
@@ -1242,6 +1284,75 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("CANCELAR", null)
             .show()
+    }
+
+    private fun showPadColorPicker(index: Int) {
+        lateinit var dialog: AlertDialog
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        panel.addView(label(
+            "Escolha uma cor para identificar este pad. A escolha fica salva no aparelho.",
+            11, muted, false
+        ).apply { setPadding(dp(2), 0, dp(2), dp(10)) })
+
+        for (rowItems in padColorPalette.chunked(4)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            for ((name, color) in rowItems) {
+                val selected = padColor(index) == color
+                val chip = TextView(this).apply {
+                    text = "●\n$name"
+                    textSize = 10f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    includeFontPadding = false
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(shadeColor(color, 1.15f), shadeColor(color, 0.68f))
+                    ).apply {
+                        cornerRadius = dp(11).toFloat()
+                        setStroke(dp(if (selected) 3 else 1),
+                            if (selected) Color.WHITE else shadeColor(color, 1.25f))
+                    }
+                    setOnClickListener {
+                        customPadColors[index] = color
+                        padPreferences.edit().putInt("pad_${index}_color", color).apply()
+                        renderGrid()
+                        dialog.dismiss()
+                    }
+                }
+                row.addView(chip, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+            panel.addView(row)
+        }
+
+        val reset = tile("USAR COR ORIGINAL", 10).apply {
+            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#526174"), 1, 10)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener {
+                customPadColors.remove(index)
+                padPreferences.edit().remove("pad_${index}_color").apply()
+                renderGrid()
+                dialog.dismiss()
+            }
+        }
+        panel.addView(reset, LinearLayout.LayoutParams(-1, dp(40)).apply {
+            topMargin = dp(8)
+        })
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("COR DO PAD ${index + 1}")
+            .setView(panel)
+            .setNegativeButton("FECHAR", null)
+            .create()
+        dialog.show()
     }
 
     private fun choosePadKitSound(index: Int) {
@@ -1345,6 +1456,8 @@ class MainActivity : Activity() {
     private fun restoreSavedPadSamples() {
         val saved = mutableListOf<Triple<Int, String, String>>()
         for (index in 0 until 16) {
+            val savedColor = padPreferences.getInt("pad_${index}_color", 0)
+            if (savedColor != 0) customPadColors[index] = savedColor
             val savedNote = padPreferences.getInt("pad_${index}_note", -1)
             if (savedNote in 0..127) customPadNotes[index] = savedNote
             val path = padPreferences.getString("pad_${index}_path", null)
