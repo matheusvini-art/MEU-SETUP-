@@ -240,7 +240,7 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
-        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
+        selectedOutputDeviceId = -1
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -375,13 +375,6 @@ class MainActivity : Activity() {
             selectedOutputDeviceId = -1
             if (ready) NativeSynth.setOutputDevice(-1)
             status("Saída externa desconectada · usando saída padrão do Android", true)
-        } else if (selectedOutputDeviceId < 0) {
-            val candidate = preferredKeyboardOutputId()
-            if (candidate != null) {
-                selectedOutputDeviceId = candidate
-                if (ready) NativeSynth.setOutputDevice(candidate)
-                status("Saída USB detectada · ${selectedOutputLabel()}", true)
-            }
         }
         updateOutputButton()
     }
