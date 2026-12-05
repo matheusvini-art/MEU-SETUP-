@@ -168,7 +168,6 @@ class MainActivity : Activity() {
         val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .filter {
                 it.type != AudioDeviceInfo.TYPE_UNKNOWN &&
-                it.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
                 it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
             }
             .distinctBy { it.id }
@@ -179,6 +178,7 @@ class MainActivity : Activity() {
                     AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                     AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> 1
                     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 2
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 3
                     else -> 3
                 }
             }.thenBy { it.productName.toString() })
@@ -190,12 +190,13 @@ class MainActivity : Activity() {
             val isKeyboard = product.contains("SMK", true) ||
                 product.contains("M-VAVE", true) || product.contains("M VAVE", true)
             val label = when (device.type) {
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do celular"
                 AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone do celular (com microfone)$suffix"
                 AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone do celular$suffix"
                 AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Saída analógica$suffix"
-                AudioDeviceInfo.TYPE_USB_HEADSET -> if (isKeyboard) "P10 do teclado$suffix" else "Fone USB$suffix"
+                AudioDeviceInfo.TYPE_USB_HEADSET -> if (isKeyboard) "Áudio do teclado · fone/P10$suffix" else "Saída de áudio USB$suffix"
                 AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY ->
-                    if (isKeyboard) "P10 do teclado$suffix" else "Saída de áudio USB$suffix"
+                    if (isKeyboard) "Áudio do teclado · fone/P10$suffix" else "Saída de áudio USB$suffix"
                 AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO ->
                     "Fone / caixa Bluetooth$suffix"
                 else -> "Saída de áudio$suffix"
@@ -206,20 +207,17 @@ class MainActivity : Activity() {
     }
 
     private fun preferredKeyboardOutputId(): Int? {
-        val keyboard = outputChoices.firstOrNull {
-            it.deviceId > 0 && it.label.startsWith("P10 do teclado")
-        }
-        if (keyboard != null) return keyboard.deviceId
+        // Prioridade principal: saída de áudio USB do teclado/interface.
         return outputChoices.firstOrNull {
             it.deviceId > 0 && (
-                it.label.startsWith("Saída de áudio USB") ||
-                it.label.startsWith("Fone USB")
+                it.label.startsWith("Áudio do teclado") ||
+                it.label.startsWith("Saída de áudio USB")
             )
         }?.deviceId
     }
 
     private fun selectedOutputLabel(): String =
-        if (selectedOutputDeviceId < 0) "Aguardar USB · celular silenciado"
+        if (selectedOutputDeviceId < 0) "Áudio do teclado · aguardando USB"
         else outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
             ?: "Saída externa"
 
@@ -250,16 +248,16 @@ class MainActivity : Activity() {
         outputChoices = queryOutputChoices()
         val labels = outputChoices.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Escolher saída (alto-falante do celular desativado)")
+            .setTitle("Escolher saída de áudio")
             .setItems(labels) { _, which ->
                 val choice = outputChoices[which]
                 selectedOutputDeviceId = choice.deviceId
                 if (ready) NativeSynth.setOutputDevice(choice.deviceId)
                 updateOutputButton()
                 if (choice.deviceId < 0) {
-                    status("Aguardando saída externa · celular silenciado", false)
+                    status("Áudio do teclado aguardando conexão USB", false)
                 } else {
-                    status("Tentando saída · ${choice.label}", true)
+                    status("Saída selecionada · ${choice.label}", true)
                 }
             }
             .setNegativeButton("Fechar", null)
