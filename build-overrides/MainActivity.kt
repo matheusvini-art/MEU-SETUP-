@@ -114,8 +114,10 @@ class MainActivity : Activity() {
     private var openDev: MidiDevice? = null
     private var openPort: MidiOutputPort? = null
     private var midiLedInputPort: MidiInputPort? = null
+    private var midiLedDevice: MidiDevice? = null
     private var midiLedInputPortCount = 0
     private var midiLedOutputPortCount = 0
+    private var midiLedPortLabel = "porta RGB ainda não selecionada"
     private var midiConnectionDetails = "Nenhum controlador MIDI conectado"
     private val midiLedQueue = java.util.ArrayDeque<ByteArray>()
     private var midiLedSending = false
@@ -2307,23 +2309,31 @@ class MainActivity : Activity() {
                 return@openDevice
             }
             var ledInput: MidiInputPort? = null
-            for (portNumber in 0 until deviceInfo.inputPortCount) {
-                ledInput = device.openInputPort(portNumber)
-                if (ledInput != null) break
+            var ledInputName = ""
+            val inputPorts = deviceInfo.ports
+                .filter { it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT }
+                .sortedByDescending { it.name.contains("private", ignoreCase = true) }
+            for (portInfo in inputPorts) {
+                ledInput = device.openInputPort(portInfo.portNumber)
+                if (ledInput != null) {
+                    ledInputName = portInfo.name.ifBlank { "entrada ${portInfo.portNumber + 1}" }
+                    break
+                }
             }
             try {
                 port.connect(receiver)
                 openDev = device
                 openPort = port
                 midiLedInputPort = ledInput
+                midiLedPortLabel = ledInputName.ifBlank { "nenhuma porta de entrada aberta" }
                 midiLedInputPortCount = deviceInfo.inputPortCount
                 midiLedOutputPortCount = deviceInfo.outputPortCount
                 openId = deviceInfo.id
                 openingId = -1
                 openName = deviceInfo.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI"
-                midiConnectionDetails =
-                    "${openName} · portas de entrada: ${midiLedInputPortCount} · portas de saída: ${midiLedOutputPortCount}"
+                updateMidiConnectionDetails(deviceInfo)
                 status(openName + " conectado · aguardando notas", true)
+                connectPrivateSmkRgbPort(deviceInfo.id)
                 if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false) &&
                     supportsSmkPhysicalRgb()) {
                     applySavedSmkPadColors()
@@ -2340,12 +2350,88 @@ class MainActivity : Activity() {
     }
 
 
+
+    private fun isSmkName(name: String): Boolean =
+        name.lowercase(Locale.US).filter { it.isLetterOrDigit() }.contains("smk37")
+
+    private fun updateMidiConnectionDetails(info: MidiDeviceInfo) {
+        val portSummary = info.ports.joinToString(" · ") { portInfo ->
+            val direction = if (portInfo.type == MidiDeviceInfo.PortInfo.TYPE_INPUT) "IN" else "OUT"
+            val portName = portInfo.name.ifBlank { "MIDI" }
+            "$direction ${portInfo.portNumber + 1}: $portName"
+        }
+        midiConnectionDetails =
+            "${openName} · ${portSummary.ifBlank { "sem nomes de porta" }} · RGB: $midiLedPortLabel"
+    }
+
+    /**
+     * Alguns drivers expõem a porta de controle como um segundo dispositivo "SMK-37 Pro-Private".
+     * Procura essa porta separadamente, sem substituir a saída MIDI que recebe as notas do teclado.
+     */
+    private fun connectPrivateSmkRgbPort(mainDeviceId: Int) {
+        val manager = midi ?: return
+        val candidates = manager.devices.filter { candidate ->
+            candidate.id != mainDeviceId && candidate.inputPortCount > 0 &&
+                isSmkName(candidate.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "")
+        }
+        val target = candidates.firstOrNull { candidate ->
+            val name = candidate.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
+            name.contains("private", ignoreCase = true) ||
+                candidate.ports.any {
+                    it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT &&
+                        it.name.contains("private", ignoreCase = true)
+                }
+        } ?: return
+
+        manager.openDevice(target, { device ->
+            if (device == null || openId < 0) {
+                device?.close()
+                return@openDevice
+            }
+            val inputPorts = target.ports
+                .filter { it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT }
+                .sortedByDescending { it.name.contains("private", ignoreCase = true) }
+            var newInput: MidiInputPort? = null
+            var newLabel = ""
+            for (portInfo in inputPorts) {
+                newInput = device.openInputPort(portInfo.portNumber)
+                if (newInput != null) {
+                    newLabel = portInfo.name.ifBlank { "entrada privada ${portInfo.portNumber + 1}" }
+                    break
+                }
+            }
+            if (newInput == null) {
+                device.close()
+                return@openDevice
+            }
+            try {
+                if (midiLedDevice != null) {
+                    midiLedInputPort?.close()
+                    midiLedDevice?.close()
+                } else {
+                    midiLedInputPort?.close()
+                }
+                midiLedDevice = device
+                midiLedInputPort = newInput
+                midiLedPortLabel = "${newLabel} · Private"
+                midiLedInputPortCount = target.inputPortCount
+                midiLedOutputPortCount = target.outputPortCount
+                midiConnectionDetails =
+                    "${openName} · porta RGB separada: ${midiLedPortLabel} · ${midiLedInputPortCount} entrada(s)"
+                if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+                    applySavedSmkPadColors()
+                }
+            } catch (_: Exception) {
+                try { newInput.close() } catch (_: Exception) { }
+                device.close()
+            }
+        }, ui)
+    }
+
     // RGB pads do SMK-37 Pro stock v15: writes SysEx reversos para os campos RGB do preset.
     // O envio é opcional, confirmado pelo usuário e não grava as cores após desligar o teclado.
-    private fun isSmk37DeviceConnected(): Boolean {
-        val compactName = openName.lowercase(Locale.US).filter { it.isLetterOrDigit() }
-        return openId >= 0 && compactName.contains("smk37")
-    }
+    private fun isSmk37DeviceConnected(): Boolean =
+        openId >= 0 && isSmkName(openName)
 
     private fun supportsSmkPhysicalRgb(): Boolean =
         isSmk37DeviceConnected() && midiLedInputPort != null
@@ -2387,24 +2473,28 @@ class MainActivity : Activity() {
             enqueueSmkPadColor(index, color)
             Toast.makeText(this, "Cor enviada para o pad físico ${index + 1}.", Toast.LENGTH_SHORT).show()
         }
+        confirmSmkRgbAndRun(applyColor)
+    }
+
+    private fun confirmSmkRgbAndRun(onConfirmed: () -> Unit) {
         if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
-            applyColor()
-        } else {
-            AlertDialog.Builder(this)
-                .setTitle("COMPATIBILIDADE RGB DO SMK-37")
-                .setMessage(
-                    "O envio RGB por SysEx foi verificado em um SMK-37 Pro com firmware original v15 via USB. " +
-                    "Não é uma função oficial documentada e outros modelos ou versões de firmware podem não responder. " +
-                    "As cores são temporárias e podem voltar ao padrão quando o teclado for desligado. " +
-                    "Deseja tentar mesmo assim?"
-                )
-                .setNegativeButton("CANCELAR", null)
-                .setPositiveButton("TESTAR RGB") { _, _ ->
-                    midiLedPreferences.edit().putBoolean("rgb_protocol_confirmed", true).apply()
-                    applyColor()
-                }
-                .show()
+            onConfirmed()
+            return
         }
+        AlertDialog.Builder(this)
+            .setTitle("COMPATIBILIDADE RGB DO SMK-37")
+            .setMessage(
+                "O envio RGB por SysEx foi verificado em um SMK-37 Pro com firmware original v15 via USB. " +
+                "Não é uma função oficial documentada e outros modelos ou versões de firmware podem não responder. " +
+                "As cores são temporárias e podem voltar ao padrão quando o teclado for desligado. " +
+                "Deseja tentar mesmo assim?"
+            )
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("TESTAR RGB") { _, _ ->
+                midiLedPreferences.edit().putBoolean("rgb_protocol_confirmed", true).apply()
+                onConfirmed()
+            }
+            .show()
     }
 
     private fun showSmkPhysicalColorsDialog() {
@@ -2472,8 +2562,9 @@ class MainActivity : Activity() {
         val refresh = tile("REENVIAR CORES SALVAS AO TECLADO", 9).apply {
             background = rounded(Color.parseColor("#202D3D"), 0, 0, 10)
             setOnClickListener {
-                if (supportsSmkPhysicalRgb()) applySavedSmkPadColors()
-                else requestPhysicalPadColor(0, smkHardwarePadColor(0))
+                confirmSmkRgbAndRun {
+                    if (supportsSmkPhysicalRgb()) applySavedSmkPadColors()
+                }
             }
         }
         panel.addView(refresh, LinearLayout.LayoutParams(-1, dp(38)).apply {
@@ -2539,12 +2630,11 @@ class MainActivity : Activity() {
                 for (index in 0 until 16) {
                     midiLedPreferences.edit().putInt("physical_pad_${index}_color", color).apply()
                 }
-                if (supportsSmkPhysicalRgb() &&
-                    midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
-                    applySavedSmkPadColors()
-                    Toast.makeText(this, "Enviando cor para os 16 pads físicos...", Toast.LENGTH_LONG).show()
-                } else {
-                    requestPhysicalPadColor(0, color)
+                confirmSmkRgbAndRun {
+                    if (supportsSmkPhysicalRgb()) {
+                        applySavedSmkPadColors()
+                        Toast.makeText(this, "Enviando cor para os 16 pads físicos...", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             .setNegativeButton("CANCELAR", null)
@@ -2637,8 +2727,11 @@ class MainActivity : Activity() {
         midiLedQueue.clear()
         midiLedSending = false
         midiLedInputPort = null
+        try { midiLedDevice?.close() } catch (_: Exception) { }
+        midiLedDevice = null
         midiLedInputPortCount = 0
         midiLedOutputPortCount = 0
+        midiLedPortLabel = "porta RGB ainda não selecionada"
         midiConnectionDetails = "Nenhum controlador MIDI conectado"
         openPort = null
         openDev = null
