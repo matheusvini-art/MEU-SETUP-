@@ -202,7 +202,7 @@ class MainActivity : Activity() {
             br.addView(t, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
         }
         left.addView(br)
-        markBurst(br, 1)
+        markBurst(br, 0)
 
         left.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
         val test = tile("TESTAR ÁUDIO", 14)
