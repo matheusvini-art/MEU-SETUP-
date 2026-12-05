@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <chrono>
+#include <unistd.h>
 
 extern "C" {
 struct fluid_settings_t; struct fluid_synth_t;
@@ -49,13 +51,23 @@ static fluid_synth_t* g_syn = nullptr;
 static int g_sf[2] = {-1, -1};
 static AAudioStream* g_stream = nullptr;
 static int32_t g_rate = 0, g_burst = 0;
-static std::atomic<int32_t> g_outputDeviceId{0}; // Alto-falante escolhido pelo Android.
+static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = saída do celular silenciada até escolher saída externa.
 static std::atomic<int32_t> g_activeDeviceId{0};
+static std::atomic<bool> g_outputMuted{true};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
 static std::atomic<int> g_bursts{1};
 static std::mutex g_mx;
 // Alocado antes do início do áudio. O callback não aloca memória.
 static std::vector<float> g_floatBuffer;
+
+// Gravador WAV: o callback só copia amostras para uma fila fixa; a escrita em disco
+// acontece nesta thread separada para preservar o buffer mínimo de áudio.
+static constexpr uint64_t REC_RING_SAMPLES = 1ULL << 22; // 8 MiB, cerca de 43 s em 48 kHz estéreo.
+static std::vector<int16_t> g_recRing;
+static std::atomic<uint64_t> g_recWrite{0}, g_recRead{0}, g_recDropped{0};
+static std::atomic<bool> g_recActive{false};
+static std::mutex g_recControlMutex;
+static std::thread g_recWriter;
 
 static void push(Ev e) {
     while (g_lock.test_and_set(std::memory_order_acquire)) {}
@@ -98,13 +110,125 @@ static void drainEvents() {
     g_head.store(h, std::memory_order_release);
 }
 
+static void recordFloatSamples(const float* samples, int32_t frames) {
+    if (!samples || frames <= 0 || !g_recActive.load(std::memory_order_acquire)) return;
+    const uint64_t count = static_cast<uint64_t>(frames) * 2;
+    const uint64_t write = g_recWrite.load(std::memory_order_relaxed);
+    const uint64_t read = g_recRead.load(std::memory_order_acquire);
+    if (g_recRing.size() != REC_RING_SAMPLES || count > REC_RING_SAMPLES - (write - read)) {
+        g_recDropped.fetch_add(count, std::memory_order_relaxed);
+        return;
+    }
+    const uint64_t mask = REC_RING_SAMPLES - 1;
+    for (uint64_t i = 0; i < count; ++i) {
+        const float sample = std::max(-1.0f, std::min(1.0f, samples[i]));
+        g_recRing[static_cast<size_t>((write + i) & mask)] =
+            static_cast<int16_t>(lrintf(sample * 32767.0f));
+    }
+    g_recWrite.store(write + count, std::memory_order_release);
+}
+
+static void putLe16(FILE* file, uint16_t value) {
+    const uint8_t bytes[2] = {
+        static_cast<uint8_t>(value & 0xFF),
+        static_cast<uint8_t>((value >> 8) & 0xFF)
+    };
+    fwrite(bytes, 1, sizeof(bytes), file);
+}
+
+static void putLe32(FILE* file, uint32_t value) {
+    const uint8_t bytes[4] = {
+        static_cast<uint8_t>(value & 0xFF),
+        static_cast<uint8_t>((value >> 8) & 0xFF),
+        static_cast<uint8_t>((value >> 16) & 0xFF),
+        static_cast<uint8_t>((value >> 24) & 0xFF)
+    };
+    fwrite(bytes, 1, sizeof(bytes), file);
+}
+
+static void writeWavHeader(FILE* file, int sampleRate, uint64_t sampleCount) {
+    const uint64_t rawBytes = sampleCount * sizeof(int16_t);
+    const uint32_t dataBytes = static_cast<uint32_t>(
+        std::min<uint64_t>(rawBytes, 0xFFFFFFFFULL - 36ULL)
+    );
+    fseek(file, 0, SEEK_SET);
+    fwrite("RIFF", 1, 4, file);
+    putLe32(file, 36 + dataBytes);
+    fwrite("WAVE", 1, 4, file);
+    fwrite("fmt ", 1, 4, file);
+    putLe32(file, 16);
+    putLe16(file, 1); // PCM
+    putLe16(file, 2); // estéreo
+    putLe32(file, static_cast<uint32_t>(sampleRate));
+    putLe32(file, static_cast<uint32_t>(sampleRate * 2 * sizeof(int16_t)));
+    putLe16(file, 2 * sizeof(int16_t));
+    putLe16(file, 16);
+    fwrite("data", 1, 4, file);
+    putLe32(file, dataBytes);
+    fseek(file, 0, SEEK_END);
+}
+
+static void recordingWriterLoop(FILE* file, int sampleRate) {
+    uint8_t blankHeader[44] = {};
+    if (fwrite(blankHeader, 1, sizeof(blankHeader), file) != sizeof(blankHeader)) {
+        g_recActive.store(false, std::memory_order_release);
+        fclose(file);
+        return;
+    }
+
+    int16_t chunk[8192];
+    uint64_t samplesWritten = 0;
+    const uint64_t mask = REC_RING_SAMPLES - 1;
+    while (g_recActive.load(std::memory_order_acquire) ||
+           g_recRead.load(std::memory_order_relaxed) < g_recWrite.load(std::memory_order_acquire)) {
+        const uint64_t read = g_recRead.load(std::memory_order_relaxed);
+        const uint64_t write = g_recWrite.load(std::memory_order_acquire);
+        const uint64_t available = write - read;
+        if (available == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+        const uint64_t count = std::min<uint64_t>(available, sizeof(chunk) / sizeof(chunk[0]));
+        for (uint64_t i = 0; i < count; ++i) {
+            chunk[i] = g_recRing[static_cast<size_t>((read + i) & mask)];
+        }
+        const size_t written = fwrite(chunk, sizeof(int16_t), static_cast<size_t>(count), file);
+        samplesWritten += written;
+        g_recRead.store(read + count, std::memory_order_release);
+        if (written != count) {
+            g_recDropped.fetch_add(count - written, std::memory_order_relaxed);
+            g_recActive.store(false, std::memory_order_release);
+            break;
+        }
+    }
+
+    writeWavHeader(file, sampleRate, samplesWritten);
+    fflush(file);
+    fclose(file);
+}
+
+static uint64_t stopRecordingInternal() {
+    std::thread writer;
+    {
+        std::lock_guard<std::mutex> lock(g_recControlMutex);
+        g_recActive.store(false, std::memory_order_release);
+        if (g_recWriter.joinable()) writer = std::move(g_recWriter);
+    }
+    if (writer.joinable()) writer.join();
+    return g_recDropped.load(std::memory_order_acquire);
+}
+
 static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, int32_t frames) {
     if (!g_syn || !audio || frames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
     drainEvents();
 
     if (g_format == AAUDIO_FORMAT_PCM_FLOAT) {
         const int rc = fluid_synth_write_float(g_syn, frames, audio, 0, 2, audio, 1, 2);
-        if (rc != 0) memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+        if (rc == 0) recordFloatSamples(static_cast<const float*>(audio), frames);
+        else memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+        if (g_outputMuted.load(std::memory_order_acquire)) {
+            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+        }
     } else if (g_format == AAUDIO_FORMAT_PCM_I16) {
         auto* out = static_cast<int16_t*>(audio);
         const int capacity = static_cast<int>(g_floatBuffer.size() / 2);
@@ -121,12 +245,16 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
                 memset(out + static_cast<size_t>(offset) * 2, 0,
                        static_cast<size_t>(count) * 2 * sizeof(int16_t));
             } else {
+                recordFloatSamples(g_floatBuffer.data(), count);
                 for (int i = 0; i < count * 2; ++i) {
                     const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
                     out[static_cast<size_t>(offset) * 2 + i] = static_cast<int16_t>(lrintf(sample * 32767.0f));
                 }
             }
             offset += count;
+        }
+        if (g_outputMuted.load(std::memory_order_acquire)) {
+            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
         }
     } else {
         memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
@@ -144,20 +272,17 @@ static void closeStream() {
 
 static void onError(AAudioStream*, void*, aaudio_result_t err);
 
-static bool openStream() {
+static bool openStreamForDevice(int32_t deviceId) {
     AAudioStreamBuilder* builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    const int32_t preferredDevice = g_outputDeviceId.load(std::memory_order_acquire);
-    if (preferredDevice > 0) AAudioStreamBuilder_setDeviceId(builder, preferredDevice);
+    if (deviceId > 0) AAudioStreamBuilder_setDeviceId(builder, deviceId);
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
     AAudioStreamBuilder_setErrorCallback(builder, onError, nullptr);
     if (g_rate > 0) AAudioStreamBuilder_setSampleRate(builder, g_rate);
 
-    // Tenta float e, se o aparelho não aceitar, usa PCM 16-bit.
-    // Cada formato tenta compartilhado e exclusivo para ampliar a compatibilidade.
     const aaudio_format_t formats[] = { AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_FORMAT_PCM_I16 };
     const aaudio_sharing_mode_t modes[] = { AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_SHARING_MODE_SHARED };
     aaudio_result_t result = AAUDIO_ERROR_UNAVAILABLE;
@@ -176,22 +301,45 @@ static bool openStream() {
     }
     AAudioStreamBuilder_delete(builder);
     if (!g_stream) {
-        LOGE("Não foi possível abrir saída AAudio: %d", result);
+        LOGE("Não foi possível abrir saída AAudio para dispositivo %d: %d", deviceId, result);
         return false;
     }
 
     g_rate = AAudioStream_getSampleRate(g_stream);
     g_burst = AAudioStream_getFramesPerBurst(g_stream);
     g_activeDeviceId = AAudioStream_getDeviceId(g_stream);
-    if (preferredDevice > 0 && g_activeDeviceId.load() != preferredDevice) {
-        LOGE("AAudio não confirmou alto-falante solicitado. Pedido=%d, ativo=%d", preferredDevice, g_activeDeviceId.load());
-    }
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(g_stream);
     const int32_t safeFrames = std::max<int32_t>(2048, capacity > 0 ? capacity : g_burst * 8);
     g_floatBuffer.resize(static_cast<size_t>(safeFrames) * 2);
     AAudioStream_setBufferSizeInFrames(g_stream, g_burst * g_bursts.load());
     LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, destino pedido=%d, destino ativo=%d",
-        g_rate, static_cast<int>(g_format), g_burst, capacity, preferredDevice, g_activeDeviceId.load());
+        g_rate, static_cast<int>(g_format), g_burst, capacity, deviceId, g_activeDeviceId.load());
+    return true;
+}
+
+static bool openStream() {
+    const int32_t preferredDevice = g_outputDeviceId.load(std::memory_order_acquire);
+    g_outputMuted.store(true, std::memory_order_release);
+
+    if (preferredDevice > 0) {
+        if (!openStreamForDevice(preferredDevice)) {
+            LOGE("Saída externa indisponível (%d); abrindo fluxo silencioso para manter o sintetizador e a gravação", preferredDevice);
+            if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) return false;
+            g_outputMuted.store(true, std::memory_order_release);
+            return true;
+        }
+        const bool matched = g_activeDeviceId.load(std::memory_order_acquire) == preferredDevice;
+        g_outputMuted.store(!matched, std::memory_order_release);
+        if (!matched) {
+            LOGE("Saída pedida não foi confirmada. Pedido=%d ativo=%d. Alto-falante ficará silenciado.",
+                 preferredDevice, g_activeDeviceId.load());
+        }
+        return true;
+    }
+
+    if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) return false;
+    // -1 = aguardando saída externa (mudo); 0 = escolha automática do Android.
+    g_outputMuted.store(preferredDevice < 0, std::memory_order_release);
     return true;
 }
 
@@ -214,7 +362,7 @@ extern "C" {
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         JNIEnv* env, jobject, jstring gm, jstring kawai, jint outputDeviceId) {
     std::lock_guard<std::mutex> lock(g_mx);
-    g_outputDeviceId = outputDeviceId >= 0 ? outputDeviceId : 0;
+    g_outputDeviceId = outputDeviceId;
     if (g_syn && g_stream) return JNI_TRUE;
     if (!openStream()) return JNI_FALSE;
 
@@ -265,10 +413,11 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
-    if (deviceId < 0) return;
+    if (deviceId < -1) return;
     std::lock_guard<std::mutex> lock(g_mx);
     const int32_t previous = g_outputDeviceId.exchange(deviceId, std::memory_order_acq_rel);
     if (previous == deviceId || !g_syn || !g_stream) return;
+    g_outputMuted.store(true, std::memory_order_release);
     LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, deviceId);
     closeStream();
     if (openStream()) {
@@ -276,8 +425,61 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JN
         if (rc != AAUDIO_OK) {
             LOGE("Não foi possível reiniciar áudio no dispositivo %d: %d", deviceId, rc);
             closeStream();
+            g_outputMuted.store(true, std::memory_order_release);
         }
     }
+}
+
+JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeStartRecording(
+        JNIEnv*, jobject, jint fileDescriptor) {
+    if (fileDescriptor < 0 || !g_syn || !g_stream) {
+        if (fileDescriptor >= 0) close(fileDescriptor);
+        return JNI_FALSE;
+    }
+
+    std::lock_guard<std::mutex> lock(g_recControlMutex);
+    if (g_recActive.load(std::memory_order_acquire) || g_recWriter.joinable()) {
+        close(fileDescriptor);
+        return JNI_FALSE;
+    }
+
+    try {
+        if (g_recRing.size() != REC_RING_SAMPLES) {
+            g_recRing.resize(static_cast<size_t>(REC_RING_SAMPLES));
+        }
+    } catch (...) {
+        close(fileDescriptor);
+        return JNI_FALSE;
+    }
+
+    FILE* file = fdopen(fileDescriptor, "wb");
+    if (!file) {
+        close(fileDescriptor);
+        return JNI_FALSE;
+    }
+
+    g_recWrite.store(0, std::memory_order_release);
+    g_recRead.store(0, std::memory_order_release);
+    g_recDropped.store(0, std::memory_order_release);
+    g_recActive.store(true, std::memory_order_release);
+    try {
+        const int sampleRate = g_rate > 0 ? g_rate : 48000;
+        g_recWriter = std::thread(recordingWriterLoop, file, sampleRate);
+    } catch (...) {
+        g_recActive.store(false, std::memory_order_release);
+        fclose(file);
+        return JNI_FALSE;
+    }
+    LOG("Gravação WAV iniciada: %d Hz, estéreo PCM 16-bit", g_rate);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jlong JNICALL Java_com_keysworship_NativeSynth_nativeStopRecording(
+        JNIEnv*, jobject) {
+    const uint64_t dropped = stopRecordingInternal();
+    LOG("Gravação WAV finalizada; samples perdidos=%llu",
+        static_cast<unsigned long long>(dropped));
+    return static_cast<jlong>(dropped);
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*, jobject, jint n) {
@@ -286,20 +488,23 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*,
 }
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
-    char buffer[192] = "áudio parado";
+    char buffer[224] = "áudio parado";
     if (g_stream && g_rate > 0) {
         const int32_t size = AAudioStream_getBufferSizeInFrames(g_stream);
         const int32_t xruns = AAudioStream_getXRunCount(g_stream);
         const char* format = g_format == AAUDIO_FORMAT_PCM_FLOAT ? "FLOAT" :
                              (g_format == AAUDIO_FORMAT_PCM_I16 ? "PCM16" : "OUTRO");
-        snprintf(buffer, sizeof(buffer), "%d Hz · %s · saída %d/%d · buffer %.1f ms · falhas %d",
-                 g_rate, format, g_activeDeviceId.load(), g_outputDeviceId.load(),
-                 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns);
+        const char* route = g_outputMuted.load(std::memory_order_acquire) ? "MUDO" : "SAÍDA";
+        const char* rec = g_recActive.load(std::memory_order_acquire) ? " · REC" : "";
+        snprintf(buffer, sizeof(buffer), "%d Hz · %s · %s %d/%d · buffer %.1f ms · falhas %d%s",
+                 g_rate, format, route, g_activeDeviceId.load(), g_outputDeviceId.load(),
+                 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns, rec);
     }
     return env->NewStringUTF(buffer);
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobject) {
+    stopRecordingInternal();
     std::lock_guard<std::mutex> lock(g_mx);
     closeStream();
     if (g_syn) { delete_fluid_synth(g_syn); g_syn = nullptr; }
@@ -307,6 +512,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_sf[0] = g_sf[1] = -1;
     g_activeDeviceId = 0;
     g_floatBuffer.clear();
+    g_recRing.clear();
     g_head.store(0, std::memory_order_release);
     g_tail.store(0, std::memory_order_release);
 }
