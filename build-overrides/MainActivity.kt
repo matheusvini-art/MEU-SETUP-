@@ -440,19 +440,20 @@ class MainActivity : Activity() {
             letterSpacing = 0.10f
             setPadding(dp(2), dp(14), 0, 0)
         })
-        sidebar.addView(SeekBar(this).apply {
+        masterVolumeSeek = SeekBar(this).apply {
             max = 100
-            progress = 37
+            progress = (masterLevel / 1.5f * 100f).toInt()
             progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3D7BFF"))
             thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(b: SeekBar?, p: Int, u: Boolean) {
-                    if (ready) NativeSynth.gain(p / 100f * 1.5f)
+                    if (u) setMasterLevel(p / 100f * 1.5f)
                 }
                 override fun onStartTrackingTouch(b: SeekBar?) {}
                 override fun onStopTrackingTouch(b: SeekBar?) {}
             })
-        }, LinearLayout.LayoutParams(-1, dp(38)))
+        }
+        sidebar.addView(masterVolumeSeek, LinearLayout.LayoutParams(-1, dp(38)))
 
         sidebar.addView(label("BUFFER · LATÊNCIA", 9, muted, true).apply {
             letterSpacing = 0.10f
@@ -478,6 +479,14 @@ class MainActivity : Activity() {
         }
         sidebar.addView(effectsButton, LinearLayout.LayoutParams(-1, dp(40)).apply {
             topMargin = dp(9)
+        })
+
+        knobsButton = tile("CONFIGURAR KNOBS K1–K8", 10).apply {
+            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 12)
+            setOnClickListener { showKnobMappingDialog() }
+        }
+        sidebar.addView(knobsButton, LinearLayout.LayoutParams(-1, dp(40)).apply {
+            topMargin = dp(7)
         })
 
         val actionSpacer = View(this)
@@ -544,6 +553,20 @@ class MainActivity : Activity() {
             }
         }
         gridHeader.addView(drumKitButton)
+        editPadsButton = tile("EDITAR PADS", 9).apply {
+            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 9)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            isAllCaps = false
+            visibility = View.GONE
+            setOnClickListener {
+                drumEditMode = !drumEditMode
+                updateDrumLibraryHeader()
+                renderGrid()
+            }
+        }
+        gridHeader.addView(editPadsButton, LinearLayout.LayoutParams(-2, dp(36)).apply {
+            leftMargin = dp(6)
+        })
         mainPanel.addView(gridHeader)
 
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
