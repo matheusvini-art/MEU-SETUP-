@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <chrono>
+#include <new>
 #include <unistd.h>
 
 extern "C" {
@@ -38,7 +39,7 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KeysSynth", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KeysSynth", __VA_ARGS__)
 
-enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS };
+enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP };
 static constexpr int PAD_CHANNEL = 14;
 struct Ev { int t, ch, a, b; };
 
@@ -68,6 +69,17 @@ static size_t g_delayPos = 0;
 static std::vector<float> g_reverbBuffers[8];
 static size_t g_reverbPos[8] = {};
 static float g_reverbDamp[8] = {};
+
+struct CustomPadSample {
+    std::vector<float> mono;
+    int sampleRate = 48000;
+};
+static std::atomic<CustomPadSample*> g_customPadSamples[16] = {};
+static std::vector<CustomPadSample*> g_ownedCustomPadSamples;
+static std::mutex g_customPadMutex;
+// These playback cursors are only accessed by the AAudio callback thread.
+static bool g_customPadPlaying[16] = {};
+static double g_customPadPosition[16] = {};
 
 // Gravador WAV: o callback só copia amostras para uma fila fixa; a escrita em disco
 // acontece nesta thread separada para preservar o buffer mínimo de áudio.
@@ -162,6 +174,19 @@ static void apply(const Ev& e) {
             if (!delayEnabled || delay == 0) clearDelayBuffers();
             break;
         }
+        case EV_PAD_PLAY:
+            if (e.ch >= 0 && e.ch < 16 &&
+                g_customPadSamples[e.ch].load(std::memory_order_acquire)) {
+                g_customPadPosition[e.ch] = 0.0;
+                g_customPadPlaying[e.ch] = true;
+            }
+            break;
+        case EV_PAD_STOP:
+            if (e.ch >= 0 && e.ch < 16) {
+                g_customPadPlaying[e.ch] = false;
+                g_customPadPosition[e.ch] = 0.0;
+            }
+            break;
     }
 }
 
@@ -191,13 +216,46 @@ static bool prepareEffects() {
     }
 }
 
+static void processCustomPads(float* samples, int32_t frames) {
+    if (!samples || frames <= 0) return;
+    const int outputRate = g_rate > 0 ? g_rate : 48000;
+    for (int pad = 0; pad < 16; ++pad) {
+        if (!g_customPadPlaying[pad]) continue;
+        CustomPadSample* sound = g_customPadSamples[pad].load(std::memory_order_acquire);
+        if (!sound || sound->mono.empty() || sound->sampleRate <= 0) {
+            g_customPadPlaying[pad] = false;
+            continue;
+        }
+        double position = g_customPadPosition[pad];
+        const double step = static_cast<double>(sound->sampleRate) / outputRate;
+        const size_t count = sound->mono.size();
+        for (int frame = 0; frame < frames; ++frame) {
+            const size_t sourceIndex = static_cast<size_t>(position);
+            if (sourceIndex >= count) {
+                g_customPadPlaying[pad] = false;
+                position = 0.0;
+                break;
+            }
+            const float value = sound->mono[sourceIndex] * 0.72f;
+            samples[frame * 2] += value;
+            samples[frame * 2 + 1] += value;
+            position += step;
+        }
+        g_customPadPosition[pad] = position;
+    }
+}
+
 static void processEffects(float* samples, int32_t frames) {
     if (!samples || frames <= 0) return;
     const int reverbSetting = g_reverbEnabled.load(std::memory_order_acquire)
         ? g_reverbAmount.load(std::memory_order_acquire) : 0;
     const int delaySetting = g_delayEnabled.load(std::memory_order_acquire)
         ? g_delayAmount.load(std::memory_order_acquire) : 0;
-    if (reverbSetting == 0 && delaySetting == 0) return;
+    if (reverbSetting == 0 && delaySetting == 0) {
+        for (int i = 0; i < frames * 2; ++i)
+            samples[i] = std::max(-1.0f, std::min(1.0f, samples[i]));
+        return;
+    }
 
     const float reverbMix = reverbSetting / 1000.0f;
     const float delayMix = delaySetting / 1000.0f;
@@ -370,6 +428,7 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
     if (g_format == AAUDIO_FORMAT_PCM_FLOAT) {
         const int rc = fluid_synth_write_float(g_syn, frames, audio, 0, 2, audio, 1, 2);
         if (rc == 0) {
+            processCustomPads(static_cast<float*>(audio), frames);
             processEffects(static_cast<float*>(audio), frames);
             recordFloatSamples(static_cast<const float*>(audio), frames);
         }
@@ -393,6 +452,7 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
                 memset(out + static_cast<size_t>(offset) * 2, 0,
                        static_cast<size_t>(count) * 2 * sizeof(int16_t));
             } else {
+                processCustomPads(g_floatBuffer.data(), count);
                 processEffects(g_floatBuffer.data(), count);
                 recordFloatSamples(g_floatBuffer.data(), count);
                 for (int i = 0; i < count * 2; ++i) {
@@ -585,6 +645,46 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
     }
 }
 
+JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
+        JNIEnv* env, jobject, jint pad, jfloatArray data, jint sampleRate) {
+    if (pad < 0 || pad >= 16 || !data || sampleRate < 8000 || sampleRate > 192000)
+        return JNI_FALSE;
+    const jsize length = env->GetArrayLength(data);
+    if (length <= 0 || length > sampleRate * 10) return JNI_FALSE;
+
+    CustomPadSample* sample = new (std::nothrow) CustomPadSample();
+    if (!sample) return JNI_FALSE;
+    try {
+        sample->mono.resize(static_cast<size_t>(length));
+    } catch (...) {
+        delete sample;
+        return JNI_FALSE;
+    }
+    env->GetFloatArrayRegion(data, 0, length, sample->mono.data());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        delete sample;
+        return JNI_FALSE;
+    }
+    sample->sampleRate = sampleRate;
+    {
+        std::lock_guard<std::mutex> lock(g_customPadMutex);
+        g_ownedCustomPadSamples.push_back(sample);
+    }
+    g_customPadSamples[pad].store(sample, std::memory_order_release);
+    push(Ev{EV_PAD_STOP, pad, 0, 0});
+    LOG("Sample personalizado carregado no pad %d: %d frames a %d Hz",
+        pad + 1, length, sampleRate);
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeClearCustomPad(
+        JNIEnv*, jobject, jint pad) {
+    if (pad < 0 || pad >= 16) return;
+    g_customPadSamples[pad].store(nullptr, std::memory_order_release);
+    push(Ev{EV_PAD_STOP, pad, 0, 0});
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
     if (deviceId < -1) return;
     std::lock_guard<std::mutex> lock(g_mx);
@@ -694,6 +794,16 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_delayAmount.store(0, std::memory_order_release);
     g_reverbEnabled.store(false, std::memory_order_release);
     g_delayEnabled.store(false, std::memory_order_release);
+    for (int i = 0; i < 16; ++i) {
+        g_customPadSamples[i].store(nullptr, std::memory_order_release);
+        g_customPadPlaying[i] = false;
+        g_customPadPosition[i] = 0.0;
+    }
+    {
+        std::lock_guard<std::mutex> sampleLock(g_customPadMutex);
+        for (CustomPadSample* sample : g_ownedCustomPadSamples) delete sample;
+        g_ownedCustomPadSamples.clear();
+    }
     g_head.store(0, std::memory_order_release);
     g_tail.store(0, std::memory_order_release);
 }
