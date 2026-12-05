@@ -142,7 +142,7 @@ class MainActivity : Activity() {
                     ready = true
                     choose(selectedPreset)
                     NativeSynth.drumKit(drumKits[selectedDrumKit].program)
-                    NativeSynth.gain(0.8f)
+                    NativeSynth.gain(0.55f)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel)
                     if (selectedOutputDeviceId > 0) {
@@ -391,7 +391,7 @@ class MainActivity : Activity() {
         })
         sidebar.addView(SeekBar(this).apply {
             max = 100
-            progress = 53
+            progress = 37
             progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3D7BFF"))
             thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -419,7 +419,7 @@ class MainActivity : Activity() {
             })
         }
         sidebar.addView(bufferRow)
-        markBurst(bufferRow, 0)
+        markBurst(bufferRow, 1)
 
         effectsButton = tile("PAD + EFEITOS", 11).apply {
             background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 12)
