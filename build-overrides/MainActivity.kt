@@ -45,9 +45,23 @@ class MainActivity : Activity() {
     private lateinit var recordButton: TextView
     private lateinit var keyboardModeButton: TextView
     private lateinit var drumsModeButton: TextView
+    private lateinit var drumKitButton: TextView
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
+    private var selectedDrumKit = 0
+    private data class DrumKitChoice(val name: String, val program: Int, val description: String)
+    private val drumKits = listOf(
+        DrumKitChoice("STANDARD", 0, "Bateria acústica equilibrada"),
+        DrumKitChoice("ROOM", 8, "Bateria com ambiência de sala"),
+        DrumKitChoice("POWER", 16, "Bumbo e caixa mais fortes"),
+        DrumKitChoice("ELETRÔNICA", 24, "Timbres eletrônicos"),
+        DrumKitChoice("TRAP / 808", 25, "Timbres eletrônicos graves"),
+        DrumKitChoice("JAZZ", 32, "Kit suave de jazz"),
+        DrumKitChoice("BRUSH", 40, "Escovinhas e textura suave"),
+        DrumKitChoice("ORQUESTRA", 48, "Percussão orquestral"),
+        DrumKitChoice("SFX", 56, "Efeitos de percussão")
+    )
 
     private var midi: MidiManager? = null
     private var openDev: MidiDevice? = null
@@ -119,7 +133,7 @@ class MainActivity : Activity() {
                 if (ok) {
                     ready = true
                     choose(selectedPreset)
-                    NativeSynth.drumKit()
+                    NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     NativeSynth.gain(0.8f)
                     if (selectedOutputDeviceId > 0) {
                         status("Áudio preparado · tentando ${selectedOutputLabel()}", true)
@@ -445,10 +459,16 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, 0)
         })
         gridHeader.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
-        gridHeader.addView(label("16 SLOTS", 9, muted, true).apply {
+        drumKitButton = tile("KIT: ${drumKits[selectedDrumKit].name}", 9).apply {
             background = rounded(Color.parseColor("#202D3D"), 0, 0, 9)
             setPadding(dp(9), dp(6), dp(9), dp(6))
-        })
+            isAllCaps = false
+            setOnClickListener {
+                if (drumMode) showDrumKitPicker()
+                else Toast.makeText(this@MainActivity, "Entre no modo DRUM PADS para escolher a bateria", Toast.LENGTH_SHORT).show()
+            }
+        }
+        gridHeader.addView(drumKitButton)
         mainPanel.addView(gridHeader)
 
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -501,9 +521,27 @@ class MainActivity : Activity() {
         }
         if (ready) {
             NativeSynth.panic()
-            if (drums) NativeSynth.drumKit() else choose(selectedPreset)
+            if (drums) NativeSynth.drumKit(drumKits[selectedDrumKit].program) else choose(selectedPreset)
         }
         renderGrid()
+    }
+
+    private fun showDrumKitPicker() {
+        val names = drumKits.map { "${it.name}  ·  ${it.description}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("ESCOLHER KIT DE BATERIA")
+            .setSingleChoiceItems(names, selectedDrumKit) { dialog, which ->
+                selectedDrumKit = which
+                if (ready) {
+                    NativeSynth.panic()
+                    NativeSynth.drumKit(drumKits[which].program)
+                }
+                if (::drumKitButton.isInitialized) drumKitButton.text = "KIT: ${drumKits[which].name}"
+                dialog.dismiss()
+                Toast.makeText(this, "Kit ${drumKits[which].name} selecionado", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
     }
 
     private fun label(text: String, sp: Int, color: Int, bold: Boolean) = TextView(this).apply {
