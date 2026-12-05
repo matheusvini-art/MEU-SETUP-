@@ -986,24 +986,32 @@ class MainActivity : Activity() {
     }
 
     private fun restoreSavedPadSamples() {
+        val saved = mutableListOf<Triple<Int, String, String>>()
         for (index in 0 until 16) {
             val path = padPreferences.getString("pad_${index}_path", null)
             val title = padPreferences.getString("pad_${index}_title", null)
             val label = padPreferences.getString("pad_${index}_label", null)
             if (!label.isNullOrBlank()) customPadLabels[index] = label
-            if (path.isNullOrBlank() || title.isNullOrBlank() || !File(path).isFile) continue
-            val token = ++padImportTokens[index]
-            Thread {
+            if (!path.isNullOrBlank() && !title.isNullOrBlank() && File(path).isFile) {
+                saved.add(Triple(index, path, title))
+            }
+        }
+        if (saved.isEmpty()) return
+
+        // Decode one sample at a time so restoring a bank does not overload the audio thread.
+        Thread {
+            for ((index, path, title) in saved) {
                 val decoded = try { decodePadAudio(File(path)) } catch (_: Exception) { null }
-                ui.post {
-                    if (token != padImportTokens[index] || !ready) return@post
-                    if (decoded != null && NativeSynth.loadCustomPad(index, decoded.samples, decoded.sampleRate)) {
-                        customPadSamples[index] = CustomPad(title, path)
-                        if (::grid.isInitialized && drumMode) renderGrid()
+                if (decoded != null) {
+                    ui.post {
+                        if (ready && NativeSynth.loadCustomPad(index, decoded.samples, decoded.sampleRate)) {
+                            customPadSamples[index] = CustomPad(title, path)
+                            if (::grid.isInitialized && drumMode) renderGrid()
+                        }
                     }
                 }
-            }.start()
-        }
+            }
+        }.start()
     }
 
     private fun importPadAudio(index: Int, uri: Uri) {
@@ -1211,6 +1219,11 @@ class MainActivity : Activity() {
                         val size = extractor.readSampleData(input, 0)
                         if (size < 0) {
                             codec.queueInputBuffer(inputIndex, 0, 0, 0,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else if (extractor.sampleTime >= MAX_PAD_AUDIO_SECONDS * 1_000_000L) {
+                            codec.queueInputBuffer(inputIndex, 0, 0,
+                                extractor.sampleTime.coerceAtLeast(0L),
                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
