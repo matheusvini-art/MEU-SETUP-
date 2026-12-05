@@ -1,6 +1,7 @@
 package com.keysworship
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
+    private lateinit var outputButton: TextView
     private lateinit var keyboardModeButton: TextView
     private lateinit var drumsModeButton: TextView
     private var ready = false
@@ -47,8 +49,11 @@ class MainActivity : Activity() {
     private val firstMidiNote = AtomicBoolean(false)
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile private var selectedOutputDeviceId = 0
+    private var outputChoices: List<OutputChoice> = emptyList()
     private var testToken = 0
 
+    private data class OutputChoice(val deviceId: Int, val label: String)
     private data class DrumPad(val name: String, val note: Int, val color: Int)
     private val drumPads = listOf(
         DrumPad("BUMBO", 36, 0xFF3D7BFF.toInt()),
@@ -82,6 +87,8 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
+        selectedOutputDeviceId = internalSpeakerDeviceId()
+        outputChoices = queryOutputChoices()
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -93,14 +100,14 @@ class MainActivity : Activity() {
         Thread {
             val gm = copyAsset("GeneralUser-GS.sf2")
             val kw = copyAsset("KawaiStereoGrand.sf3")
-            val ok = NativeSynth.start(gm, kw, internalSpeakerDeviceId())
+            val ok = NativeSynth.start(gm, kw, selectedOutputDeviceId)
             ui.post {
                 if (ok) {
                     ready = true
                     choose(selectedPreset)
                     NativeSynth.drumKit()
                     NativeSynth.gain(0.8f)
-                    status("Áudio pronto · alto-falante interno · procurando SMK-37", false)
+                    status("Áudio pronto · ${selectedOutputLabel()} · procurando SMK-37", false)
                     startMidi()
                 } else {
                     status("Falha ao iniciar áudio · confira a saída", false)
@@ -130,11 +137,11 @@ class MainActivity : Activity() {
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            ui.post { forceInternalSpeakerRoute() }
+            ui.post { onAudioDevicesChanged() }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            ui.post { forceInternalSpeakerRoute() }
+            ui.post { onAudioDevicesChanged() }
         }
     }
 
@@ -145,12 +152,75 @@ class MainActivity : Activity() {
             ?.id ?: 0
     }
 
-    private fun forceInternalSpeakerRoute() {
-        val speakerId = internalSpeakerDeviceId()
-        if (ready && speakerId > 0) {
-            NativeSynth.setOutputDevice(speakerId)
-            status("Áudio direcionado ao alto-falante · SMK-37 ativo", true)
+    private fun queryOutputChoices(): List<OutputChoice> {
+        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+        val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.type != AudioDeviceInfo.TYPE_UNKNOWN }
+            .distinctBy { it.id }
+            .sortedWith(compareBy<AudioDeviceInfo> {
+                when (it.type) {
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 0
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> 1
+                    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+                    AudioDeviceInfo.TYPE_USB_ACCESSORY -> 2
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 3
+                    else -> 4
+                }
+            }.thenBy { it.productName.toString() })
+
+        val found = devices.map { device ->
+            val label = when (device.type) {
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do celular"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone com microfone · analógico"
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone / saída analógica (P2/P10 com adaptador)"
+                AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Saída analógica / auxiliar"
+                AudioDeviceInfo.TYPE_USB_HEADSET -> "Fone USB / adaptador de áudio"
+                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Interface de áudio USB (P10, se conectado nela)"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Fone / caixa Bluetooth"
+                else -> "Saída de áudio · ${device.productName}"
+            }
+            OutputChoice(device.id, label)
         }
+        return listOf(OutputChoice(0, "Automático · Android")) + found
+    }
+
+    private fun selectedOutputLabel(): String =
+        outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
+            ?: if (selectedOutputDeviceId == 0) "Automático · Android" else "Saída de áudio"
+
+    private fun updateOutputButton() {
+        if (::outputButton.isInitialized) outputButton.text = selectedOutputLabel()
+    }
+
+    private fun onAudioDevicesChanged() {
+        outputChoices = queryOutputChoices()
+        val stillAvailable = selectedOutputDeviceId == 0 ||
+            outputChoices.any { it.deviceId == selectedOutputDeviceId }
+        if (!stillAvailable) {
+            selectedOutputDeviceId = outputChoices.firstOrNull {
+                it.label == "Alto-falante do celular"
+            }?.deviceId ?: 0
+            if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId)
+            status("Saída desconectada · ${selectedOutputLabel()}", true)
+        }
+        updateOutputButton()
+    }
+
+    private fun showOutputPicker() {
+        outputChoices = queryOutputChoices()
+        val labels = outputChoices.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Escolher saída de áudio")
+            .setItems(labels) { _, which ->
+                val choice = outputChoices[which]
+                selectedOutputDeviceId = choice.deviceId
+                if (ready) NativeSynth.setOutputDevice(choice.deviceId)
+                updateOutputButton()
+                status("Saída selecionada · ${choice.label}", true)
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
     }
 
     private fun buildUi(): View {
@@ -170,6 +240,12 @@ class MainActivity : Activity() {
         left.addView(row)
         info = label("", 11, muted, false)
         left.addView(info)
+
+        left.addView(label("SAÍDA DE ÁUDIO", 12, muted, true).apply { setPadding(0, dp(12), 0, dp(4)) })
+        outputButton = tile(selectedOutputLabel(), 11)
+        outputButton.maxLines = 1
+        outputButton.setOnClickListener { showOutputPicker() }
+        left.addView(outputButton, LinearLayout.LayoutParams(-1, dp(40)))
 
         left.addView(label("MODO", 12, muted, true).apply { setPadding(0, dp(14), 0, dp(4)) })
         val modeRow = LinearLayout(this)
