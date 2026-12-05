@@ -57,17 +57,22 @@ class MainActivity : Activity() {
     private lateinit var gridTitle: TextView
     private lateinit var gridSubtitle: TextView
     private lateinit var effectsButton: TextView
+    private lateinit var knobsButton: TextView
+    private lateinit var editPadsButton: TextView
+    private var masterVolumeSeek: SeekBar? = null
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
     private var padEnabled = false
     private var padVolume = 0.45f
+    private var masterLevel = 0.55f
     private var reverbLevel = 0f
     private var delayLevel = 0f
     private var reverbEnabled = false
     private var delayEnabled = false
     private var selectedDrumKit = 0
     private var drumPresetLibraryVisible = false
+    private var drumEditMode = false
     private data class DrumKitChoice(val name: String, val program: Int, val description: String)
     private val drumKits = listOf(
         DrumKitChoice("ACÚSTICA", 0, "Bateria tradicional"),
@@ -101,6 +106,7 @@ class MainActivity : Activity() {
 
     private data class OutputChoice(val deviceId: Int, val label: String)
     private data class DrumPad(val name: String, val note: Int, val color: Int)
+    private data class KnobBinding(val channel: Int, val controller: Int)
     private data class CustomPad(val title: String, val path: String)
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
@@ -115,9 +121,22 @@ class MainActivity : Activity() {
     }
     private val customPadSamples = mutableMapOf<Int, CustomPad>()
     private val customPadLabels = mutableMapOf<Int, String>()
+    private val customPadNotes = mutableMapOf<Int, Int>()
     private val padImportTokens = IntArray(16)
     private var pendingPadPickerIndex = -1
     private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
+    private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
+    private val knobTargets = arrayOf(
+        "MASTER", "DELAY", "REVERB", "PAD_VOLUME",
+        "REVERB_TOGGLE", "DELAY_TOGGLE", "PAD_TOGGLE", "NONE"
+    )
+    private val knobTargetLabels = arrayOf(
+        "Volume master", "Nível do delay", "Nível do reverb", "Volume do pad",
+        "Liga/desliga reverb", "Liga/desliga delay", "Liga/desliga pad", "Sem função"
+    )
+    private val knobBindings = arrayOfNulls<KnobBinding>(8)
+    private val knobTargetStatus = arrayOfNulls<TextView>(8)
+    private var pendingKnobLearn = -1
     private val drumPads = listOf(
         DrumPad("BUMBO", 36, 0xFF3D7BFF.toInt()),
         DrumPad("CAIXA", 38, 0xFFFF9F43.toInt()),
@@ -161,6 +180,7 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         setContentView(buildUi())
+        loadKnobSettings()
         status("Carregando sons...", false)
 
         Thread {
@@ -172,7 +192,7 @@ class MainActivity : Activity() {
                     ready = true
                     choose(selectedPreset)
                     NativeSynth.drumKit(drumKits[selectedDrumKit].program)
-                    NativeSynth.gain(0.55f)
+                    NativeSynth.gain(masterLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
