@@ -49,6 +49,8 @@ static fluid_synth_t* g_syn = nullptr;
 static int g_sf[2] = {-1, -1};
 static AAudioStream* g_stream = nullptr;
 static int32_t g_rate = 0, g_burst = 0;
+static std::atomic<int32_t> g_outputDeviceId{0}; // Alto-falante escolhido pelo Android.
+static std::atomic<int32_t> g_activeDeviceId{0};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
 static std::atomic<int> g_bursts{2};
 static std::mutex g_mx;
@@ -147,6 +149,10 @@ static bool openStream() {
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+    const int32_t preferredDevice = g_outputDeviceId.load(std::memory_order_acquire);
+    if (preferredDevice > 0) AAudioStreamBuilder_setDeviceId(builder, preferredDevice);
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
     AAudioStreamBuilder_setErrorCallback(builder, onError, nullptr);
@@ -178,12 +184,16 @@ static bool openStream() {
 
     g_rate = AAudioStream_getSampleRate(g_stream);
     g_burst = AAudioStream_getFramesPerBurst(g_stream);
+    g_activeDeviceId = AAudioStream_getDeviceId(g_stream);
+    if (preferredDevice > 0 && g_activeDeviceId.load() != preferredDevice) {
+        LOGE("AAudio não confirmou alto-falante solicitado. Pedido=%d, ativo=%d", preferredDevice, g_activeDeviceId.load());
+    }
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(g_stream);
     const int32_t safeFrames = std::max<int32_t>(2048, capacity > 0 ? capacity : g_burst * 8);
     g_floatBuffer.resize(static_cast<size_t>(safeFrames) * 2);
     AAudioStream_setBufferSizeInFrames(g_stream, g_burst * g_bursts.load());
-    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d",
-        g_rate, static_cast<int>(g_format), g_burst, capacity);
+    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, destino pedido=%d, destino ativo=%d",
+        g_rate, static_cast<int>(g_format), g_burst, capacity, preferredDevice, g_activeDeviceId.load());
     return true;
 }
 
@@ -204,8 +214,9 @@ static void onError(AAudioStream*, void*, aaudio_result_t err) {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
-        JNIEnv* env, jobject, jstring gm, jstring kawai) {
+        JNIEnv* env, jobject, jstring gm, jstring kawai, jint outputDeviceId) {
     std::lock_guard<std::mutex> lock(g_mx);
+    if (outputDeviceId > 0) g_outputDeviceId = outputDeviceId;
     if (g_syn && g_stream) return JNI_TRUE;
     if (!openStream()) return JNI_FALSE;
 
@@ -255,6 +266,22 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
     if (g_syn) push(Ev{type, channel, a, b});
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
+    if (deviceId <= 0) return;
+    std::lock_guard<std::mutex> lock(g_mx);
+    const int32_t previous = g_outputDeviceId.exchange(deviceId, std::memory_order_acq_rel);
+    if (previous == deviceId || !g_syn || !g_stream) return;
+    LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, deviceId);
+    closeStream();
+    if (openStream()) {
+        const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+        if (rc != AAUDIO_OK) {
+            LOGE("Não foi possível reiniciar áudio no dispositivo %d: %d", deviceId, rc);
+            closeStream();
+        }
+    }
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*, jobject, jint n) {
     g_bursts = n < 1 ? 1 : n;
     if (g_stream) AAudioStream_setBufferSizeInFrames(g_stream, g_burst * g_bursts.load());
@@ -267,8 +294,9 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
         const int32_t xruns = AAudioStream_getXRunCount(g_stream);
         const char* format = g_format == AAUDIO_FORMAT_PCM_FLOAT ? "FLOAT" :
                              (g_format == AAUDIO_FORMAT_PCM_I16 ? "PCM16" : "OUTRO");
-        snprintf(buffer, sizeof(buffer), "%d Hz · %s · buffer %.1f ms · falhas %d",
-                 g_rate, format, 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns);
+        snprintf(buffer, sizeof(buffer), "%d Hz · %s · saída %d/%d · buffer %.1f ms · falhas %d",
+                 g_rate, format, g_activeDeviceId.load(), g_outputDeviceId.load(),
+                 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns);
     }
     return env->NewStringUTF(buffer);
 }
@@ -279,6 +307,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     if (g_syn) { delete_fluid_synth(g_syn); g_syn = nullptr; }
     if (g_set) { delete_fluid_settings(g_set); g_set = nullptr; }
     g_sf[0] = g_sf[1] = -1;
+    g_activeDeviceId = 0;
     g_floatBuffer.clear();
     g_head.store(0, std::memory_order_release);
     g_tail.store(0, std::memory_order_release);
