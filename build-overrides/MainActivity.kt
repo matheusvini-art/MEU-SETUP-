@@ -1468,6 +1468,7 @@ class MainActivity : Activity() {
                 saved.add(Triple(index, path, title))
             }
         }
+        if (::grid.isInitialized && drumMode) renderGrid()
         if (saved.isEmpty()) return
 
         // Decode one sample at a time so restoring a bank does not overload the audio thread.
