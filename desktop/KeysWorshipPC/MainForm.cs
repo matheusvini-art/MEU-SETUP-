@@ -24,7 +24,7 @@ internal sealed class MainForm : Form
     private readonly ComboBox _midiDevices = new();
     private readonly ComboBox _latency = new();
     private readonly TrackBar _masterVolume = new();
-    private readonly Label _statusLabel = new();
+    private Label _statusLabel = new();
     private readonly Label _gridTitle = new();
     private readonly Label _gridSubtitle = new();
     private readonly Button _drumPresetButton = new();
@@ -163,7 +163,7 @@ internal sealed class MainForm : Form
         var status = MakeLabel("Preparando áudio...", 10.5f, Color.White, true);
         status.Dock = DockStyle.Fill;
         status.Name = "statusText";
-        _statusLabel.Text = status.Text;
+        _statusLabel = status;
         statusPanel.Controls.Add(status);
         statusPanel.Controls.Add(statusTitle);
         flow.Controls.Add(statusPanel);
@@ -308,6 +308,7 @@ internal sealed class MainForm : Form
         header.Controls.Add(_drumPresetButton);
         main.Controls.Add(_grid);
         main.Controls.Add(header);
+        sidebar.BringToFront();
 
         _grid.Dock = DockStyle.Fill;
         _grid.BackColor = PanelColor;
@@ -811,27 +812,6 @@ internal sealed class MainForm : Form
 
         _statusLabel.Text = message;
         _statusLabel.ForeColor = good ? Color.FromArgb(61, 220, 132) : Color.FromArgb(255, 190, 92);
-
-        foreach (Control control in Controls)
-        {
-            if (control is Panel sidebar)
-            {
-                foreach (Control child in sidebar.Controls)
-                {
-                    if (child is FlowLayoutPanel flow)
-                    {
-                        foreach (Control item in flow.Controls)
-                        {
-                            if (item is Panel panel)
-                            {
-                                foreach (Control nested in panel.Controls)
-                                    if (nested.Name == "statusText") nested.Text = message;
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private static void AddSection(FlowLayoutPanel flow, string text)
