@@ -15,6 +15,8 @@ object NativeSynth {
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeSetOutputDevice(deviceId: Int)
     private external fun nativeSetBursts(n: Int)
+    private external fun nativeSetPad(enabled: Boolean, volume: Float)
+    private external fun nativeSetEffects(reverb: Float, delay: Float)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
     private external fun nativeStopRecording(): Long
     private external fun nativeInfo(): String
@@ -30,13 +32,15 @@ object NativeSynth {
     fun panic() = nativeEvent(PANIC, 0, 0, 0)
     fun setOutputDevice(deviceId: Int) = nativeSetOutputDevice(deviceId)
     fun setBursts(n: Int) = nativeSetBursts(n)
+    fun setPad(enabled: Boolean, volume: Float) = nativeSetPad(enabled, volume.coerceIn(0f, 1f))
+    fun setEffects(reverb: Float, delay: Float) = nativeSetEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f))
     fun startRecording(fileDescriptor: Int): Boolean = nativeStartRecording(fileDescriptor)
     fun stopRecording(): Long = nativeStopRecording()
     fun info(): String = nativeInfo()
 
     /** Programas melódicos; canal 10 (índice 9) fica reservado à bateria GM. */
     fun program(sf: Int, prog: Int) {
-        for (ch in 0 until 16) if (ch != 9) nativeEvent(PROG, ch, sf, prog)
+        for (ch in 0 until 16) if (ch != 9 && ch != 14) nativeEvent(PROG, ch, sf, prog)
     }
 
     /** Seleciona o banco GM de percussão no canal 10 (índice MIDI 9). */
