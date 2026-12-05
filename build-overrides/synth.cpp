@@ -566,9 +566,11 @@ static bool openStream() {
             return true;
         }
         const bool matched = g_activeDeviceId.load(std::memory_order_acquire) == preferredDevice;
-        g_outputMuted.store(!matched, std::memory_order_release);
+        // Mesmo se o Android informar um ID diferente, mantém o áudio audível
+        // pela rota que o próprio sistema realmente abriu.
+        g_outputMuted.store(false, std::memory_order_release);
         if (!matched) {
-            LOGE("Saída pedida não foi confirmada. Pedido=%d ativo=%d. Alto-falante ficará silenciado.",
+            LOGE("Saída pedida não foi confirmada. Pedido=%d ativo=%d. Mantendo rota ativa do Android.",
                  preferredDevice, g_activeDeviceId.load());
         }
         return true;
