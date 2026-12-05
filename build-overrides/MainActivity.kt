@@ -264,9 +264,9 @@ class MainActivity : Activity() {
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
                     if (selectedOutputDeviceId > 0) {
-                        status("Áudio preparado · tentando ${selectedOutputLabel()}", true)
+                        status("Áudio preparado · ${selectedOutputLabel()}", true)
                     } else {
-                        status("Aguardando áudio USB do teclado · celular silenciado", false)
+                        status("Áudio preparado · saída padrão do Android", true)
                     }
                     startMidi()
                 } else {
@@ -345,7 +345,7 @@ class MainActivity : Activity() {
             }
             OutputChoice(device.id, label)
         }
-        return listOf(OutputChoice(-1, "Aguardar saída externa · celular silenciado")) + found
+        return listOf(OutputChoice(-1, "Saída padrão do Android · alto-falante/fone")) + found
     }
 
     private fun preferredKeyboardOutputId(): Int? {
@@ -359,7 +359,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectedOutputLabel(): String =
-        if (selectedOutputDeviceId < 0) "Áudio do teclado · aguardando USB"
+        if (selectedOutputDeviceId < 0) "Saída padrão · alto-falante/fone"
         else outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
             ?: "Saída externa"
 
@@ -374,7 +374,7 @@ class MainActivity : Activity() {
         if (!selectedStillAvailable) {
             selectedOutputDeviceId = -1
             if (ready) NativeSynth.setOutputDevice(-1)
-            status("Saída USB desconectada · celular silenciado", false)
+            status("Saída externa desconectada · usando saída padrão do Android", true)
         } else if (selectedOutputDeviceId < 0) {
             val candidate = preferredKeyboardOutputId()
             if (candidate != null) {
@@ -397,7 +397,7 @@ class MainActivity : Activity() {
                 if (ready) NativeSynth.setOutputDevice(choice.deviceId)
                 updateOutputButton()
                 if (choice.deviceId < 0) {
-                    status("Áudio do teclado aguardando conexão USB", false)
+                    status("Saída padrão do Android ativa", true)
                 } else {
                     status("Saída selecionada · ${choice.label}", true)
                 }
