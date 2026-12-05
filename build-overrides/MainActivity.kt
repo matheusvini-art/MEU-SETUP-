@@ -48,9 +48,14 @@ class MainActivity : Activity() {
     private lateinit var drumKitButton: TextView
     private lateinit var gridTitle: TextView
     private lateinit var gridSubtitle: TextView
+    private lateinit var effectsButton: TextView
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
+    private var padEnabled = false
+    private var padVolume = 0.45f
+    private var reverbLevel = 0f
+    private var delayLevel = 0f
     private var selectedDrumKit = 0
     private var drumPresetLibraryVisible = false
     private data class DrumKitChoice(val name: String, val program: Int, val description: String)
@@ -138,6 +143,8 @@ class MainActivity : Activity() {
                     choose(selectedPreset)
                     NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     NativeSynth.gain(0.8f)
+                    NativeSynth.setPad(padEnabled, padVolume)
+                    NativeSynth.setEffects(reverbLevel, delayLevel)
                     if (selectedOutputDeviceId > 0) {
                         status("Áudio preparado · tentando ${selectedOutputLabel()}", true)
                     } else {
@@ -414,6 +421,14 @@ class MainActivity : Activity() {
         sidebar.addView(bufferRow)
         markBurst(bufferRow, 0)
 
+        effectsButton = tile("PAD + EFEITOS", 11).apply {
+            background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 12)
+            setOnClickListener { showPadEffectsDialog() }
+        }
+        sidebar.addView(effectsButton, LinearLayout.LayoutParams(-1, dp(40)).apply {
+            topMargin = dp(9)
+        })
+
         val actionSpacer = View(this)
         sidebar.addView(actionSpacer, LinearLayout.LayoutParams(-1, 0, 1f))
         recordButton = tile("●  GRAVAR WAV", 12).apply {
@@ -576,6 +591,72 @@ class MainActivity : Activity() {
         }
         updateDrumLibraryHeader()
         renderGrid()
+    }
+
+    private fun showPadEffectsDialog() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+
+        val padSwitch = Switch(this).apply {
+            text = "CAMADA PAD DE FUNDO"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            isChecked = padEnabled
+            setOnCheckedChangeListener { _, checked ->
+                padEnabled = checked
+                if (ready) NativeSynth.setPad(padEnabled, padVolume)
+            }
+        }
+        panel.addView(padSwitch, LinearLayout.LayoutParams(-1, dp(46)))
+
+        fun addControl(title: String, initial: Float, onChange: (Float) -> Unit) {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val caption = label(title, 11, Color.WHITE, true)
+            val value = label("${(initial * 100).toInt()}%", 10, muted, true)
+            header.addView(caption, LinearLayout.LayoutParams(0, -2, 1f))
+            header.addView(value)
+            panel.addView(header, LinearLayout.LayoutParams(-1, dp(24)))
+            val seek = SeekBar(this).apply {
+                max = 100
+                progress = (initial * 100).toInt()
+                progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3D7BFF"))
+                thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val amount = progress / 100f
+                        value.text = "$progress%"
+                        onChange(amount)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            }
+            panel.addView(seek, LinearLayout.LayoutParams(-1, dp(40)))
+        }
+
+        addControl("VOLUME DO PAD", padVolume) { amount ->
+            padVolume = amount
+            if (ready) NativeSynth.setPad(padEnabled, padVolume)
+        }
+        addControl("REVERB · AMBIÊNCIA", reverbLevel) { amount ->
+            reverbLevel = amount
+            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel)
+        }
+        addControl("DELAY · REPETIÇÃO", delayLevel) { amount ->
+            delayLevel = amount
+            if (ready) NativeSynth.setEffects(reverbLevel, delayLevel)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("PAD & EFEITOS")
+            .setView(panel)
+            .setPositiveButton("FECHAR", null)
+            .show()
     }
 
     private fun label(text: String, sp: Int, color: Int, bold: Boolean) = TextView(this).apply {
