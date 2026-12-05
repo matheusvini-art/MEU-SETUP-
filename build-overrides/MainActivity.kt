@@ -2,6 +2,8 @@ package com.keysworship
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.animation.ValueAnimator
+import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
 import android.media.AudioAttributes
@@ -23,9 +25,13 @@ import android.os.ParcelFileDescriptor
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.widget.*
@@ -49,6 +55,12 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
+    private var touchControlPanel: View? = null
+    private var pitchTouchWheel: TouchMidiWheel? = null
+    private var modTouchWheel: TouchMidiWheel? = null
+    private var pitchValueLabel: TextView? = null
+    private var modValueLabel: TextView? = null
+    @Volatile private var activeMidiChannel = 0
     private lateinit var outputButton: TextView
     private lateinit var recordButton: TextView
     private lateinit var keyboardModeButton: TextView
@@ -389,6 +401,141 @@ class MainActivity : Activity() {
             .show()
     }
 
+
+    /**
+     * Controle vertical tátil: pitch volta suavemente ao centro; modulação mantém o valor.
+     * value = 0..1, com 0 embaixo e 1 no topo.
+     */
+    private inner class TouchMidiWheel(
+        context: Context,
+        private val accent: Int,
+        private val centerReturn: Boolean,
+        initialValue: Float,
+        private val onValueChanged: (Float) -> Unit
+    ) : View(context) {
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#354151")
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#AAB6C5")
+            strokeWidth = dp(1).toFloat()
+        }
+        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            setShadowLayer(dp(4).toFloat(), 0f, dp(2).toFloat(), 0x88000000.toInt())
+        }
+        private val thumbOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            style = Paint.Style.STROKE
+            strokeWidth = dp(3).toFloat()
+        }
+        private var animator: ValueAnimator? = null
+        var value: Float = initialValue.coerceIn(0f, 1f)
+            private set
+
+        init {
+            isClickable = true
+            isFocusable = true
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(
+                resolveSize(dp(48), widthMeasureSpec),
+                resolveSize(dp(104), heightMeasureSpec)
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val top = dp(8).toFloat()
+            val bottom = (height - dp(8)).toFloat()
+            if (bottom <= top) return
+            val centerY = (top + bottom) / 2f
+            val y = bottom - value * (bottom - top)
+            val track = RectF(cx - dp(5), top, cx + dp(5), bottom)
+            canvas.drawRoundRect(track, dp(5).toFloat(), dp(5).toFloat(), trackPaint)
+
+            val fillTop = if (centerReturn) minOf(y, centerY) else y
+            val fillBottom = if (centerReturn) maxOf(y, centerY) else bottom
+            if (fillBottom - fillTop > dp(1)) {
+                canvas.drawRoundRect(
+                    RectF(cx - dp(5), fillTop, cx + dp(5), fillBottom),
+                    dp(5).toFloat(), dp(5).toFloat(), fillPaint
+                )
+            }
+            if (centerReturn) {
+                canvas.drawLine(cx - dp(14), centerY, cx + dp(14), centerY, centerPaint)
+            }
+            canvas.drawCircle(cx, y, dp(12).toFloat(), thumbPaint)
+            canvas.drawCircle(cx, y, dp(12).toFloat(), thumbOutlinePaint)
+        }
+
+        private fun updateFromY(y: Float) {
+            val top = dp(8).toFloat()
+            val bottom = (height - dp(8)).toFloat()
+            if (bottom <= top) return
+            value = ((bottom - y) / (bottom - top)).coerceIn(0f, 1f)
+            invalidate()
+            onValueChanged(value)
+        }
+
+        private fun animateToCenter() {
+            animator?.cancel()
+            animator = ValueAnimator.ofFloat(value, 0.5f).apply {
+                duration = 135L
+                addUpdateListener {
+                    value = (it.animatedValue as Float).coerceIn(0f, 1f)
+                    invalidate()
+                    onValueChanged(value)
+                }
+                start()
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    animator?.cancel()
+                    updateFromY(event.y)
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    updateFromY(event.y)
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    updateFromY(event.y)
+                    if (centerReturn) animateToCenter()
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    performClick()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (centerReturn) animateToCenter()
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
+        fun reset(value: Float, notify: Boolean = false) {
+            animator?.cancel()
+            this.value = value.coerceIn(0f, 1f)
+            invalidate()
+            if (notify) onValueChanged(this.value)
+        }
+    }
+
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -696,6 +843,81 @@ class MainActivity : Activity() {
 
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         mainPanel.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val touchControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(Color.parseColor("#111923"), Color.parseColor("#2B3A4D"), 1, 15)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        fun addTouchWheel(
+            title: String,
+            hint: String,
+            accent: Int,
+            centered: Boolean,
+            initial: Float,
+            onChange: (Float) -> Unit
+        ): Pair<TouchMidiWheel, TextView> {
+            val cardView = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(Color.parseColor("#1B2531"), 0, 0, 12)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+            }
+            val valueText = label(
+                if (centered) "CENTRO" else "0%",
+                10, accent, true
+            )
+            val wheel = TouchMidiWheel(this, accent, centered, initial, onChange)
+            val infoColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, 0, 0)
+            }
+            infoColumn.addView(label(title, 10, Color.WHITE, true))
+            infoColumn.addView(valueText, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(4)
+            })
+            infoColumn.addView(label(hint, 8, muted, false).apply {
+                setPadding(0, dp(3), 0, 0)
+            })
+            cardView.addView(wheel, LinearLayout.LayoutParams(dp(48), dp(104)))
+            cardView.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            touchControls.addView(cardView, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            })
+            return wheel to valueText
+        }
+
+        val (pitchWheel, pitchText) = addTouchWheel(
+            "PITCH BEND", "solte para voltar", Color.parseColor("#3D7BFF"), true, 0.5f
+        ) { value ->
+            val bend = (value * 16383f).toInt().coerceIn(0, 16383)
+            if (ready && !drumMode) NativeSynth.bend(activeMidiChannel, bend)
+            val offset = ((value - 0.5f) * 200f).toInt()
+            pitchValueLabel?.text = when {
+                offset > 0 -> "+$offset%"
+                offset < 0 -> "$offset%"
+                else -> "CENTRO"
+            }
+        }
+        pitchTouchWheel = pitchWheel
+        pitchValueLabel = pitchText
+
+        val (modWheel, modText) = addTouchWheel(
+            "MODULATION", "vibrato / mod", Color.parseColor("#A56BEE"), false, 0f
+        ) { value ->
+            val mod = (value * 127f).toInt().coerceIn(0, 127)
+            if (ready && !drumMode) NativeSynth.cc(activeMidiChannel, 1, mod)
+            modValueLabel?.text = "${(value * 100f).toInt()}%"
+        }
+        modTouchWheel = modWheel
+        modValueLabel = modText
+
+        touchControlPanel = touchControls
+        mainPanel.addView(touchControls, LinearLayout.LayoutParams(-1, dp(116)).apply {
+            topMargin = dp(8)
+        })
         renderGrid()
         setMode(false)
         return root
@@ -806,6 +1028,15 @@ class MainActivity : Activity() {
 
     private fun setMode(drums: Boolean) {
         drumMode = drums
+        touchControlPanel?.visibility = if (drums) View.GONE else View.VISIBLE
+        if (drums) {
+            pitchTouchWheel?.reset(0.5f)
+            modTouchWheel?.reset(0f)
+            sendTouchPitchBend(8192)
+            sendTouchModulation(0)
+            pitchValueLabel?.text = "CENTRO"
+            modValueLabel?.text = "0%"
+        }
         drumPresetLibraryVisible = drums
         drumEditMode = false
         if (::keyboardModeButton.isInitialized) {
@@ -818,6 +1049,16 @@ class MainActivity : Activity() {
         }
         updateDrumLibraryHeader()
         renderGrid()
+    }
+
+    private fun sendTouchPitchBend(value14: Int) {
+        if (!ready) return
+        NativeSynth.bend(activeMidiChannel, value14.coerceIn(0, 16383))
+    }
+
+    private fun sendTouchModulation(value: Int) {
+        if (!ready) return
+        NativeSynth.cc(activeMidiChannel, 1, value.coerceIn(0, 127))
     }
 
     private fun setMasterLevel(level: Float) {
@@ -1961,6 +2202,7 @@ class MainActivity : Activity() {
         when (statusByte and 0xF0) {
             0x80 -> NativeSynth.noteOff(channel, a)
             0x90 -> {
+                if (!drumMode) activeMidiChannel = inputChannel
                 if (b == 0) NativeSynth.noteOff(channel, a) else {
                     NativeSynth.noteOn(channel, a, b)
                     midiNotes.incrementAndGet()
@@ -2214,6 +2456,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (recordingActive) stopRecording(false)
+        sendTouchPitchBend(8192)
+        sendTouchModulation(0)
         closeMidi()
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
