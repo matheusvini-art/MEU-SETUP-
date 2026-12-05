@@ -52,7 +52,7 @@ static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{0}; // Alto-falante escolhido pelo Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
-static std::atomic<int> g_bursts{2};
+static std::atomic<int> g_bursts{1};
 static std::mutex g_mx;
 // Alocado antes do início do áudio. O callback não aloca memória.
 static std::vector<float> g_floatBuffer;
