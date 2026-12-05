@@ -77,6 +77,7 @@ struct CustomPadSample {
 static std::atomic<CustomPadSample*> g_customPadSamples[16] = {};
 static std::vector<CustomPadSample*> g_ownedCustomPadSamples;
 static std::mutex g_customPadMutex;
+static std::atomic<int> g_customPadReaders{0};
 // These playback cursors are only accessed by the AAudio callback thread.
 static bool g_customPadPlaying[16] = {};
 static double g_customPadPosition[16] = {};
@@ -218,6 +219,7 @@ static bool prepareEffects() {
 
 static void processCustomPads(float* samples, int32_t frames) {
     if (!samples || frames <= 0) return;
+    g_customPadReaders.fetch_add(1, std::memory_order_seq_cst);
     const int outputRate = g_rate > 0 ? g_rate : 48000;
     for (int pad = 0; pad < 16; ++pad) {
         if (!g_customPadPlaying[pad]) continue;
@@ -242,6 +244,30 @@ static void processCustomPads(float* samples, int32_t frames) {
             position += step;
         }
         g_customPadPosition[pad] = position;
+    }
+    g_customPadReaders.fetch_sub(1, std::memory_order_seq_cst);
+}
+
+static void collectUnusedCustomPadSamples() {
+    if (g_customPadReaders.load(std::memory_order_seq_cst) != 0) return;
+    std::lock_guard<std::mutex> lock(g_customPadMutex);
+    if (g_customPadReaders.load(std::memory_order_seq_cst) != 0) return;
+    auto it = g_ownedCustomPadSamples.begin();
+    while (it != g_ownedCustomPadSamples.end()) {
+        CustomPadSample* sample = *it;
+        bool isCurrent = false;
+        for (int pad = 0; pad < 16; ++pad) {
+            if (g_customPadSamples[pad].load(std::memory_order_acquire) == sample) {
+                isCurrent = true;
+                break;
+            }
+        }
+        if (isCurrent) {
+            ++it;
+        } else {
+            delete sample;
+            it = g_ownedCustomPadSamples.erase(it);
+        }
     }
 }
 
@@ -667,12 +693,16 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
         return JNI_FALSE;
     }
     sample->sampleRate = sampleRate;
-    {
+    try {
         std::lock_guard<std::mutex> lock(g_customPadMutex);
         g_ownedCustomPadSamples.push_back(sample);
+    } catch (...) {
+        delete sample;
+        return JNI_FALSE;
     }
     g_customPadSamples[pad].store(sample, std::memory_order_release);
     push(Ev{EV_PAD_STOP, pad, 0, 0});
+    collectUnusedCustomPadSamples();
     LOG("Sample personalizado carregado no pad %d: %d frames a %d Hz",
         pad + 1, length, sampleRate);
     return JNI_TRUE;
@@ -683,6 +713,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeClearCustomPad(
     if (pad < 0 || pad >= 16) return;
     g_customPadSamples[pad].store(nullptr, std::memory_order_release);
     push(Ev{EV_PAD_STOP, pad, 0, 0});
+    collectUnusedCustomPadSamples();
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
