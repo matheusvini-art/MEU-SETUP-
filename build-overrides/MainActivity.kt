@@ -2333,8 +2333,9 @@ class MainActivity : Activity() {
                 openName = deviceInfo.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI"
                 updateMidiConnectionDetails(deviceInfo)
                 status(openName + " conectado · aguardando notas", true)
-                connectPrivateSmkRgbPort(deviceInfo.id)
-                if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false) &&
+                val openingPrivateRgb = connectPrivateSmkRgbPort(deviceInfo.id)
+                if (!openingPrivateRgb &&
+                    midiLedPreferences.getBoolean("rgb_protocol_confirmed", false) &&
                     supportsSmkPhysicalRgb()) {
                     applySavedSmkPadColors()
                 }
@@ -2368,8 +2369,8 @@ class MainActivity : Activity() {
      * Alguns drivers expõem a porta de controle como um segundo dispositivo "SMK-37 Pro-Private".
      * Procura essa porta separadamente, sem substituir a saída MIDI que recebe as notas do teclado.
      */
-    private fun connectPrivateSmkRgbPort(mainDeviceId: Int) {
-        val manager = midi ?: return
+    private fun connectPrivateSmkRgbPort(mainDeviceId: Int): Boolean {
+        val manager = midi ?: return false
         val candidates = manager.devices.filter { candidate ->
             candidate.id != mainDeviceId && candidate.inputPortCount > 0 &&
                 isSmkName(candidate.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "")
@@ -2381,7 +2382,7 @@ class MainActivity : Activity() {
                     it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT &&
                         it.name.contains("private", ignoreCase = true)
                 }
-        } ?: return
+        } ?: return false
 
         manager.openDevice(target, { device ->
             if (device == null || openId < 0) {
@@ -2426,6 +2427,7 @@ class MainActivity : Activity() {
                 device.close()
             }
         }, ui)
+        return true
     }
 
     // RGB pads do SMK-37 Pro stock v15: writes SysEx reversos para os campos RGB do preset.
@@ -2562,9 +2564,11 @@ class MainActivity : Activity() {
         val refresh = tile("REENVIAR CORES SALVAS AO TECLADO", 9).apply {
             background = rounded(Color.parseColor("#202D3D"), 0, 0, 10)
             setOnClickListener {
-                confirmSmkRgbAndRun {
-                    if (supportsSmkPhysicalRgb()) applySavedSmkPadColors()
+                if (!supportsSmkPhysicalRgb()) {
+                    requestPhysicalPadColor(0, smkHardwarePadColor(0))
+                    return@setOnClickListener
                 }
+                confirmSmkRgbAndRun { applySavedSmkPadColors() }
             }
         }
         panel.addView(refresh, LinearLayout.LayoutParams(-1, dp(38)).apply {
@@ -2630,11 +2634,13 @@ class MainActivity : Activity() {
                 for (index in 0 until 16) {
                     midiLedPreferences.edit().putInt("physical_pad_${index}_color", color).apply()
                 }
+                if (!supportsSmkPhysicalRgb()) {
+                    requestPhysicalPadColor(0, color)
+                    return@setItems
+                }
                 confirmSmkRgbAndRun {
-                    if (supportsSmkPhysicalRgb()) {
-                        applySavedSmkPadColors()
-                        Toast.makeText(this, "Enviando cor para os 16 pads físicos...", Toast.LENGTH_LONG).show()
-                    }
+                    applySavedSmkPadColors()
+                    Toast.makeText(this, "Enviando cor para os 16 pads físicos...", Toast.LENGTH_LONG).show()
                 }
             }
             .setNegativeButton("CANCELAR", null)
