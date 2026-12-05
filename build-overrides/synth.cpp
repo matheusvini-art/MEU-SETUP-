@@ -53,7 +53,7 @@ static fluid_synth_t* g_syn = nullptr;
 static int g_sf[2] = {-1, -1};
 static AAudioStream* g_stream = nullptr;
 static int32_t g_rate = 0, g_burst = 0;
-static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = saída do celular silenciada até escolher saída externa.
+static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
 static std::atomic<bool> g_outputMuted{true};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
@@ -139,19 +139,25 @@ static void apply(const Ev& e) {
         case EV_BEND:
             fluid_synth_pitch_bend(g_syn, e.ch, e.a);
             break;
-        case EV_PROG:
-            if (e.a >= 0 && e.a < 2 && g_sf[e.a] >= 0) {
+        case EV_PROG: {
+            // Se o SoundFont solicitado não carregou, usa o outro que estiver disponível.
+            int sfIndex = e.a;
+            if (sfIndex < 0 || sfIndex >= 2 || g_sf[sfIndex] < 0) {
+                const int alternate = (sfIndex == 0) ? 1 : 0;
+                if (g_sf[alternate] >= 0) sfIndex = alternate;
+            }
+            if (sfIndex >= 0 && sfIndex < 2 && g_sf[sfIndex] >= 0) {
                 const int bank = (e.ch == 9) ? 128 : 0;
-                fluid_synth_program_select(g_syn, e.ch, g_sf[e.a], bank, e.b);
+                int rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], bank, e.b);
+                if (rc != 0)
+                    rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], 0, e.b);
+                if (rc != 0)
+                    LOGE("Falha ao selecionar timbre: canal=%d sf=%d programa=%d rc=%d", e.ch, sfIndex, e.b, rc);
+            } else {
+                LOGE("Nenhum SoundFont disponível para o canal %d (solicitado=%d)", e.ch, e.a);
             }
             break;
-        case EV_GAIN:
-            fluid_synth_set_gain(g_syn, e.a / 1000.0f);
-            break;
-        case EV_PANIC:
-            fluid_synth_all_sounds_off(g_syn, -1);
-            fluid_synth_all_notes_off(g_syn, -1);
-            break;
+        }
         case EV_PAD: {
             const bool enabled = e.ch != 0;
             const float volume = std::max(0, std::min(1000, e.a)) / 1000.0f;
@@ -796,7 +802,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*,
 }
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
-    char buffer[224] = "áudio parado";
+    char buffer[320] = "áudio parado";
     if (g_stream && g_rate > 0) {
         const int32_t size = AAudioStream_getBufferSizeInFrames(g_stream);
         const int32_t xruns = AAudioStream_getXRunCount(g_stream);
@@ -804,9 +810,11 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
                              (g_format == AAUDIO_FORMAT_PCM_I16 ? "PCM16" : "OUTRO");
         const char* route = g_outputMuted.load(std::memory_order_acquire) ? "MUDO" : "SAÍDA";
         const char* rec = g_recActive.load(std::memory_order_acquire) ? " · REC" : "";
-        snprintf(buffer, sizeof(buffer), "%d Hz · %s · %s %d/%d · buffer %.1f ms · falhas %d%s",
+        snprintf(buffer, sizeof(buffer),
+                 "%d Hz · %s · %s %d/%d · buffer %.1f ms · falhas %d · GM %s · Kawai %s%s",
                  g_rate, format, route, g_activeDeviceId.load(), g_outputDeviceId.load(),
-                 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns, rec);
+                 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns,
+                 g_sf[0] >= 0 ? "OK" : "ERRO", g_sf[1] >= 0 ? "OK" : "ERRO", rec);
     }
     return env->NewStringUTF(buffer);
 }
