@@ -1,0 +1,38 @@
+package com.keysworship
+
+object NativeSynth {
+    init { System.loadLibrary("keysynth") }
+
+    private const val ON = 0
+    private const val OFF = 1
+    private const val CC = 2
+    private const val BEND = 3
+    private const val PROG = 4
+    private const val GAIN = 5
+    private const val PANIC = 6
+
+    private external fun nativeInit(gmPath: String, kawaiPath: String): Boolean
+    private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
+    private external fun nativeSetBursts(n: Int)
+    private external fun nativeInfo(): String
+    private external fun nativeStop()
+
+    fun start(gm: String, kawai: String) = nativeInit(gm, kawai)
+    fun stop() = nativeStop()
+    fun noteOn(ch: Int, key: Int, vel: Int) = nativeEvent(ON, ch, key, vel)
+    fun noteOff(ch: Int, key: Int) = nativeEvent(OFF, ch, key, 0)
+    fun cc(ch: Int, num: Int, value: Int) = nativeEvent(CC, ch, num, value)
+    fun bend(ch: Int, value14: Int) = nativeEvent(BEND, ch, value14, 0)
+    fun gain(value: Float) = nativeEvent(GAIN, 0, (value * 1000).toInt(), 0)
+    fun panic() = nativeEvent(PANIC, 0, 0, 0)
+    fun setBursts(n: Int) = nativeSetBursts(n)
+    fun info(): String = nativeInfo()
+
+    /** Programas melódicos; canal 10 (índice 9) fica reservado à bateria GM. */
+    fun program(sf: Int, prog: Int) {
+        for (ch in 0 until 16) if (ch != 9) nativeEvent(PROG, ch, sf, prog)
+    }
+
+    /** Seleciona o banco GM de percussão no canal 10 (índice MIDI 9). */
+    fun drumKit() = nativeEvent(PROG, 9, 0, 0)
+}
