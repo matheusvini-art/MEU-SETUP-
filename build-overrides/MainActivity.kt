@@ -2349,7 +2349,7 @@ class MainActivity : Activity() {
                     supportsSmkPhysicalRgb()) {
                     applySavedSmkPadColors()
                 }
-                val otherMidiDevices = manager.devices
+                val otherMidiDevices = midi?.devices.orEmpty()
                     .filter { it.id != deviceInfo.id }
                     .joinToString(" | ") { info ->
                         val name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI"
