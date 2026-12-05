@@ -611,13 +611,22 @@ class MainActivity : Activity() {
                     }
                 } else if (drumMode) {
                     val pad = drumPads[idx]
-                    t = tile(String.format(Locale.getDefault(), "%02d\n%s",
-                        idx + 1, drumPadTitle(idx)), 10).apply {
-                        background = rounded(Color.parseColor("#202936"), pad.color, 1, 15)
+                    val padSource = if (customPadSamples.containsKey(idx)) "SAMPLE" else "KIT"
+                    val actionLabel = if (drumEditMode) "TOQUE PARA EDITAR" else "TOQUE PARA TOCAR"
+                    t = tile(String.format(Locale.getDefault(), "%02d\n%s\n%s · %s",
+                        idx + 1, drumPadTitle(idx), padSource, actionLabel), 9).apply {
+                        background = rounded(
+                            if (drumEditMode) Color.parseColor("#26384A") else Color.parseColor("#202936"),
+                            if (drumEditMode) Color.parseColor("#3D7BFF") else pad.color,
+                            if (drumEditMode) 2 else 1, 15
+                        )
                         setTextColor(Color.WHITE)
                         setPadding(dp(4), dp(4), dp(4), dp(4))
                     }
-                    t.setOnClickListener { if (ready) playDrumPad(idx) }
+                    t.setOnClickListener {
+                        if (!ready) return@setOnClickListener
+                        if (drumEditMode) configureDrumPad(idx) else playDrumPad(idx)
+                    }
                     t.setOnLongClickListener {
                         configureDrumPad(idx)
                         true
@@ -647,10 +656,21 @@ class MainActivity : Activity() {
             gridSubtitle.text = "Escolha um kit para carregar nos 16 pads"
             drumKitButton.text = "VOLTAR AOS PADS"
         } else if (drumMode) {
-            gridTitle.text = "DRUM PADS"
-            gridSubtitle.text = "Kit ${drumKits[selectedDrumKit].name} · toque para tocar · segure para configurar"
+            gridTitle.text = if (drumEditMode) "EDITAR DRUM PADS" else "DRUM PADS"
+            gridSubtitle.text = if (drumEditMode)
+                "Toque em um pad para escolher bumbo, caixa ou importar seu áudio"
+            else
+                "Kit ${drumKits[selectedDrumKit].name} · toque para tocar"
             drumKitButton.text = "TROCAR PRESET"
+            editPadsButton.visibility = View.VISIBLE
+            editPadsButton.text = if (drumEditMode) "CONCLUIR" else "EDITAR PADS"
+            editPadsButton.background = rounded(
+                if (drumEditMode) Color.parseColor("#24543D") else Color.parseColor("#202D3D"),
+                if (drumEditMode) Color.parseColor("#3DDC84") else Color.parseColor("#345B8E"),
+                1, 9
+            )
         } else {
+            editPadsButton.visibility = View.GONE
             gridTitle.text = "BIBLIOTECA DE SONS"
             gridSubtitle.text = "Selecione um instrumento para tocar"
             drumKitButton.text = "DRUM PRESETS"
@@ -660,6 +680,7 @@ class MainActivity : Activity() {
     private fun setMode(drums: Boolean) {
         drumMode = drums
         drumPresetLibraryVisible = drums
+        drumEditMode = false
         if (::keyboardModeButton.isInitialized) {
             keyboardModeButton.background = rounded(if (!drums) Color.parseColor("#3D7BFF") else card, 0, 0, 12)
             drumsModeButton.background = rounded(if (drums) Color.parseColor("#3D7BFF") else card, 0, 0, 12)
@@ -927,14 +948,20 @@ class MainActivity : Activity() {
         if (customPadSamples.containsKey(index)) {
             NativeSynth.playCustomPad(index)
         } else {
-            val note = drumPads[index].note
+            val note = drumPadNote(index)
             NativeSynth.noteOn(9, note, 120)
             ui.postDelayed({ if (ready) NativeSynth.noteOff(9, note) }, 220)
         }
     }
 
+    private fun drumPadNote(index: Int): Int =
+        customPadNotes[index] ?: drumPads[index].note
+
     private fun drumPadTitle(index: Int): String =
-        customPadSamples[index]?.title ?: customPadLabels[index] ?: drumPads[index].name
+        customPadSamples[index]?.title
+            ?: customPadLabels[index]
+            ?: drumPads.firstOrNull { it.note == drumPadNote(index) }?.name
+            ?: drumPads[index].name
 
     private fun configureDrumPad(index: Int) {
         if (!ready) {
