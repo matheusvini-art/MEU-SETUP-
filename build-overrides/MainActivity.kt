@@ -2,13 +2,19 @@ package com.keysworship
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ContentValues
 import android.media.AudioAttributes
+import android.media.MediaScannerConnection
+import android.net.Uri
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.midi.*
 import android.os.Bundle
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -18,7 +24,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.widget.*
+import android.provider.MediaStore
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -32,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
     private lateinit var outputButton: TextView
+    private lateinit var recordButton: TextView
     private lateinit var keyboardModeButton: TextView
     private lateinit var drumsModeButton: TextView
     private var ready = false
@@ -49,9 +60,12 @@ class MainActivity : Activity() {
     private val firstMidiNote = AtomicBoolean(false)
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
-    @Volatile private var selectedOutputDeviceId = 0
+    @Volatile private var selectedOutputDeviceId = -1
     private var outputChoices: List<OutputChoice> = emptyList()
     private var testToken = 0
+    private var recordingActive = false
+    private var recordingUri: Uri? = null
+    private var recordingPath: String? = null
 
     private data class OutputChoice(val deviceId: Int, val label: String)
     private data class DrumPad(val name: String, val note: Int, val color: Int)
@@ -87,8 +101,8 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
-        selectedOutputDeviceId = internalSpeakerDeviceId()
         outputChoices = queryOutputChoices()
+        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -107,7 +121,11 @@ class MainActivity : Activity() {
                     choose(selectedPreset)
                     NativeSynth.drumKit()
                     NativeSynth.gain(0.8f)
-                    status("Áudio pronto · ${selectedOutputLabel()} · procurando SMK-37", false)
+                    if (selectedOutputDeviceId > 0) {
+                        status("Áudio preparado · tentando ${selectedOutputLabel()}", true)
+                    } else {
+                        status("Aguardando áudio USB do teclado · celular silenciado", false)
+                    }
                     startMidi()
                 } else {
                     status("Falha ao iniciar áudio · confira a saída", false)
@@ -145,27 +163,23 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun internalSpeakerDeviceId(): Int {
-        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
-        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            ?.id ?: 0
-    }
-
     private fun queryOutputChoices(): List<OutputChoice> {
         val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
         val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .filter { it.type != AudioDeviceInfo.TYPE_UNKNOWN }
+            .filter {
+                it.type != AudioDeviceInfo.TYPE_UNKNOWN &&
+                it.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
+                it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+            }
             .distinctBy { it.id }
             .sortedWith(compareBy<AudioDeviceInfo> {
                 when (it.type) {
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 0
+                    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+                    AudioDeviceInfo.TYPE_USB_ACCESSORY -> 0
                     AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                     AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> 1
-                    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
-                    AudioDeviceInfo.TYPE_USB_ACCESSORY -> 2
-                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 3
-                    else -> 4
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 2
+                    else -> 3
                 }
             }.thenBy { it.productName.toString() })
 
@@ -173,56 +187,61 @@ class MainActivity : Activity() {
             val product = device.productName.toString().trim()
             val suffix = product.takeIf { it.isNotEmpty() && !it.equals("unknown", true) }
                 ?.let { " · $it" } ?: ""
+            val isKeyboard = product.contains("SMK", true) ||
+                product.contains("M-VAVE", true) || product.contains("M VAVE", true)
             val label = when (device.type) {
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do celular"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone conectado ao celular (com microfone)"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone conectado ao celular"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone do celular (com microfone)$suffix"
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone do celular$suffix"
                 AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Saída analógica$suffix"
-                AudioDeviceInfo.TYPE_USB_HEADSET -> "Fone USB$suffix"
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> {
-                    val prefix = if (
-                        product.contains("SMK", ignoreCase = true) ||
-                        product.contains("M-VAVE", ignoreCase = true) ||
-                        product.contains("M VAVE", ignoreCase = true)
-                    ) "P10 do teclado" else "Saída de áudio USB"
-                    prefix + suffix
-                }
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Fone / caixa Bluetooth$suffix"
+                AudioDeviceInfo.TYPE_USB_HEADSET -> if (isKeyboard) "P10 do teclado$suffix" else "Fone USB$suffix"
+                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY ->
+                    if (isKeyboard) "P10 do teclado$suffix" else "Saída de áudio USB$suffix"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO ->
+                    "Fone / caixa Bluetooth$suffix"
                 else -> "Saída de áudio$suffix"
             }
             OutputChoice(device.id, label)
         }
-        return listOf(OutputChoice(0, "Automático · Android")) + found
+        return listOf(OutputChoice(-1, "Aguardar saída externa · celular silenciado")) + found
+    }
+
+    private fun preferredKeyboardOutputId(): Int? {
+        val keyboard = outputChoices.firstOrNull {
+            it.deviceId > 0 && it.label.startsWith("P10 do teclado")
+        }
+        if (keyboard != null) return keyboard.deviceId
+        return outputChoices.firstOrNull {
+            it.deviceId > 0 && (
+                it.label.startsWith("Saída de áudio USB") ||
+                it.label.startsWith("Fone USB")
+            )
+        }?.deviceId
     }
 
     private fun selectedOutputLabel(): String =
-        outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
-            ?: if (selectedOutputDeviceId == 0) "Automático · Android" else "Saída de áudio"
+        if (selectedOutputDeviceId < 0) "Aguardar USB · celular silenciado"
+        else outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
+            ?: "Saída externa"
 
     private fun updateOutputButton() {
         if (::outputButton.isInitialized) outputButton.text = selectedOutputLabel()
     }
 
     private fun onAudioDevicesChanged() {
-        val previousIds = outputChoices.map { it.deviceId }.toSet()
         outputChoices = queryOutputChoices()
-        val newUsbOutput = outputChoices.firstOrNull { choice ->
-            choice.deviceId != 0 &&
-                (choice.label.startsWith("P10 do teclado") ||
-                 choice.label.startsWith("Saída de áudio USB") ||
-                 choice.label.startsWith("Fone USB")) &&
-                !previousIds.contains(choice.deviceId)
-        }
-        val stillAvailable = selectedOutputDeviceId == 0 ||
+        val selectedStillAvailable = selectedOutputDeviceId < 0 ||
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
-        if (!stillAvailable) {
-            selectedOutputDeviceId = outputChoices.firstOrNull {
-                it.label == "Alto-falante do celular"
-            }?.deviceId ?: 0
-            if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId)
-            status("Saída desconectada · ${selectedOutputLabel()}", true)
-        } else if (ready && newUsbOutput != null) {
-            status("Áudio USB detectado · toque em SAÍDA DE ÁUDIO para escolher", true)
+        if (!selectedStillAvailable) {
+            selectedOutputDeviceId = -1
+            if (ready) NativeSynth.setOutputDevice(-1)
+            status("Saída USB desconectada · celular silenciado", false)
+        } else if (selectedOutputDeviceId < 0) {
+            val candidate = preferredKeyboardOutputId()
+            if (candidate != null) {
+                selectedOutputDeviceId = candidate
+                if (ready) NativeSynth.setOutputDevice(candidate)
+                status("Saída USB detectada · ${selectedOutputLabel()}", true)
+            }
         }
         updateOutputButton()
     }
@@ -231,13 +250,17 @@ class MainActivity : Activity() {
         outputChoices = queryOutputChoices()
         val labels = outputChoices.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Escolher saída de áudio")
+            .setTitle("Escolher saída (alto-falante do celular desativado)")
             .setItems(labels) { _, which ->
                 val choice = outputChoices[which]
                 selectedOutputDeviceId = choice.deviceId
                 if (ready) NativeSynth.setOutputDevice(choice.deviceId)
                 updateOutputButton()
-                status("Saída selecionada · ${choice.label}", true)
+                if (choice.deviceId < 0) {
+                    status("Aguardando saída externa · celular silenciado", false)
+                } else {
+                    status("Tentando saída · ${choice.label}", true)
+                }
             }
             .setNegativeButton("Fechar", null)
             .show()
@@ -301,6 +324,10 @@ class MainActivity : Activity() {
         markBurst(br, 0)
 
         left.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        recordButton = tile("● GRAVAR WAV", 14)
+        updateRecordButton()
+        recordButton.setOnClickListener { toggleRecording() }
+        left.addView(recordButton, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
         val test = tile("TESTAR ÁUDIO", 14)
         test.background = rounded(Color.parseColor("#24543D"))
         test.setOnClickListener { testAudio() }
@@ -396,6 +423,114 @@ class MainActivity : Activity() {
         dot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (ok) Color.parseColor("#3DDC84") else Color.parseColor("#FF5555"))
+        }
+    }
+
+    private fun updateRecordButton() {
+        if (!::recordButton.isInitialized) return
+        recordButton.text = if (recordingActive) "■ PARAR GRAVAÇÃO" else "● GRAVAR WAV"
+        recordButton.background = rounded(
+            if (recordingActive) Color.parseColor("#7A252B") else Color.parseColor("#24543D")
+        )
+    }
+
+    private fun toggleRecording() {
+        if (recordingActive) stopRecording(true) else startRecording()
+    }
+
+    private fun startRecording() {
+        if (!ready) {
+            status("O áudio ainda não está pronto", false)
+            return
+        }
+        val fileName = "KeysWorship_" +
+            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".wav"
+        var pendingUri: Uri? = null
+        var descriptor: ParcelFileDescriptor? = null
+        var detached = false
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_MUSIC + "/KeysWorship"
+                    )
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                pendingUri = contentResolver.insert(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values
+                ) ?: throw IllegalStateException("Não foi possível criar o arquivo")
+                descriptor = contentResolver.openFileDescriptor(pendingUri, "w")
+                    ?: throw IllegalStateException("Não foi possível abrir o arquivo")
+                recordingPath = null
+            } else {
+                val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+                val folder = File(base, "KeysWorship")
+                if (!folder.exists() && !folder.mkdirs()) {
+                    throw IllegalStateException("Não foi possível criar a pasta de gravações")
+                }
+                val file = File(folder, fileName)
+                descriptor = ParcelFileDescriptor.open(
+                    file,
+                    ParcelFileDescriptor.MODE_CREATE or
+                        ParcelFileDescriptor.MODE_TRUNCATE or
+                        ParcelFileDescriptor.MODE_READ_WRITE
+                )
+                recordingPath = file.absolutePath
+            }
+
+            val fd = descriptor!!.detachFd()
+            detached = true
+            if (!NativeSynth.startRecording(fd)) {
+                throw IllegalStateException("O gravador de áudio não iniciou")
+            }
+            recordingUri = pendingUri
+            recordingActive = true
+            updateRecordButton()
+            status("Gravando áudio do instrumento · WAV", true)
+            Toast.makeText(this, "Gravação iniciada", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            if (!detached) {
+                try { descriptor?.close() } catch (_: Exception) { }
+            }
+            pendingUri?.let { try { contentResolver.delete(it, null, null) } catch (_: Exception) { } }
+            recordingUri = null
+            recordingPath = null
+            status("Falha ao iniciar gravação: ${e.message ?: "erro"}", false)
+        }
+    }
+
+    private fun stopRecording(showMessage: Boolean) {
+        if (!recordingActive) return
+        val droppedSamples = NativeSynth.stopRecording()
+        recordingActive = false
+        val uri = recordingUri
+        val path = recordingPath
+        recordingUri = null
+        recordingPath = null
+        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            try { contentResolver.update(uri, values, null, null) } catch (_: Exception) { }
+        } else if (path != null) {
+            MediaScannerConnection.scanFile(this, arrayOf(path), arrayOf("audio/wav"), null)
+        }
+        updateRecordButton()
+        val saveLocation = if (uri != null) {
+            "Música/KeysWorship"
+        } else {
+            "Arquivos do app/KeysWorship"
+        }
+        status(
+            if (droppedSamples > 0) "Gravação salva · alguns samples não couberam no buffer"
+            else "Gravação salva · $saveLocation",
+            true
+        )
+        if (showMessage) {
+            Toast.makeText(this, "WAV salvo em $saveLocation", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -627,6 +762,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (recordingActive) stopRecording(false)
         closeMidi()
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
