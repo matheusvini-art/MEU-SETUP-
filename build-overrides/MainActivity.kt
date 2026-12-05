@@ -2520,32 +2520,33 @@ class MainActivity : Activity() {
         })
 
         panel.addView(label(
-            "Escolha um dos 16 pads do CONTROLADOR FÍSICO. A cor aqui é independente das cores dos pads desenhados no aplicativo.",
+            "Pads físicos na mesma disposição do SMK-37: fileira superior 01–08 e fileira inferior 09–16. As cores são independentes do aplicativo.",
             10, Color.WHITE, false
         ).apply { setPadding(0, 0, 0, dp(10)) })
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (rowIndex in 0 until 4) {
+        for (rowIndex in 0 until 2) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (column in 0 until 4) {
-                val index = rowIndex * 4 + column
+            for (column in 0 until 8) {
+                val index = rowIndex * 8 + column
                 val color = smkHardwarePadColor(index)
-                val pad = tile("PAD ${index + 1}", 10).apply {
+                val pad = tile(String.format(Locale.US, "%02d", index + 1), 9).apply {
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(shadeColor(color, 1.18f), shadeColor(color, 0.62f))
                     ).apply {
-                        cornerRadius = dp(12).toFloat()
+                        cornerRadius = dp(8).toFloat()
                         setStroke(dp(2), Color.WHITE)
                     }
                     setTextColor(Color.WHITE)
-                    setPadding(dp(3), dp(6), dp(3), dp(6))
+                    setPadding(dp(1), dp(4), dp(1), dp(4))
+                    contentDescription = "Pad físico ${index + 1}"
                     setOnClickListener {
                         showSmkHardwarePadColorPicker(index)
                     }
                 }
-                row.addView(pad, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                row.addView(pad, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+                    setMargins(dp(2), dp(3), dp(2), dp(3))
                 })
             }
             grid.addView(row)
@@ -2687,6 +2688,8 @@ class MainActivity : Activity() {
 
     private fun applySavedSmkPadColors() {
         if (!supportsSmkPhysicalRgb()) return
+        // Descarta atualizações antigas para que a configuração mais recente prevaleça.
+        midiLedQueue.clear()
         // Cores físicas possuem armazenamento independente dos pads virtuais do app.
         for (pad in 0 until 16) {
             val color = smkHardwarePadColor(pad)
