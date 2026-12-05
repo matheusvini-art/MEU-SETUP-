@@ -62,6 +62,7 @@ static std::mutex g_mx;
 static std::vector<float> g_floatBuffer;
 static bool g_padEnabled = false;
 static std::atomic<int> g_reverbAmount{0}, g_delayAmount{0};
+static std::atomic<bool> g_reverbEnabled{false}, g_delayEnabled{false};
 static std::vector<float> g_delayL, g_delayR;
 static size_t g_delayPos = 0;
 static std::vector<float> g_reverbBuffers[8];
@@ -151,10 +152,14 @@ static void apply(const Ev& e) {
         case EV_EFFECTS: {
             const int reverb = std::max(0, std::min(1000, e.a));
             const int delay = std::max(0, std::min(1000, e.b));
+            const bool reverbEnabled = (e.ch & 1) != 0;
+            const bool delayEnabled = (e.ch & 2) != 0;
             g_reverbAmount.store(reverb, std::memory_order_release);
             g_delayAmount.store(delay, std::memory_order_release);
-            if (reverb == 0) clearReverbBuffers();
-            if (delay == 0) clearDelayBuffers();
+            g_reverbEnabled.store(reverbEnabled, std::memory_order_release);
+            g_delayEnabled.store(delayEnabled, std::memory_order_release);
+            if (!reverbEnabled || reverb == 0) clearReverbBuffers();
+            if (!delayEnabled || delay == 0) clearDelayBuffers();
             break;
         }
     }
@@ -176,6 +181,8 @@ static bool prepareEffects() {
         clearReverbBuffers();
         g_reverbAmount.store(0, std::memory_order_release);
         g_delayAmount.store(0, std::memory_order_release);
+        g_reverbEnabled.store(false, std::memory_order_release);
+        g_delayEnabled.store(false, std::memory_order_release);
         g_padEnabled = false;
         return true;
     } catch (...) {
@@ -186,8 +193,10 @@ static bool prepareEffects() {
 
 static void processEffects(float* samples, int32_t frames) {
     if (!samples || frames <= 0) return;
-    const int reverbSetting = g_reverbAmount.load(std::memory_order_acquire);
-    const int delaySetting = g_delayAmount.load(std::memory_order_acquire);
+    const int reverbSetting = g_reverbEnabled.load(std::memory_order_acquire)
+        ? g_reverbAmount.load(std::memory_order_acquire) : 0;
+    const int delaySetting = g_delayEnabled.load(std::memory_order_acquire)
+        ? g_delayAmount.load(std::memory_order_acquire) : 0;
     if (reverbSetting == 0 && delaySetting == 0) return;
 
     const float reverbMix = reverbSetting / 1000.0f;
@@ -565,10 +574,15 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPad(
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
-        JNIEnv*, jobject, jfloat reverb, jfloat delay) {
-    if (g_syn) push(Ev{EV_EFFECTS, 0,
-        static_cast<int>(std::max(0.0f, std::min(1.0f, reverb)) * 1000.0f),
-        static_cast<int>(std::max(0.0f, std::min(1.0f, delay)) * 1000.0f)});
+        JNIEnv*, jobject, jfloat reverb, jfloat delay,
+        jboolean reverbEnabled, jboolean delayEnabled) {
+    if (g_syn) {
+        const int flags = (reverbEnabled == JNI_TRUE ? 1 : 0) |
+                          (delayEnabled == JNI_TRUE ? 2 : 0);
+        push(Ev{EV_EFFECTS, flags,
+            static_cast<int>(std::max(0.0f, std::min(1.0f, reverb)) * 1000.0f),
+            static_cast<int>(std::max(0.0f, std::min(1.0f, delay)) * 1000.0f)});
+    }
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
@@ -678,6 +692,8 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_padEnabled = false;
     g_reverbAmount.store(0, std::memory_order_release);
     g_delayAmount.store(0, std::memory_order_release);
+    g_reverbEnabled.store(false, std::memory_order_release);
+    g_delayEnabled.store(false, std::memory_order_release);
     g_head.store(0, std::memory_order_release);
     g_tail.store(0, std::memory_order_release);
 }
