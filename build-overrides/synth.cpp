@@ -56,7 +56,7 @@ static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = saída do celular sile
 static std::atomic<int32_t> g_activeDeviceId{0};
 static std::atomic<bool> g_outputMuted{true};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
-static std::atomic<int> g_bursts{1};
+static std::atomic<int> g_bursts{2};
 static std::mutex g_mx;
 // Alocado antes do início do áudio. O callback não aloca memória.
 static std::vector<float> g_floatBuffer;
@@ -451,7 +451,7 @@ static bool openStreamForDevice(int32_t deviceId) {
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(g_stream);
     const int32_t safeFrames = std::max<int32_t>(2048, capacity > 0 ? capacity : g_burst * 8);
     g_floatBuffer.resize(static_cast<size_t>(safeFrames) * 2);
-    AAudioStream_setBufferSizeInFrames(g_stream, g_burst * g_bursts.load());
+    AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(2, g_bursts.load()));
     LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, destino pedido=%d, destino ativo=%d",
         g_rate, static_cast<int>(g_format), g_burst, capacity, deviceId, g_activeDeviceId.load());
     return true;
@@ -510,7 +510,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     if (!g_set) { closeStream(); return JNI_FALSE; }
     fluid_settings_setnum(g_set, "synth.sample-rate", g_rate);
     fluid_settings_setint(g_set, "synth.threadsafe-api", 0);
-    fluid_settings_setint(g_set, "synth.polyphony", 96);
+    fluid_settings_setint(g_set, "synth.polyphony", 64);
     fluid_settings_setint(g_set, "synth.cpu-cores", 1);
     fluid_settings_setint(g_set, "synth.chorus.active", 0);
     fluid_settings_setint(g_set, "synth.reverb.active", 0);
@@ -526,7 +526,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     g_sf[1] = fluid_synth_sfload(g_syn, kawaiPath, 1);
     env->ReleaseStringUTFChars(gm, gmPath);
     env->ReleaseStringUTFChars(kawai, kawaiPath);
-    fluid_synth_set_gain(g_syn, 0.8f);
+    fluid_synth_set_gain(g_syn, 0.55f);
     LOG("SoundFonts: GeneralUser=%d Kawai=%d; rate=%d format=%d burst=%d",
         g_sf[0], g_sf[1], g_rate, static_cast<int>(g_format), g_burst);
     if (g_sf[0] < 0 && g_sf[1] < 0) {
@@ -643,7 +643,7 @@ JNIEXPORT jlong JNICALL Java_com_keysworship_NativeSynth_nativeStopRecording(
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*, jobject, jint n) {
     g_bursts = n < 1 ? 1 : n;
-    if (g_stream) AAudioStream_setBufferSizeInFrames(g_stream, g_burst * g_bursts.load());
+    if (g_stream) AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(2, g_bursts.load()));
 }
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
