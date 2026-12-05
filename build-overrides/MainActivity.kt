@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     private lateinit var knobsButton: TextView
     private lateinit var editPadsButton: TextView
     private var masterVolumeSeek: SeekBar? = null
+    private var delayMeterText: TextView? = null
+    private var delayMeterBar: ProgressBar? = null
+    private var lastDelayMeterProgress = -1
     private var padLayerSwitch: Switch? = null
     private var reverbSwitchControl: Switch? = null
     private var delaySwitchControl: Switch? = null
@@ -484,6 +487,33 @@ class MainActivity : Activity() {
             topMargin = dp(9)
         })
 
+        val delayMeterCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#1B2531"), 0, 0, 11)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+        val delayMeterHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        delayMeterText = label("DELAY · ${(delayLevel * 100).toInt()}%", 9, Color.WHITE, true)
+        delayMeterHeader.addView(delayMeterText, LinearLayout.LayoutParams(0, dp(18), 1f))
+        delayMeterHeader.addView(label("NÍVEL", 8, muted, true))
+        delayMeterCard.addView(delayMeterHeader)
+        delayMeterBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = (delayLevel * 100).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3D7BFF"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#34404E"))
+            minimumHeight = dp(6)
+        }
+        delayMeterCard.addView(delayMeterBar, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            topMargin = dp(4)
+        })
+        sidebar.addView(delayMeterCard, LinearLayout.LayoutParams(-1, dp(43)).apply {
+            topMargin = dp(7)
+        })
+
         knobsButton = tile("CONFIGURAR KNOBS K1–K8", 10).apply {
             background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 12)
             setOnClickListener { showKnobMappingDialog() }
@@ -731,6 +761,31 @@ class MainActivity : Activity() {
     private fun setDelayLevel(level: Float) {
         delayLevel = level.coerceIn(0f, 1f)
         syncEffects()
+        updateDelayMeter()
+    }
+
+    private fun updateDelayMeter() {
+        val progress = (delayLevel * 100f).toInt().coerceIn(0, 100)
+        val enabled = delayEnabled
+        ui.post {
+            val previous = delayMeterBar?.progress ?: lastDelayMeterProgress
+            val direction = when {
+                previous < 0 -> ""
+                progress > previous -> "  ↑"
+                progress < previous -> "  ↓"
+                enabled -> "  · ATIVO"
+                else -> "  · DESLIGADO"
+            }
+            delayMeterText?.text = "DELAY · $progress%$direction"
+            delayMeterText?.setTextColor(
+                if (enabled) Color.WHITE else muted
+            )
+            delayMeterBar?.progressTintList = android.content.res.ColorStateList.valueOf(
+                if (enabled) Color.parseColor("#3D7BFF") else Color.parseColor("#657080")
+            )
+            delayMeterBar?.setProgress(progress, true)
+            lastDelayMeterProgress = progress
+        }
     }
 
     private fun setReverbEnabled(enabled: Boolean) {
@@ -744,6 +799,7 @@ class MainActivity : Activity() {
     private fun setDelayEnabled(enabled: Boolean) {
         delayEnabled = enabled
         syncEffects()
+        updateDelayMeter()
         ui.post {
             delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
         }
