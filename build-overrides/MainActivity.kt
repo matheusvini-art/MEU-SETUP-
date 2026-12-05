@@ -2,6 +2,8 @@ package com.keysworship
 
 import android.app.Activity
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.midi.*
@@ -80,6 +82,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
+        audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
@@ -90,14 +93,14 @@ class MainActivity : Activity() {
         Thread {
             val gm = copyAsset("GeneralUser-GS.sf2")
             val kw = copyAsset("KawaiStereoGrand.sf3")
-            val ok = NativeSynth.start(gm, kw)
+            val ok = NativeSynth.start(gm, kw, internalSpeakerDeviceId())
             ui.post {
                 if (ok) {
                     ready = true
                     choose(selectedPreset)
                     NativeSynth.drumKit()
                     NativeSynth.gain(0.8f)
-                    status("Áudio pronto · procurando SMK-37", false)
+                    status("Áudio pronto · alto-falante interno · procurando SMK-37", false)
                     startMidi()
                 } else {
                     status("Falha ao iniciar áudio · confira a saída", false)
@@ -118,11 +121,36 @@ class MainActivity : Activity() {
             .setAudioAttributes(attributes)
             .setAcceptsDelayedFocusGain(false)
             .setOnAudioFocusChangeListener { change ->
-                if (change == AudioManager.AUDIOFOCUS_LOSS && ready) NativeSynth.panic()
+                // Não dispara pânico quando o Android troca a rota de áudio.
             }
             .build()
         audioFocusRequest = request
         audioManager?.requestAudioFocus(request)
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            ui.post { forceInternalSpeakerRoute() }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            ui.post { forceInternalSpeakerRoute() }
+        }
+    }
+
+    private fun internalSpeakerDeviceId(): Int {
+        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            ?.id ?: 0
+    }
+
+    private fun forceInternalSpeakerRoute() {
+        val speakerId = internalSpeakerDeviceId()
+        if (ready && speakerId > 0) {
+            NativeSynth.setOutputDevice(speakerId)
+            status("Áudio direcionado ao alto-falante · SMK-37 ativo", true)
+        }
     }
 
     private fun buildUi(): View {
@@ -505,6 +533,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         closeMidi()
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
+        try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
         NativeSynth.stop()
         super.onDestroy()
