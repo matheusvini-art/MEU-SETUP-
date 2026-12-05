@@ -11,13 +11,14 @@ object NativeSynth {
     private const val GAIN = 5
     private const val PANIC = 6
 
-    private external fun nativeInit(gmPath: String, kawaiPath: String): Boolean
+    private external fun nativeInit(gmPath: String, kawaiPath: String, outputDeviceId: Int): Boolean
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
+    private external fun nativeSetOutputDevice(deviceId: Int)
     private external fun nativeSetBursts(n: Int)
     private external fun nativeInfo(): String
     private external fun nativeStop()
 
-    fun start(gm: String, kawai: String) = nativeInit(gm, kawai)
+    fun start(gm: String, kawai: String, speakerDeviceId: Int) = nativeInit(gm, kawai, speakerDeviceId)
     fun stop() = nativeStop()
     fun noteOn(ch: Int, key: Int, vel: Int) = nativeEvent(ON, ch, key, vel)
     fun noteOff(ch: Int, key: Int) = nativeEvent(OFF, ch, key, 0)
@@ -25,6 +26,7 @@ object NativeSynth {
     fun bend(ch: Int, value14: Int) = nativeEvent(BEND, ch, value14, 0)
     fun gain(value: Float) = nativeEvent(GAIN, 0, (value * 1000).toInt(), 0)
     fun panic() = nativeEvent(PANIC, 0, 0, 0)
+    fun setOutputDevice(deviceId: Int) = nativeSetOutputDevice(deviceId)
     fun setBursts(n: Int) = nativeSetBursts(n)
     fun info(): String = nativeInfo()
 
