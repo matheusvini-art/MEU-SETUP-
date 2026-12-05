@@ -40,5 +40,5 @@ object NativeSynth {
     }
 
     /** Seleciona o banco GM de percussão no canal 10 (índice MIDI 9). */
-    fun drumKit() = nativeEvent(PROG, 9, 0, 0)
+    fun drumKit(program: Int = 0) = nativeEvent(PROG, 9, 0, program.coerceIn(0, 127))
 }
