@@ -655,6 +655,7 @@ class MainActivity : Activity() {
     private fun updateDrumLibraryHeader() {
         if (!::gridTitle.isInitialized) return
         if (drumMode && drumPresetLibraryVisible) {
+            editPadsButton.visibility = View.GONE
             gridTitle.text = "PRESETS DE DRUMS"
             gridSubtitle.text = "Escolha um kit para carregar nos 16 pads"
             drumKitButton.text = "VOLTAR AOS PADS"
@@ -1675,7 +1676,11 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            0xB0 -> NativeSynth.cc(channel, a, b)
+            0xB0 -> {
+                if (!handleMidiControlChange(inputChannel, a, b)) {
+                    NativeSynth.cc(channel, a, b)
+                }
+            }
             0xE0 -> NativeSynth.bend(channel, (b shl 7) or a)
         }
     }
