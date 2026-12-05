@@ -2266,14 +2266,24 @@ class MainActivity : Activity() {
         if (openId >= 0 || openingId >= 0) return
         val manager = midi ?: return
         val candidates = manager.devices
-            .filter { it.outputPortCount > 0 && !triedDevices.contains(it.id) }
-            .sortedBy {
-                when (it.type) {
-                    MidiDeviceInfo.TYPE_USB -> 0
-                    MidiDeviceInfo.TYPE_BLUETOOTH -> 1
-                    else -> 2
-                }
+            .filter { info ->
+                val deviceName = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
+                info.outputPortCount > 0 &&
+                    !triedDevices.contains(info.id) &&
+                    !deviceName.contains("private", ignoreCase = true)
             }
+            .sortedWith(
+                compareBy<MidiDeviceInfo> {
+                    when (it.type) {
+                        MidiDeviceInfo.TYPE_USB -> 0
+                        MidiDeviceInfo.TYPE_BLUETOOTH -> 1
+                        else -> 2
+                    }
+                }.thenBy {
+                    val name = it.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
+                    if (isSmkName(name)) 0 else 1
+                }
+            )
         val next = candidates.firstOrNull()
         if (next == null) {
             status("Conecte o SMK-37 por USB", false)
@@ -2339,6 +2349,15 @@ class MainActivity : Activity() {
                     supportsSmkPhysicalRgb()) {
                     applySavedSmkPadColors()
                 }
+                val otherMidiDevices = manager.devices
+                    .filter { it.id != deviceInfo.id }
+                    .joinToString(" | ") { info ->
+                        val name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI"
+                        "$name (IN:${info.inputPortCount}, OUT:${info.outputPortCount})"
+                    }
+                if (otherMidiDevices.isNotBlank()) {
+                    midiConnectionDetails += " · auxiliares: $otherMidiDevices"
+                }
             } catch (_: Exception) {
                 try { ledInput?.close() } catch (_: Exception) { }
                 port.close()
@@ -2372,17 +2391,16 @@ class MainActivity : Activity() {
     private fun connectPrivateSmkRgbPort(mainDeviceId: Int): Boolean {
         val manager = midi ?: return false
         val candidates = manager.devices.filter { candidate ->
+            val candidateName = candidate.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
             candidate.id != mainDeviceId && candidate.inputPortCount > 0 &&
-                isSmkName(candidate.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "")
+                isSmkName(candidateName) &&
+                (candidateName.contains("private", ignoreCase = true) ||
+                    candidate.ports.any {
+                        it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT &&
+                            it.name.contains("private", ignoreCase = true)
+                    })
         }
-        val target = candidates.firstOrNull { candidate ->
-            val name = candidate.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
-            name.contains("private", ignoreCase = true) ||
-                candidate.ports.any {
-                    it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT &&
-                        it.name.contains("private", ignoreCase = true)
-                }
-        } ?: return false
+        val target = candidates.firstOrNull() ?: return false
 
         manager.openDevice(target, { device ->
             if (device == null || openId < 0) {
