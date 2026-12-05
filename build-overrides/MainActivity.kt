@@ -3,7 +3,12 @@ package com.keysworship
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentValues
+import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.media.AudioDeviceCallback
@@ -25,7 +30,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.widget.*
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,6 +101,23 @@ class MainActivity : Activity() {
 
     private data class OutputChoice(val deviceId: Int, val label: String)
     private data class DrumPad(val name: String, val note: Int, val color: Int)
+    private data class CustomPad(val title: String, val path: String)
+    private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
+    private class FloatSampleBuffer {
+        private var values = FloatArray(8192)
+        var size: Int = 0
+            private set
+        fun add(value: Float) {
+            if (size == values.size) values = values.copyOf(values.size * 2)
+            values[size++] = value
+        }
+        fun toArray(): FloatArray = values.copyOf(size)
+    }
+    private val customPadSamples = mutableMapOf<Int, CustomPad>()
+    private val customPadLabels = mutableMapOf<Int, String>()
+    private val padImportTokens = IntArray(16)
+    private var pendingPadPickerIndex = -1
+    private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
     private val drumPads = listOf(
         DrumPad("BUMBO", 36, 0xFF3D7BFF.toInt()),
         DrumPad("CAIXA", 38, 0xFFFF9F43.toInt()),
@@ -111,6 +136,9 @@ class MainActivity : Activity() {
         DrumPad("BELL", 53, 0xFF9BD65B.toInt()),
         DrumPad("SHAKER", 82, 0xFF9BD65B.toInt())
     )
+
+    private val REQUEST_PAD_AUDIO = 4107
+    private val MAX_PAD_AUDIO_SECONDS = 10
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(fill: Int, stroke: Int = 0, strokeW: Int = 0, r: Int = 18) =
@@ -147,6 +175,7 @@ class MainActivity : Activity() {
                     NativeSynth.gain(0.55f)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+                    restoreSavedPadSamples()
                     if (selectedOutputDeviceId > 0) {
                         status("Áudio preparado · tentando ${selectedOutputLabel()}", true)
                     } else {
@@ -539,12 +568,17 @@ class MainActivity : Activity() {
                     }
                 } else if (drumMode) {
                     val pad = drumPads[idx]
-                    t = tile(pad.name, 11).apply {
+                    t = tile(String.format(Locale.getDefault(), "%02d\n%s",
+                        idx + 1, drumPadTitle(idx)), 10).apply {
                         background = rounded(Color.parseColor("#202936"), pad.color, 1, 15)
                         setTextColor(Color.WHITE)
                         setPadding(dp(4), dp(4), dp(4), dp(4))
                     }
-                    t.setOnClickListener { if (ready) playDrumPad(pad.note) }
+                    t.setOnClickListener { if (ready) playDrumPad(idx) }
+                    t.setOnLongClickListener {
+                        configureDrumPad(idx)
+                        true
+                    }
                 } else {
                     val preset = Presets.list[idx]
                     val selected = idx == selectedPreset
@@ -571,7 +605,7 @@ class MainActivity : Activity() {
             drumKitButton.text = "VOLTAR AOS PADS"
         } else if (drumMode) {
             gridTitle.text = "DRUM PADS"
-            gridSubtitle.text = "Kit ${drumKits[selectedDrumKit].name} · toque para disparar"
+            gridSubtitle.text = "Kit ${drumKits[selectedDrumKit].name} · toque para tocar · segure para configurar"
             drumKitButton.text = "TROCAR PRESET"
         } else {
             gridTitle.text = "BIBLIOTECA DE SONS"
@@ -845,10 +879,409 @@ class MainActivity : Activity() {
         ui.postDelayed({ if (token == testToken && ready) NativeSynth.noteOff(channel, note) }, 450)
     }
 
-    private fun playDrumPad(note: Int) {
-        NativeSynth.noteOn(9, note, 120)
-        ui.postDelayed({ if (ready) NativeSynth.noteOff(9, note) }, 220)
+    private fun playDrumPad(index: Int) {
+        if (index !in 0..15) return
+        if (customPadSamples.containsKey(index)) {
+            NativeSynth.playCustomPad(index)
+        } else {
+            val note = drumPads[index].note
+            NativeSynth.noteOn(9, note, 120)
+            ui.postDelayed({ if (ready) NativeSynth.noteOff(9, note) }, 220)
+        }
     }
+
+    private fun drumPadTitle(index: Int): String =
+        customPadSamples[index]?.title ?: customPadLabels[index] ?: drumPads[index].name
+
+    private fun configureDrumPad(index: Int) {
+        if (!ready) {
+            Toast.makeText(this, "O áudio ainda está carregando", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val options = mutableListOf("IMPORTAR ÁUDIO DO APARELHO", "RENOMEAR PAD")
+        if (customPadSamples.containsKey(index)) {
+            options.add("REMOVER SOM IMPORTADO")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("PAD ${index + 1} · ${drumPadTitle(index)}")
+            .setItems(options.toTypedArray()) { _, selected ->
+                when (selected) {
+                    0 -> requestPadAudio(index)
+                    1 -> renameDrumPad(index)
+                    2 -> removeCustomPad(index)
+                }
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestPadAudio(index: Int) {
+        pendingPadPickerIndex = index
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_PAD_AUDIO)
+        } catch (_: Exception) {
+            pendingPadPickerIndex = -1
+            Toast.makeText(this, "Não foi possível abrir os arquivos de áudio", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PAD_AUDIO) return
+        val index = pendingPadPickerIndex
+        pendingPadPickerIndex = -1
+        val uri = data?.data
+        if (resultCode == RESULT_OK && index in 0..15 && uri != null) {
+            importPadAudio(index, uri)
+        }
+    }
+
+    private fun renameDrumPad(index: Int) {
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            setText(drumPadTitle(index))
+            setSelection(text.length)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("NOME DO PAD ${index + 1}")
+            .setView(field)
+            .setPositiveButton("SALVAR") { _, _ ->
+                val name = field.text.toString().trim().take(24)
+                if (name.isNotEmpty()) {
+                    val sample = customPadSamples[index]
+                    if (sample != null) {
+                        customPadSamples[index] = sample.copy(title = name)
+                        padPreferences.edit().putString("pad_${index}_title", name).apply()
+                    } else {
+                        customPadLabels[index] = name
+                        padPreferences.edit().putString("pad_${index}_label", name).apply()
+                    }
+                    renderGrid()
+                }
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun removeCustomPad(index: Int) {
+        val previous = customPadSamples.remove(index)
+        NativeSynth.clearCustomPad(index)
+        previous?.let { File(it.path).delete() }
+        customPadLabels.remove(index)
+        padPreferences.edit()
+            .remove("pad_${index}_path")
+            .remove("pad_${index}_title")
+            .remove("pad_${index}_label")
+            .apply()
+        renderGrid()
+        Toast.makeText(this, "Pad ${index + 1} voltou ao som do kit", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun restoreSavedPadSamples() {
+        for (index in 0 until 16) {
+            val path = padPreferences.getString("pad_${index}_path", null)
+            val title = padPreferences.getString("pad_${index}_title", null)
+            val label = padPreferences.getString("pad_${index}_label", null)
+            if (!label.isNullOrBlank()) customPadLabels[index] = label
+            if (path.isNullOrBlank() || title.isNullOrBlank() || !File(path).isFile) continue
+            val token = ++padImportTokens[index]
+            Thread {
+                val decoded = try { decodePadAudio(File(path)) } catch (_: Exception) { null }
+                ui.post {
+                    if (token != padImportTokens[index] || !ready) return@post
+                    if (decoded != null && NativeSynth.loadCustomPad(index, decoded.samples, decoded.sampleRate)) {
+                        customPadSamples[index] = CustomPad(title, path)
+                        if (::grid.isInitialized && drumMode) renderGrid()
+                    }
+                }
+            }.start()
+        }
+    }
+
+    private fun importPadAudio(index: Int, uri: Uri) {
+        val token = ++padImportTokens[index]
+        Toast.makeText(this, "Importando som para o pad ${index + 1}...", Toast.LENGTH_SHORT).show()
+        Thread {
+            var importedFile: File? = null
+            var failure: String? = null
+            var decoded: DecodedPadAudio? = null
+            try {
+                val displayName = queryAudioDisplayName(uri)
+                val title = displayName.substringBeforeLast('.', displayName)
+                    .trim().ifBlank { "PAD ${index + 1}" }.take(24)
+                val extension = displayName.substringAfterLast('.', "audio")
+                    .lowercase(Locale.US).filter { it.isLetterOrDigit() }.take(8)
+                    .ifBlank { "audio" }
+                val folder = File(filesDir, "custom_drum_pads")
+                if (!folder.exists() && !folder.mkdirs()) {
+                    throw IllegalStateException("Não foi possível criar a pasta dos samples")
+                }
+                importedFile = File(folder, "pad_${index + 1}_${System.currentTimeMillis()}.$extension")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    importedFile!!.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Não foi possível ler esse arquivo")
+                if (importedFile!!.length() == 0L) throw IllegalStateException("O arquivo está vazio")
+                decoded = decodePadAudio(importedFile!!)
+                if (decoded!!.samples.isEmpty()) throw IllegalStateException("Não encontrei áudio nesse arquivo")
+            } catch (e: Exception) {
+                failure = e.message ?: "Formato de áudio não reconhecido"
+            }
+            val resultFile = importedFile
+            val resultAudio = decoded
+            val error = failure
+            ui.post {
+                if (token != padImportTokens[index]) {
+                    resultFile?.delete()
+                    return@post
+                }
+                if (error != null || resultFile == null || resultAudio == null ||
+                    !NativeSynth.loadCustomPad(index, resultAudio.samples, resultAudio.sampleRate)) {
+                    resultFile?.delete()
+                    Toast.makeText(this,
+                        error ?: "Não foi possível carregar o áudio. Tente WAV, MP3, OGG ou M4A.",
+                        Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val previous = customPadSamples.put(index, CustomPad(
+                    queryAudioTitle(resultFile.name), resultFile.absolutePath
+                ))
+                padPreferences.edit()
+                    .putString("pad_${index}_path", resultFile.absolutePath)
+                    .putString("pad_${index}_title", customPadSamples[index]!!.title)
+                    .apply()
+                previous?.let { if (it.path != resultFile.absolutePath) File(it.path).delete() }
+                customPadLabels.remove(index)
+                padPreferences.edit().remove("pad_${index}_label").apply()
+                renderGrid()
+                Toast.makeText(this, "Som carregado no pad ${index + 1}", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
+
+    private fun queryAudioDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0) return cursor.getString(column) ?: "sample.audio"
+            }
+        }
+        return "sample.audio"
+    }
+
+    private fun queryAudioTitle(fileName: String): String =
+        fileName.substringAfter('_', fileName).substringBeforeLast('_', fileName)
+            .substringBeforeLast('.').replace('_', ' ').take(24).ifBlank { "SAMPLE" }
+
+    private fun decodePadAudio(file: File): DecodedPadAudio {
+        decodePcmWav(file)?.let { return it }
+        return decodeCompressedPadAudio(file)
+    }
+
+    private fun decodePcmWav(file: File): DecodedPadAudio? {
+        RandomAccessFile(file, "r").use { raf ->
+            if (raf.length() < 44) return null
+            val riff = ByteArray(4)
+            raf.readFully(riff)
+            if (String(riff, Charsets.US_ASCII) != "RIFF") return null
+            readWavIntLE(raf)
+            val wave = ByteArray(4)
+            raf.readFully(wave)
+            if (String(wave, Charsets.US_ASCII) != "WAVE") return null
+
+            var encoding = 0
+            var channels = 0
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var dataOffset = -1L
+            var dataSize = 0L
+            while (raf.filePointer + 8 <= raf.length()) {
+                val idBytes = ByteArray(4)
+                raf.readFully(idBytes)
+                val chunkId = String(idBytes, Charsets.US_ASCII)
+                val chunkSize = readWavIntLE(raf).toLong() and 0xFFFFFFFFL
+                val chunkStart = raf.filePointer
+                when (chunkId) {
+                    "fmt " -> if (chunkSize >= 16) {
+                        encoding = readWavShortLE(raf)
+                        channels = readWavShortLE(raf)
+                        sampleRate = readWavIntLE(raf)
+                        readWavIntLE(raf)
+                        readWavShortLE(raf)
+                        bitsPerSample = readWavShortLE(raf)
+                    }
+                    "data" -> {
+                        dataOffset = chunkStart
+                        dataSize = chunkSize
+                    }
+                }
+                val next = chunkStart + chunkSize + (chunkSize and 1L)
+                raf.seek(next.coerceAtMost(raf.length()))
+                if (dataOffset >= 0 && encoding != 0) break
+            }
+            if (dataOffset < 0 || channels !in 1..8 || sampleRate !in 8000..192000) return null
+            if (!((encoding == 1 && bitsPerSample in listOf(8, 16, 24, 32)) ||
+                  (encoding == 3 && bitsPerSample == 32))) return null
+            val bytesPerSample = bitsPerSample / 8
+            val frameBytes = channels * bytesPerSample
+            if (frameBytes <= 0) return null
+            val frameCount = minOf(dataSize / frameBytes, sampleRate.toLong() * MAX_PAD_AUDIO_SECONDS)
+            if (frameCount <= 0) return null
+            raf.seek(dataOffset)
+            val output = FloatSampleBuffer()
+            repeat(frameCount.toInt()) {
+                var sum = 0f
+                repeat(channels) {
+                    val sample = when {
+                        encoding == 3 -> java.lang.Float.intBitsToFloat(readWavIntLE(raf)).coerceIn(-1f, 1f)
+                        bitsPerSample == 8 -> (raf.readUnsignedByte() - 128) / 128f
+                        bitsPerSample == 16 -> {
+                            val raw = readWavShortLE(raf)
+                            val signed = if (raw >= 32768) raw - 65536 else raw
+                            signed / 32768f
+                        }
+                        bitsPerSample == 24 -> {
+                            val b0 = raf.readUnsignedByte()
+                            val b1 = raf.readUnsignedByte()
+                            val b2 = raf.readUnsignedByte()
+                            var raw = b0 or (b1 shl 8) or (b2 shl 16)
+                            if ((raw and 0x800000) != 0) raw = raw or -0x1000000
+                            raw / 8388608f
+                        }
+                        else -> readWavIntLE(raf) / 2147483648f
+                    }
+                    sum += sample
+                }
+                output.add((sum / channels).coerceIn(-1f, 1f))
+            }
+            return DecodedPadAudio(output.toArray(), sampleRate)
+        }
+    }
+
+    private fun readWavShortLE(raf: RandomAccessFile): Int {
+        val lo = raf.readUnsignedByte()
+        val hi = raf.readUnsignedByte()
+        return lo or (hi shl 8)
+    }
+
+    private fun readWavIntLE(raf: RandomAccessFile): Int {
+        val b0 = raf.readUnsignedByte()
+        val b1 = raf.readUnsignedByte()
+        val b2 = raf.readUnsignedByte()
+        val b3 = raf.readUnsignedByte()
+        return b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+    }
+
+    private fun decodeCompressedPadAudio(file: File): DecodedPadAudio {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: throw IllegalArgumentException("Nenhuma faixa de áudio encontrada")
+            val format = extractor.getTrackFormat(trackIndex)
+            val mime = format.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalArgumentException("Formato de áudio inválido")
+            extractor.selectTrack(trackIndex)
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+            val output = FloatSampleBuffer()
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var attempts = 0
+            while (!outputDone && attempts++ < 1600) {
+                if (!inputDone) {
+                    val inputIndex = codec.dequeueInputBuffer(10000)
+                    if (inputIndex >= 0) {
+                        val input = codec.getInputBuffer(inputIndex)
+                            ?: throw IllegalStateException("Buffer de áudio indisponível")
+                        input.clear()
+                        val size = extractor.readSampleData(input, 0)
+                        if (size < 0) {
+                            codec.queueInputBuffer(inputIndex, 0, 0, 0,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(inputIndex, 0, size,
+                                extractor.sampleTime.coerceAtLeast(0L), 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                val outputIndex = codec.dequeueOutputBuffer(info, 10000)
+                when {
+                    outputIndex >= 0 -> {
+                        val decoded = codec.getOutputBuffer(outputIndex)
+                        if (info.size > 0 && decoded != null) {
+                            val outFormat = codec.outputFormat
+                            if (outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                                sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                                channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            if (Build.VERSION.SDK_INT >= 24 && outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                                pcmEncoding = outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            if (channels !in 1..8 || sampleRate !in 8000..192000)
+                                throw IllegalArgumentException("Formato de áudio não suportado")
+                            val bytesPerSample = when (pcmEncoding) {
+                                AudioFormat.ENCODING_PCM_FLOAT -> 4
+                                AudioFormat.ENCODING_PCM_16BIT -> 2
+                                else -> throw IllegalArgumentException("Use áudio PCM 16-bit ou float")
+                            }
+                            val buffer = decoded.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            val frameBytes = channels * bytesPerSample
+                            val maxFrames = sampleRate * MAX_PAD_AUDIO_SECONDS
+                            while (buffer.remaining() >= frameBytes && output.size < maxFrames) {
+                                var sum = 0f
+                                repeat(channels) {
+                                    val value = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT)
+                                        buffer.float.coerceIn(-1f, 1f)
+                                    else
+                                        (buffer.short.toInt() / 32768f).coerceIn(-1f, 1f)
+                                    sum += value
+                                }
+                                output.add((sum / channels).coerceIn(-1f, 1f))
+                            }
+                        }
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0)
+                            outputDone = true
+                        codec.releaseOutputBuffer(outputIndex, false)
+                    }
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFormat = codec.outputFormat
+                        sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (Build.VERSION.SDK_INT >= 24 && outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                            pcmEncoding = outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    }
+                }
+            }
+            if (output.size == 0) throw IllegalArgumentException("Não foi possível decodificar esse áudio")
+            return DecodedPadAudio(output.toArray(), sampleRate)
+        } finally {
+            try { codec?.stop() } catch (_: Exception) { }
+            try { codec?.release() } catch (_: Exception) { }
+            extractor.release()
+        }
+    }
+
+
 
     private fun tick() {
         if (ready) info.text = NativeSynth.info() + " · MIDI: " + midiNotes.get() + " notas"
