@@ -880,9 +880,20 @@ class MainActivity : Activity() {
         val amount = midiValue.coerceIn(0, 127) / 127f
         when (knobTargets[index]) {
             "MASTER" -> setMasterLevel(amount * 1.5f)
-            "DELAY" -> setDelayLevel(amount)
-            "REVERB" -> setReverbLevel(amount)
-            "PAD_VOLUME" -> setPadVolume(amount)
+            // Os knobs de nível também ativam o efeito ao sair do zero.
+            // Assim o usuário não precisa mapear outro knob apenas para ligar delay/reverb/pad.
+            "DELAY" -> {
+                setDelayLevel(amount)
+                if (amount > 0f && !delayEnabled) setDelayEnabled(true)
+            }
+            "REVERB" -> {
+                setReverbLevel(amount)
+                if (amount > 0f && !reverbEnabled) setReverbEnabled(true)
+            }
+            "PAD_VOLUME" -> {
+                setPadVolume(amount)
+                if (amount > 0f && !padEnabled) setPadEnabled(true)
+            }
             "REVERB_TOGGLE" -> setReverbEnabled(midiValue >= 64)
             "DELAY_TOGGLE" -> setDelayEnabled(midiValue >= 64)
             "PAD_TOGGLE" -> setPadEnabled(midiValue >= 64)
