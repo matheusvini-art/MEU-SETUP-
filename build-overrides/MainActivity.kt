@@ -1011,11 +1011,12 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Importando som para o pad ${index + 1}...", Toast.LENGTH_SHORT).show()
         Thread {
             var importedFile: File? = null
+            var importedTitle = "PAD ${index + 1}"
             var failure: String? = null
             var decoded: DecodedPadAudio? = null
             try {
                 val displayName = queryAudioDisplayName(uri)
-                val title = displayName.substringBeforeLast('.', displayName)
+                importedTitle = displayName.substringBeforeLast('.', displayName)
                     .trim().ifBlank { "PAD ${index + 1}" }.take(24)
                 val extension = displayName.substringAfterLast('.', "audio")
                     .lowercase(Locale.US).filter { it.isLetterOrDigit() }.take(8)
@@ -1035,6 +1036,7 @@ class MainActivity : Activity() {
                 failure = e.message ?: "Formato de áudio não reconhecido"
             }
             val resultFile = importedFile
+            val resultTitle = importedTitle
             val resultAudio = decoded
             val error = failure
             ui.post {
@@ -1051,7 +1053,7 @@ class MainActivity : Activity() {
                     return@post
                 }
                 val previous = customPadSamples.put(index, CustomPad(
-                    queryAudioTitle(resultFile.name), resultFile.absolutePath
+                    resultTitle, resultFile.absolutePath
                 ))
                 padPreferences.edit()
                     .putString("pad_${index}_path", resultFile.absolutePath)
@@ -1075,10 +1077,6 @@ class MainActivity : Activity() {
         }
         return "sample.audio"
     }
-
-    private fun queryAudioTitle(fileName: String): String =
-        fileName.substringAfter('_', fileName).substringBeforeLast('_', fileName)
-            .substringBeforeLast('.').replace('_', ' ').take(24).ifBlank { "SAMPLE" }
 
     private fun decodePadAudio(file: File): DecodedPadAudio {
         decodePcmWav(file)?.let { return it }
