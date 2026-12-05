@@ -63,6 +63,12 @@ class MainActivity : Activity() {
     private var delayMeterText: TextView? = null
     private var delayMeterBar: ProgressBar? = null
     private var lastDelayMeterProgress = -1
+    private var reverbMeterText: TextView? = null
+    private var reverbMeterBar: ProgressBar? = null
+    private var lastReverbMeterProgress = -1
+    private var padMeterText: TextView? = null
+    private var padMeterBar: ProgressBar? = null
+    private var lastPadMeterProgress = -1
     private var padLayerSwitch: Switch? = null
     private var reverbSwitchControl: Switch? = null
     private var delaySwitchControl: Switch? = null
@@ -95,6 +101,9 @@ class MainActivity : Activity() {
     private var midi: MidiManager? = null
     private var openDev: MidiDevice? = null
     private var openPort: MidiOutputPort? = null
+    private var midiLedInputPort: MidiInputPort? = null
+    private val midiLedQueue = java.util.ArrayDeque<ByteArray>()
+    private var midiLedSending = false
     private var openId = -1
     private var openingId = -1
     private var openName = "Teclado MIDI"
@@ -145,6 +154,7 @@ class MainActivity : Activity() {
     private var pendingPadPickerIndex = -1
     private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
+    private val midiLedPreferences by lazy { getSharedPreferences("midi_rgb_lights", MODE_PRIVATE) }
     private val knobTargets = arrayOf(
         "MASTER", "DELAY", "REVERB", "PAD_VOLUME",
         "REVERB_TOGGLE", "DELAY_TOGGLE", "PAD_TOGGLE", "NONE"
@@ -554,6 +564,48 @@ class MainActivity : Activity() {
             topMargin = dp(7)
         })
 
+        val reverbMeterCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#1B2531"), 0, 0, 11)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+        reverbMeterText = label("REVERB · ${(reverbLevel * 100).toInt()}%", 9, Color.WHITE, true)
+        reverbMeterCard.addView(reverbMeterText)
+        reverbMeterBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = (reverbLevel * 100).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#9164F7"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#34404E"))
+            minimumHeight = dp(6)
+        }
+        reverbMeterCard.addView(reverbMeterBar, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            topMargin = dp(4)
+        })
+        sidebar.addView(reverbMeterCard, LinearLayout.LayoutParams(-1, dp(38)).apply {
+            topMargin = dp(6)
+        })
+
+        val padMeterCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#1B2531"), 0, 0, 11)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+        padMeterText = label("PAD · ${(padVolume * 100).toInt()}%", 9, Color.WHITE, true)
+        padMeterCard.addView(padMeterText)
+        padMeterBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = (padVolume * 100).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#16B8C8"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#34404E"))
+            minimumHeight = dp(6)
+        }
+        padMeterCard.addView(padMeterBar, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            topMargin = dp(4)
+        })
+        sidebar.addView(padMeterCard, LinearLayout.LayoutParams(-1, dp(38)).apply {
+            topMargin = dp(6)
+        })
+
         knobsButton = tile("CONFIGURAR KNOBS K1–K8", 10).apply {
             background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 12)
             setOnClickListener { showKnobMappingDialog() }
@@ -780,11 +832,13 @@ class MainActivity : Activity() {
     private fun setPadVolume(level: Float) {
         padVolume = level.coerceIn(0f, 1f)
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
+        updatePadMeter()
     }
 
     private fun setPadEnabled(enabled: Boolean) {
         padEnabled = enabled
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
+        updatePadMeter()
         ui.post {
             padLayerSwitch?.let { if (it.isChecked != enabled) it.isChecked = enabled }
         }
@@ -797,6 +851,7 @@ class MainActivity : Activity() {
     private fun setReverbLevel(level: Float) {
         reverbLevel = level.coerceIn(0f, 1f)
         syncEffects()
+        updateReverbMeter()
     }
 
     private fun setDelayLevel(level: Float) {
@@ -829,9 +884,52 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateReverbMeter() {
+        val progress = (reverbLevel * 100f).toInt().coerceIn(0, 100)
+        val enabled = reverbEnabled
+        ui.post {
+            val direction = when {
+                lastReverbMeterProgress < 0 -> ""
+                progress > lastReverbMeterProgress -> "  ↑"
+                progress < lastReverbMeterProgress -> "  ↓"
+                enabled -> "  · ATIVO"
+                else -> "  · DESLIGADO"
+            }
+            reverbMeterText?.text = "REVERB · $progress%$direction"
+            reverbMeterText?.setTextColor(if (enabled) Color.WHITE else muted)
+            reverbMeterBar?.progressTintList = android.content.res.ColorStateList.valueOf(
+                if (enabled) Color.parseColor("#9164F7") else Color.parseColor("#657080")
+            )
+            reverbMeterBar?.setProgress(progress, true)
+            lastReverbMeterProgress = progress
+        }
+    }
+
+    private fun updatePadMeter() {
+        val progress = (padVolume * 100f).toInt().coerceIn(0, 100)
+        val enabled = padEnabled
+        ui.post {
+            val direction = when {
+                lastPadMeterProgress < 0 -> ""
+                progress > lastPadMeterProgress -> "  ↑"
+                progress < lastPadMeterProgress -> "  ↓"
+                enabled -> "  · ATIVO"
+                else -> "  · DESLIGADO"
+            }
+            padMeterText?.text = "PAD · $progress%$direction"
+            padMeterText?.setTextColor(if (enabled) Color.WHITE else muted)
+            padMeterBar?.progressTintList = android.content.res.ColorStateList.valueOf(
+                if (enabled) Color.parseColor("#16B8C8") else Color.parseColor("#657080")
+            )
+            padMeterBar?.setProgress(progress, true)
+            lastPadMeterProgress = progress
+        }
+    }
+
     private fun setReverbEnabled(enabled: Boolean) {
         reverbEnabled = enabled
         syncEffects()
+        updateReverbMeter()
         ui.post {
             reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
         }
@@ -981,15 +1079,17 @@ class MainActivity : Activity() {
             // Assim o usuário não precisa mapear outro knob apenas para ligar delay/reverb/pad.
             "DELAY" -> {
                 setDelayLevel(amount)
-                if (amount > 0f && !delayEnabled) setDelayEnabled(true)
+                // O próprio movimento do knob controla também o liga/desliga.
+                setDelayEnabled(amount > 0f)
             }
             "REVERB" -> {
                 setReverbLevel(amount)
-                if (amount > 0f && !reverbEnabled) setReverbEnabled(true)
+                setReverbEnabled(amount > 0f)
             }
             "PAD_VOLUME" -> {
                 setPadVolume(amount)
-                if (amount > 0f && !padEnabled) setPadEnabled(true)
+                // Ao sair do zero o pad de fundo liga sozinho; em zero fica silenciado.
+                setPadEnabled(amount > 0f)
             }
             "REVERB_TOGGLE" -> setReverbEnabled(midiValue >= 64)
             "DELAY_TOGGLE" -> setDelayEnabled(midiValue >= 64)
@@ -1323,6 +1423,7 @@ class MainActivity : Activity() {
                         customPadColors[index] = color
                         padPreferences.edit().putInt("pad_${index}_color", color).apply()
                         renderGrid()
+                        requestPhysicalPadColor(index, color)
                         dialog.dismiss()
                     }
                 }
@@ -1340,6 +1441,7 @@ class MainActivity : Activity() {
                 customPadColors.remove(index)
                 padPreferences.edit().remove("pad_${index}_color").apply()
                 renderGrid()
+                requestPhysicalPadColor(index, drumPads[index].color)
                 dialog.dismiss()
             }
         }
@@ -1951,15 +2053,25 @@ class MainActivity : Activity() {
                 connectAvailableMidi()
                 return@openDevice
             }
+            var ledInput: MidiInputPort? = null
+            for (portNumber in 0 until deviceInfo.inputPortCount) {
+                ledInput = device.openInputPort(portNumber)
+                if (ledInput != null) break
+            }
             try {
                 port.connect(receiver)
                 openDev = device
                 openPort = port
+                midiLedInputPort = ledInput
                 openId = deviceInfo.id
                 openingId = -1
                 openName = deviceInfo.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI"
                 status(openName + " conectado · aguardando notas", true)
+                if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+                    applySavedSmkPadColors()
+                }
             } catch (_: Exception) {
+                try { ledInput?.close() } catch (_: Exception) { }
                 port.close()
                 device.close()
                 triedDevices.add(deviceInfo.id)
@@ -1969,16 +2081,135 @@ class MainActivity : Activity() {
         }, ui)
     }
 
+
+    // RGB pads do SMK-37 Pro stock v15: writes SysEx reversos para os campos RGB do preset.
+    // O envio é opcional, confirmado pelo usuário e não grava as cores após desligar o teclado.
+    private fun supportsSmkPhysicalRgb(): Boolean =
+        openName.contains("SMK-37 Pro", ignoreCase = true) && midiLedInputPort != null
+
+    private fun requestPhysicalPadColor(index: Int, color: Int) {
+        if (!supportsSmkPhysicalRgb()) {
+            Toast.makeText(
+                this,
+                "Cor salva no app. Para enviar ao hardware é necessário SMK-37 Pro conectado por USB.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val applyColor = {
+            enqueueSmkPadColor(index, color)
+            Toast.makeText(this, "Enviando cor ao pad físico ${index + 1}...", Toast.LENGTH_SHORT).show()
+        }
+        if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+            applyColor()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("ILUMINAÇÃO RGB DO SMK-37")
+                .setMessage(
+                    "O envio direto das cores é experimental e foi validado somente no SMK-37 Pro com firmware original v15 via USB. " +
+                    "As cores são temporárias e podem voltar ao padrão quando o teclado for desligado. " +
+                    "Confirme somente se esse for o seu modelo e firmware."
+                )
+                .setNegativeButton("CANCELAR", null)
+                .setPositiveButton("TENHO O PRO V15 · APLICAR") { _, _ ->
+                    midiLedPreferences.edit().putBoolean("rgb_protocol_confirmed", true).apply()
+                    applyColor()
+                }
+                .show()
+        }
+    }
+
+    private fun encodeSmkRgbMessage(pad: Int, component: Int, value: Int): ByteArray {
+        require(pad in 0..15 && component in 0..2 && value in 0..255)
+        val address = 0x11B + pad * 74 + component
+        val body = intArrayOf(
+            0x05,
+            address and 0xFF,
+            (address shr 8) and 0xFF,
+            (address shr 16) and 0xFF,
+            (address shr 24) and 0xFF,
+            0x01, 0x00, 0x00, value
+        )
+        val checksum = body.sum().inv() and 0xFF
+        val raw = intArrayOf(0x00, 0x59, 0x22, 0x09, 0x00, 0x00) + body + intArrayOf(checksum)
+        val packed = ArrayList<Byte>()
+        var accumulator = 0
+        var bits = 0
+        for (byteValue in raw) {
+            accumulator = accumulator or ((byteValue and 0xFF) shl bits)
+            bits += 8
+            while (bits >= 7) {
+                packed.add((accumulator and 0x7F).toByte())
+                accumulator = accumulator ushr 7
+                bits -= 7
+            }
+        }
+        if (bits > 0) packed.add((accumulator and 0x7F).toByte())
+        return byteArrayOf(0xF0.toByte()) + packed.toByteArray() + byteArrayOf(0xF7.toByte())
+    }
+
+    private fun enqueueSmkPadColor(pad: Int, color: Int) {
+        if (!supportsSmkPhysicalRgb()) return
+        val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+        for (component in 0..2) {
+            midiLedQueue.addLast(encodeSmkRgbMessage(pad, component, rgb[component]))
+        }
+        drainSmkRgbQueue()
+    }
+
+    private fun applySavedSmkPadColors() {
+        if (!supportsSmkPhysicalRgb()) return
+        // Repinta a primeira bank no retorno da conexão, usando as cores persistidas no app.
+        for (pad in 0 until 16) {
+            val color = customPadColors[pad] ?: drumPads[pad].color
+            val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+            for (component in 0..2) {
+                midiLedQueue.addLast(encodeSmkRgbMessage(pad, component, rgb[component]))
+            }
+        }
+        drainSmkRgbQueue()
+    }
+
+    private fun drainSmkRgbQueue() {
+        if (midiLedSending) return
+        val message = if (midiLedQueue.isEmpty()) null else midiLedQueue.removeFirst()
+        if (message == null) return
+        val port = midiLedInputPort
+        if (port == null) {
+            midiLedQueue.clear()
+            return
+        }
+        midiLedSending = true
+        try {
+            port.send(message, 0, message.size)
+        } catch (_: Exception) {
+            midiLedQueue.clear()
+            midiLedSending = false
+            Toast.makeText(this, "Não foi possível enviar RGB ao SMK-37.", Toast.LENGTH_LONG).show()
+            return
+        }
+        // A implementação stock Pro v15 perde escritas quando enviadas em rajada.
+        ui.postDelayed({
+            midiLedSending = false
+            drainSmkRgbQueue()
+        }, 100L)
+    }
+
     private fun closeMidi() {
         try {
             openPort?.disconnect(receiver)
             openPort?.close()
+            midiLedInputPort?.close()
             openDev?.close()
         } catch (_: Exception) { }
+        midiLedQueue.clear()
+        midiLedSending = false
+        midiLedInputPort = null
         openPort = null
         openDev = null
         openId = -1
         openingId = -1
+        openName = "Teclado MIDI"
     }
 
     override fun onDestroy() {
