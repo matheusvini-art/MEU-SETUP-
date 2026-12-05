@@ -1152,11 +1152,11 @@ class MainActivity : Activity() {
             return
         }
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions.add("ESCOLHER SOM DO KIT (BUMBO, CAIXA...)") { choosePadKitSound(index) }
-        actions.add("IMPORTAR ÁUDIO DO APARELHO") { requestPadAudio(index) }
-        actions.add("RENOMEAR PAD") { renameDrumPad(index) }
+        actions.add("ESCOLHER SOM DO KIT (BUMBO, CAIXA...)" to { choosePadKitSound(index) })
+        actions.add("IMPORTAR ÁUDIO DO APARELHO" to { requestPadAudio(index) })
+        actions.add("RENOMEAR PAD" to { renameDrumPad(index) })
         if (customPadSamples.containsKey(index)) {
-            actions.add("REMOVER SAMPLE E VOLTAR AO KIT") { removeCustomPad(index) }
+            actions.add("REMOVER SAMPLE E VOLTAR AO KIT" to { removeCustomPad(index) })
         }
         AlertDialog.Builder(this)
             .setTitle("PAD ${index + 1} · ${drumPadTitle(index)}")
