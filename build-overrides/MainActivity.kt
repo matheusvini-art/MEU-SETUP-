@@ -66,13 +66,13 @@ class MainActivity : Activity() {
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
-    private var padEnabled = false
-    private var padVolume = 0.45f
-    private var masterLevel = 0.55f
-    private var reverbLevel = 0f
-    private var delayLevel = 0f
-    private var reverbEnabled = false
-    private var delayEnabled = false
+    @Volatile private var padEnabled = false
+    @Volatile private var padVolume = 0.45f
+    @Volatile private var masterLevel = 0.55f
+    @Volatile private var reverbLevel = 0f
+    @Volatile private var delayLevel = 0f
+    @Volatile private var reverbEnabled = false
+    @Volatile private var delayEnabled = false
     private var selectedDrumKit = 0
     private var drumPresetLibraryVisible = false
     private var drumEditMode = false
@@ -139,7 +139,7 @@ class MainActivity : Activity() {
     )
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
-    private var pendingKnobLearn = -1
+    @Volatile private var pendingKnobLearn = -1
     private val drumPads = listOf(
         DrumPad("BUMBO", 36, 0xFF3D7BFF.toInt()),
         DrumPad("CAIXA", 38, 0xFFFF9F43.toInt()),
@@ -701,7 +701,9 @@ class MainActivity : Activity() {
         masterLevel = level.coerceIn(0f, 1.5f)
         if (ready) NativeSynth.gain(masterLevel)
         val progress = (masterLevel / 1.5f * 100f).toInt()
-        masterVolumeSeek?.let { if (it.progress != progress) it.progress = progress }
+        ui.post {
+            masterVolumeSeek?.let { if (it.progress != progress) it.progress = progress }
+        }
     }
 
     private fun setPadVolume(level: Float) {
@@ -712,7 +714,9 @@ class MainActivity : Activity() {
     private fun setPadEnabled(enabled: Boolean) {
         padEnabled = enabled
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
-        padLayerSwitch?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+        ui.post {
+            padLayerSwitch?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+        }
     }
 
     private fun syncEffects() {
@@ -732,13 +736,17 @@ class MainActivity : Activity() {
     private fun setReverbEnabled(enabled: Boolean) {
         reverbEnabled = enabled
         syncEffects()
-        reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+        ui.post {
+            reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+        }
     }
 
     private fun setDelayEnabled(enabled: Boolean) {
         delayEnabled = enabled
         syncEffects()
-        delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+        ui.post {
+            delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+        }
     }
 
     private fun loadKnobSettings() {
@@ -756,7 +764,9 @@ class MainActivity : Activity() {
 
     private fun saveKnobTarget(index: Int, target: String) {
         if (index !in 0 until 8 || target !in knobTargetsTargetChoices()) return
-        knobTargets[index] = target
+        synchronized(this) {
+            knobTargets[index] = target
+        }
         knobPreferences.edit().putString("k${index + 1}_target", target).apply()
     }
 
