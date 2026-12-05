@@ -10,6 +10,7 @@ object NativeSynth {
     private const val PROG = 4
     private const val GAIN = 5
     private const val PANIC = 6
+    private const val PAD_PLAY = 9
 
     private external fun nativeInit(gmPath: String, kawaiPath: String, outputDeviceId: Int): Boolean
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
@@ -17,6 +18,8 @@ object NativeSynth {
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
     private external fun nativeSetEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
+    private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
+    private external fun nativeClearCustomPad(pad: Int)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
     private external fun nativeStopRecording(): Long
     private external fun nativeInfo(): String
@@ -35,6 +38,10 @@ object NativeSynth {
     fun setPad(enabled: Boolean, volume: Float) = nativeSetPad(enabled, volume.coerceIn(0f, 1f))
     fun setEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
         nativeSetEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f), reverbEnabled, delayEnabled)
+    fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
+        nativeLoadCustomPad(pad, samples, sampleRate)
+    fun playCustomPad(pad: Int) = nativeEvent(PAD_PLAY, pad, 0, 0)
+    fun clearCustomPad(pad: Int) = nativeClearCustomPad(pad)
     fun startRecording(fileDescriptor: Int): Boolean = nativeStartRecording(fileDescriptor)
     fun stopRecording(): Long = nativeStopRecording()
     fun info(): String = nativeInfo()
