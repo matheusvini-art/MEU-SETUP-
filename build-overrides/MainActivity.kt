@@ -114,6 +114,9 @@ class MainActivity : Activity() {
     private var openDev: MidiDevice? = null
     private var openPort: MidiOutputPort? = null
     private var midiLedInputPort: MidiInputPort? = null
+    private var midiLedInputPortCount = 0
+    private var midiLedOutputPortCount = 0
+    private var midiConnectionDetails = "Nenhum controlador MIDI conectado"
     private val midiLedQueue = java.util.ArrayDeque<ByteArray>()
     private var midiLedSending = false
     private var openId = -1
@@ -621,6 +624,16 @@ class MainActivity : Activity() {
         }
         outputButton.setOnClickListener { showOutputPicker() }
         sidebar.addView(outputButton, LinearLayout.LayoutParams(-1, dp(44)))
+
+        val smkRgbButton = tile("ILUMINAÇÃO DOS PADS FÍSICOS · SMK-37", 10).apply {
+            background = rounded(Color.parseColor("#29213F"), Color.parseColor("#9164F7"), 1, 12)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            maxLines = 2
+            setOnClickListener { showSmkPhysicalColorsDialog() }
+        }
+        sidebar.addView(smkRgbButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
+            topMargin = dp(7)
+        })
 
         sidebar.addView(label("MODO DE EXECUÇÃO", 9, muted, true).apply {
             letterSpacing = 0.10f
@@ -1634,7 +1647,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(10), dp(14), dp(12))
         }
         panel.addView(label(
-            "Escolha uma cor para identificar este pad. A escolha fica salva no aparelho.",
+            "Cor de identificação somente dentro do Keys Worship. Para alterar as luzes do controlador, use ILUMINAÇÃO DOS PADS FÍSICOS · SMK-37.",
             11, muted, false
         ).apply { setPadding(dp(2), 0, dp(2), dp(10)) })
 
@@ -1664,7 +1677,6 @@ class MainActivity : Activity() {
                         customPadColors[index] = color
                         padPreferences.edit().putInt("pad_${index}_color", color).apply()
                         renderGrid()
-                        requestPhysicalPadColor(index, color)
                         dialog.dismiss()
                     }
                 }
@@ -1682,7 +1694,6 @@ class MainActivity : Activity() {
                 customPadColors.remove(index)
                 padPreferences.edit().remove("pad_${index}_color").apply()
                 renderGrid()
-                requestPhysicalPadColor(index, drumPads[index].color)
                 dialog.dismiss()
             }
         }
@@ -2305,11 +2316,16 @@ class MainActivity : Activity() {
                 openDev = device
                 openPort = port
                 midiLedInputPort = ledInput
+                midiLedInputPortCount = deviceInfo.inputPortCount
+                midiLedOutputPortCount = deviceInfo.outputPortCount
                 openId = deviceInfo.id
                 openingId = -1
                 openName = deviceInfo.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI"
+                midiConnectionDetails =
+                    "${openName} · portas de entrada: ${midiLedInputPortCount} · portas de saída: ${midiLedOutputPortCount}"
                 status(openName + " conectado · aguardando notas", true)
-                if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+                if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false) &&
+                    supportsSmkPhysicalRgb()) {
                     applySavedSmkPadColors()
                 }
             } catch (_: Exception) {
@@ -2326,39 +2342,213 @@ class MainActivity : Activity() {
 
     // RGB pads do SMK-37 Pro stock v15: writes SysEx reversos para os campos RGB do preset.
     // O envio é opcional, confirmado pelo usuário e não grava as cores após desligar o teclado.
+    private fun isSmk37DeviceConnected(): Boolean {
+        val compactName = openName.lowercase(Locale.US).filter { it.isLetterOrDigit() }
+        return openId >= 0 && compactName.contains("smk37")
+    }
+
     private fun supportsSmkPhysicalRgb(): Boolean =
-        openName.contains("SMK-37 Pro", ignoreCase = true) && midiLedInputPort != null
+        isSmk37DeviceConnected() && midiLedInputPort != null
+
+    private fun smkHardwarePadColor(index: Int): Int =
+        midiLedPreferences.getInt("physical_pad_${index}_color", drumPads[index].color)
+
+    private fun setSmkHardwarePadColor(index: Int, color: Int) {
+        if (index !in 0 until 16) return
+        midiLedPreferences.edit().putInt("physical_pad_${index}_color", color).apply()
+        requestPhysicalPadColor(index, color)
+    }
 
     private fun requestPhysicalPadColor(index: Int, color: Int) {
-        if (!supportsSmkPhysicalRgb()) {
-            Toast.makeText(
-                this,
-                "Cor salva no app. Para enviar ao hardware é necessário SMK-37 Pro conectado por USB.",
-                Toast.LENGTH_LONG
-            ).show()
+        if (!isSmk37DeviceConnected()) {
+            AlertDialog.Builder(this)
+                .setTitle("SMK-37 NÃO CONECTADO")
+                .setMessage(
+                    "O Keys Worship ainda não detectou o controlador SMK-37 pela conexão MIDI. " +
+                    "Conecte o teclado por USB e confira o status da conexão antes de enviar as cores."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        if (midiLedInputPort == null) {
+            AlertDialog.Builder(this)
+                .setTitle("PORTA MIDI DE ENTRADA NÃO DISPONÍVEL")
+                .setMessage(
+                    "${midiConnectionDetails}\n\n" +
+                    "O teclado está conectado para receber notas, mas o Android não disponibilizou uma porta MIDI de entrada para enviar as alterações RGB. " +
+                    "Sem essa porta, o app não consegue comandar as luzes físicas."
+                )
+                .setPositiveButton("OK", null)
+                .show()
             return
         }
         val applyColor = {
             enqueueSmkPadColor(index, color)
-            Toast.makeText(this, "Enviando cor ao pad físico ${index + 1}...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Cor enviada para o pad físico ${index + 1}.", Toast.LENGTH_SHORT).show()
         }
         if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
             applyColor()
         } else {
             AlertDialog.Builder(this)
-                .setTitle("ILUMINAÇÃO RGB DO SMK-37")
+                .setTitle("COMPATIBILIDADE RGB DO SMK-37")
                 .setMessage(
-                    "O envio direto das cores é experimental e foi validado somente no SMK-37 Pro com firmware original v15 via USB. " +
+                    "O envio RGB por SysEx foi verificado em um SMK-37 Pro com firmware original v15 via USB. " +
+                    "Não é uma função oficial documentada e outros modelos ou versões de firmware podem não responder. " +
                     "As cores são temporárias e podem voltar ao padrão quando o teclado for desligado. " +
-                    "Confirme somente se esse for o seu modelo e firmware."
+                    "Deseja tentar mesmo assim?"
                 )
                 .setNegativeButton("CANCELAR", null)
-                .setPositiveButton("TENHO O PRO V15 · APLICAR") { _, _ ->
+                .setPositiveButton("TESTAR RGB") { _, _ ->
                     midiLedPreferences.edit().putBoolean("rgb_protocol_confirmed", true).apply()
                     applyColor()
                 }
                 .show()
         }
+    }
+
+    private fun showSmkPhysicalColorsDialog() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+        }
+        val connectionText = label(
+            if (supportsSmkPhysicalRgb()) "SMK-37 conectado · envio RGB disponível"
+            else if (isSmk37DeviceConnected()) "SMK detectado, mas sem porta MIDI de entrada para RGB"
+            else "Aguardando conexão MIDI do SMK-37",
+            11,
+            if (supportsSmkPhysicalRgb()) Color.parseColor("#50D69A") else Color.parseColor("#E6B85C"),
+            true
+        )
+        panel.addView(connectionText, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(5)
+        })
+        panel.addView(label(midiConnectionDetails, 9, muted, false).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
+
+        panel.addView(label(
+            "Escolha um dos 16 pads do CONTROLADOR FÍSICO. A cor aqui é independente das cores dos pads desenhados no aplicativo.",
+            10, Color.WHITE, false
+        ).apply { setPadding(0, 0, 0, dp(10)) })
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (rowIndex in 0 until 4) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (column in 0 until 4) {
+                val index = rowIndex * 4 + column
+                val color = smkHardwarePadColor(index)
+                val pad = tile("PAD ${index + 1}", 10).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(shadeColor(color, 1.18f), shadeColor(color, 0.62f))
+                    ).apply {
+                        cornerRadius = dp(12).toFloat()
+                        setStroke(dp(2), Color.WHITE)
+                    }
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(3), dp(6), dp(3), dp(6))
+                    setOnClickListener {
+                        showSmkHardwarePadColorPicker(index)
+                    }
+                }
+                row.addView(pad, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+            grid.addView(row)
+        }
+        panel.addView(grid)
+
+        val applyAll = tile("APLICAR UMA COR AOS 16 PADS", 10).apply {
+            background = rounded(Color.parseColor("#29213F"), Color.parseColor("#9164F7"), 1, 10)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { showSmkApplyAllColorPicker() }
+        }
+        panel.addView(applyAll, LinearLayout.LayoutParams(-1, dp(42)).apply {
+            topMargin = dp(8)
+        })
+
+        val refresh = tile("REENVIAR CORES SALVAS AO TECLADO", 9).apply {
+            background = rounded(Color.parseColor("#202D3D"), 0, 0, 10)
+            setOnClickListener {
+                if (supportsSmkPhysicalRgb()) applySavedSmkPadColors()
+                else requestPhysicalPadColor(0, smkHardwarePadColor(0))
+            }
+        }
+        panel.addView(refresh, LinearLayout.LayoutParams(-1, dp(38)).apply {
+            topMargin = dp(6)
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle("ILUMINAÇÃO DO SMK-37 · PADS FÍSICOS")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("FECHAR", null)
+            .show()
+    }
+
+    private fun showSmkHardwarePadColorPicker(index: Int) {
+        lateinit var dialog: AlertDialog
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(10))
+        }
+        panel.addView(label(
+            "PAD FÍSICO ${index + 1} · SMK-37",
+            12, Color.WHITE, true
+        ).apply { setPadding(0, 0, 0, dp(8)) })
+
+        for (colors in padColorPalette.chunked(4)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((name, color) in colors) {
+                val selected = smkHardwarePadColor(index) == color
+                val chip = tile("●\n$name", 9).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(shadeColor(color, 1.15f), shadeColor(color, 0.68f))
+                    ).apply {
+                        cornerRadius = dp(10).toFloat()
+                        setStroke(dp(if (selected) 3 else 1),
+                            if (selected) Color.WHITE else shadeColor(color, 1.25f))
+                    }
+                    setOnClickListener {
+                        setSmkHardwarePadColor(index, color)
+                        dialog.dismiss()
+                    }
+                }
+                row.addView(chip, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
+            panel.addView(row)
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("COR DO PAD FÍSICO ${index + 1}")
+            .setView(panel)
+            .setNegativeButton("FECHAR", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun showSmkApplyAllColorPicker() {
+        val choices = padColorPalette.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("COR PARA OS 16 PADS FÍSICOS")
+            .setItems(choices) { _, selected ->
+                val color = padColorPalette[selected].second
+                for (index in 0 until 16) {
+                    midiLedPreferences.edit().putInt("physical_pad_${index}_color", color).apply()
+                }
+                if (supportsSmkPhysicalRgb() &&
+                    midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+                    applySavedSmkPadColors()
+                    Toast.makeText(this, "Enviando cor para os 16 pads físicos...", Toast.LENGTH_LONG).show()
+                } else {
+                    requestPhysicalPadColor(0, color)
+                }
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
     }
 
     private fun encodeSmkRgbMessage(pad: Int, component: Int, value: Int): ByteArray {
@@ -2401,9 +2591,9 @@ class MainActivity : Activity() {
 
     private fun applySavedSmkPadColors() {
         if (!supportsSmkPhysicalRgb()) return
-        // Repinta a primeira bank no retorno da conexão, usando as cores persistidas no app.
+        // Cores físicas possuem armazenamento independente dos pads virtuais do app.
         for (pad in 0 until 16) {
-            val color = customPadColors[pad] ?: drumPads[pad].color
+            val color = smkHardwarePadColor(pad)
             val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
             for (component in 0..2) {
                 midiLedQueue.addLast(encodeSmkRgbMessage(pad, component, rgb[component]))
@@ -2447,6 +2637,9 @@ class MainActivity : Activity() {
         midiLedQueue.clear()
         midiLedSending = false
         midiLedInputPort = null
+        midiLedInputPortCount = 0
+        midiLedOutputPortCount = 0
+        midiConnectionDetails = "Nenhum controlador MIDI conectado"
         openPort = null
         openDev = null
         openId = -1
