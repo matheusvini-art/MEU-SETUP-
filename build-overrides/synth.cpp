@@ -560,7 +560,9 @@ static bool openStream() {
         if (!openStreamForDevice(preferredDevice)) {
             LOGE("Saída externa indisponível (%d); abrindo fluxo silencioso para manter o sintetizador e a gravação", preferredDevice);
             if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) return false;
-            g_outputMuted.store(true, std::memory_order_release);
+            // Se a saída USB escolhida não estiver disponível, usa a rota padrão do Android.
+            // Nunca deixa o instrumento inteiro mudo por causa de uma rota externa ausente.
+            g_outputMuted.store(false, std::memory_order_release);
             return true;
         }
         const bool matched = g_activeDeviceId.load(std::memory_order_acquire) == preferredDevice;
@@ -573,8 +575,8 @@ static bool openStream() {
     }
 
     if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) return false;
-    // -1 = aguardando saída externa (mudo); 0 = escolha automática do Android.
-    g_outputMuted.store(preferredDevice < 0, std::memory_order_release);
+    // -1 e 0 usam a rota padrão do Android (alto-falante, fone ou rota do sistema).
+    g_outputMuted.store(false, std::memory_order_release);
     return true;
 }
 
