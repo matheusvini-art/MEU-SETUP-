@@ -16,7 +16,7 @@ object NativeSynth {
     private external fun nativeSetOutputDevice(deviceId: Int)
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
-    private external fun nativeSetEffects(reverb: Float, delay: Float)
+    private external fun nativeSetEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
     private external fun nativeStopRecording(): Long
     private external fun nativeInfo(): String
@@ -33,7 +33,8 @@ object NativeSynth {
     fun setOutputDevice(deviceId: Int) = nativeSetOutputDevice(deviceId)
     fun setBursts(n: Int) = nativeSetBursts(n)
     fun setPad(enabled: Boolean, volume: Float) = nativeSetPad(enabled, volume.coerceIn(0f, 1f))
-    fun setEffects(reverb: Float, delay: Float) = nativeSetEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f))
+    fun setEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
+        nativeSetEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f), reverbEnabled, delayEnabled)
     fun startRecording(fileDescriptor: Int): Boolean = nativeStartRecording(fileDescriptor)
     fun stopRecording(): Long = nativeStopRecording()
     fun info(): String = nativeInfo()
