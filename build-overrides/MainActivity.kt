@@ -46,21 +46,24 @@ class MainActivity : Activity() {
     private lateinit var keyboardModeButton: TextView
     private lateinit var drumsModeButton: TextView
     private lateinit var drumKitButton: TextView
+    private lateinit var gridTitle: TextView
+    private lateinit var gridSubtitle: TextView
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
     private var selectedDrumKit = 0
+    private var drumPresetLibraryVisible = false
     private data class DrumKitChoice(val name: String, val program: Int, val description: String)
     private val drumKits = listOf(
-        DrumKitChoice("STANDARD", 0, "Bateria acústica equilibrada"),
-        DrumKitChoice("ROOM", 8, "Bateria com ambiência de sala"),
-        DrumKitChoice("POWER", 16, "Bumbo e caixa mais fortes"),
-        DrumKitChoice("ELETRÔNICA", 24, "Timbres eletrônicos"),
-        DrumKitChoice("TRAP / 808", 25, "Timbres eletrônicos graves"),
-        DrumKitChoice("JAZZ", 32, "Kit suave de jazz"),
-        DrumKitChoice("BRUSH", 40, "Escovinhas e textura suave"),
+        DrumKitChoice("ACÚSTICA", 0, "Bateria tradicional"),
+        DrumKitChoice("ROOM", 8, "Som de sala, mais ambiente"),
+        DrumKitChoice("POWER", 16, "Bumbo e caixa encorpados"),
+        DrumKitChoice("ELETRÔNICA", 24, "Bateria eletrônica"),
+        DrumKitChoice("TRAP 808", 25, "Kit eletrônico estilo 808"),
+        DrumKitChoice("JAZZ", 32, "Bateria suave de jazz"),
+        DrumKitChoice("BRUSH", 40, "Textura de escovinhas"),
         DrumKitChoice("ORQUESTRA", 48, "Percussão orquestral"),
-        DrumKitChoice("SFX", 56, "Efeitos de percussão")
+        DrumKitChoice("EFEITOS", 56, "Sons especiais de percussão")
     )
 
     private var midi: MidiManager? = null
@@ -454,18 +457,24 @@ class MainActivity : Activity() {
             setPadding(dp(4), 0, dp(4), dp(8))
         }
         val headerText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        headerText.addView(label("BIBLIOTECA DE SONS", 13, Color.WHITE, true))
-        headerText.addView(label("Selecione um instrumento para tocar", 9, muted, false).apply {
+        gridTitle = label("BIBLIOTECA DE SONS", 13, Color.WHITE, true)
+        gridSubtitle = label("Selecione um instrumento para tocar", 9, muted, false).apply {
             setPadding(0, dp(3), 0, 0)
-        })
+        }
+        headerText.addView(gridTitle)
+        headerText.addView(gridSubtitle)
         gridHeader.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
-        drumKitButton = tile("KIT: ${drumKits[selectedDrumKit].name}", 9).apply {
+        drumKitButton = tile("PRESETS DE DRUMS", 9).apply {
             background = rounded(Color.parseColor("#202D3D"), 0, 0, 9)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             isAllCaps = false
             setOnClickListener {
-                if (drumMode) showDrumKitPicker()
-                else Toast.makeText(this@MainActivity, "Entre no modo DRUM PADS para escolher a bateria", Toast.LENGTH_SHORT).show()
+                if (!drumMode) setMode(true)
+                else {
+                    drumPresetLibraryVisible = !drumPresetLibraryVisible
+                    updateDrumLibraryHeader()
+                    renderGrid()
+                }
             }
         }
         gridHeader.addView(drumKitButton)
@@ -481,13 +490,37 @@ class MainActivity : Activity() {
     private fun renderGrid() {
         if (!::grid.isInitialized) return
         grid.removeAllViews()
-        for (r in 0 until 4) {
+        val presetLibrary = drumMode && drumPresetLibraryVisible
+        val columns = if (presetLibrary) 3 else 4
+        val rows = if (presetLibrary) 3 else 4
+        for (r in 0 until rows) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             grid.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
-            for (c in 0 until 4) {
-                val idx = r * 4 + c
+            for (col in 0 until columns) {
+                val idx = r * columns + col
                 val t: TextView
-                if (drumMode) {
+                if (presetLibrary) {
+                    val kit = drumKits[idx]
+                    val selected = idx == selectedDrumKit
+                    t = tile("${kit.name}\n${kit.description}", 11).apply {
+                        background = if (selected) rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 2, 15)
+                            else rounded(Color.parseColor("#202936"), Color.parseColor("#303B4A"), 1, 15)
+                        setTextColor(Color.WHITE)
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        isAllCaps = false
+                    }
+                    t.setOnClickListener {
+                        selectedDrumKit = idx
+                        if (ready) {
+                            NativeSynth.panic()
+                            NativeSynth.drumKit(kit.program)
+                        }
+                        drumPresetLibraryVisible = false
+                        updateDrumLibraryHeader()
+                        renderGrid()
+                        Toast.makeText(this, "Preset ${kit.name} carregado", Toast.LENGTH_SHORT).show()
+                    }
+                } else if (drumMode) {
                     val pad = drumPads[idx]
                     t = tile(pad.name, 11).apply {
                         background = rounded(Color.parseColor("#202936"), pad.color, 1, 15)
@@ -513,8 +546,26 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateDrumLibraryHeader() {
+        if (!::gridTitle.isInitialized) return
+        if (drumMode && drumPresetLibraryVisible) {
+            gridTitle.text = "PRESETS DE DRUMS"
+            gridSubtitle.text = "Escolha um kit para carregar nos 16 pads"
+            drumKitButton.text = "VOLTAR AOS PADS"
+        } else if (drumMode) {
+            gridTitle.text = "DRUM PADS"
+            gridSubtitle.text = "Kit ${drumKits[selectedDrumKit].name} · toque para disparar"
+            drumKitButton.text = "TROCAR PRESET"
+        } else {
+            gridTitle.text = "BIBLIOTECA DE SONS"
+            gridSubtitle.text = "Selecione um instrumento para tocar"
+            drumKitButton.text = "DRUM PRESETS"
+        }
+    }
+
     private fun setMode(drums: Boolean) {
         drumMode = drums
+        drumPresetLibraryVisible = drums
         if (::keyboardModeButton.isInitialized) {
             keyboardModeButton.background = rounded(if (!drums) Color.parseColor("#3D7BFF") else card, 0, 0, 12)
             drumsModeButton.background = rounded(if (drums) Color.parseColor("#3D7BFF") else card, 0, 0, 12)
@@ -523,25 +574,8 @@ class MainActivity : Activity() {
             NativeSynth.panic()
             if (drums) NativeSynth.drumKit(drumKits[selectedDrumKit].program) else choose(selectedPreset)
         }
+        updateDrumLibraryHeader()
         renderGrid()
-    }
-
-    private fun showDrumKitPicker() {
-        val names = drumKits.map { "${it.name}  ·  ${it.description}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("ESCOLHER KIT DE BATERIA")
-            .setSingleChoiceItems(names, selectedDrumKit) { dialog, which ->
-                selectedDrumKit = which
-                if (ready) {
-                    NativeSynth.panic()
-                    NativeSynth.drumKit(drumKits[which].program)
-                }
-                if (::drumKitButton.isInitialized) drumKitButton.text = "KIT: ${drumKits[which].name}"
-                dialog.dismiss()
-                Toast.makeText(this, "Kit ${drumKits[which].name} selecionado", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("FECHAR", null)
-            .show()
     }
 
     private fun label(text: String, sp: Int, color: Int, bold: Boolean) = TextView(this).apply {
