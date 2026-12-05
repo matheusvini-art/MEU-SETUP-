@@ -214,7 +214,7 @@ extern "C" {
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         JNIEnv* env, jobject, jstring gm, jstring kawai, jint outputDeviceId) {
     std::lock_guard<std::mutex> lock(g_mx);
-    if (outputDeviceId > 0) g_outputDeviceId = outputDeviceId;
+    g_outputDeviceId = outputDeviceId >= 0 ? outputDeviceId : 0;
     if (g_syn && g_stream) return JNI_TRUE;
     if (!openStream()) return JNI_FALSE;
 
@@ -265,7 +265,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
-    if (deviceId <= 0) return;
+    if (deviceId < 0) return;
     std::lock_guard<std::mutex> lock(g_mx);
     const int32_t previous = g_outputDeviceId.exchange(deviceId, std::memory_order_acq_rel);
     if (previous == deviceId || !g_syn || !g_stream) return;
