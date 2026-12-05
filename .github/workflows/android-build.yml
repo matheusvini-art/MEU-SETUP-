@@ -19,9 +19,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f KeysWorship2.zip.part-00
+          test -f "KeysWorship2.zip (1).part-00"
           test -f KeysWorship2.zip.part-01
-          cat KeysWorship2.zip.part-00 KeysWorship2.zip.part-01 > "$RUNNER_TEMP/KeysWorship2.zip"
+          cat "KeysWorship2.zip (1).part-00" KeysWorship2.zip.part-01 > "$RUNNER_TEMP/KeysWorship2.zip"
           unzip -q "$RUNNER_TEMP/KeysWorship2.zip" -d .
           test -f KeysWorship2/app/build.gradle.kts
           test -f KeysWorship2/settings.gradle.kts
