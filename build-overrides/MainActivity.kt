@@ -170,15 +170,25 @@ class MainActivity : Activity() {
             }.thenBy { it.productName.toString() })
 
         val found = devices.map { device ->
+            val product = device.productName.toString().trim()
+            val suffix = product.takeIf { it.isNotEmpty() && !it.equals("unknown", true) }
+                ?.let { " · $it" } ?: ""
             val label = when (device.type) {
                 AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do celular"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone com microfone · analógico"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone / saída analógica (P2/P10 com adaptador)"
-                AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Saída analógica / auxiliar"
-                AudioDeviceInfo.TYPE_USB_HEADSET -> "Fone USB / adaptador de áudio"
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Interface de áudio USB (P10, se conectado nela)"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Fone / caixa Bluetooth"
-                else -> "Saída de áudio · ${device.productName}"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone conectado ao celular (com microfone)"
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone conectado ao celular"
+                AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Saída analógica$suffix"
+                AudioDeviceInfo.TYPE_USB_HEADSET -> "Fone USB$suffix"
+                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> {
+                    val prefix = if (
+                        product.contains("SMK", ignoreCase = true) ||
+                        product.contains("M-VAVE", ignoreCase = true) ||
+                        product.contains("M VAVE", ignoreCase = true)
+                    ) "P10 do teclado" else "Saída de áudio USB"
+                    prefix + suffix
+                }
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Fone / caixa Bluetooth$suffix"
+                else -> "Saída de áudio$suffix"
             }
             OutputChoice(device.id, label)
         }
@@ -194,7 +204,15 @@ class MainActivity : Activity() {
     }
 
     private fun onAudioDevicesChanged() {
+        val previousIds = outputChoices.map { it.deviceId }.toSet()
         outputChoices = queryOutputChoices()
+        val newUsbOutput = outputChoices.firstOrNull { choice ->
+            choice.deviceId != 0 &&
+                (choice.label.startsWith("P10 do teclado") ||
+                 choice.label.startsWith("Saída de áudio USB") ||
+                 choice.label.startsWith("Fone USB")) &&
+                !previousIds.contains(choice.deviceId)
+        }
         val stillAvailable = selectedOutputDeviceId == 0 ||
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
         if (!stillAvailable) {
@@ -203,6 +221,8 @@ class MainActivity : Activity() {
             }?.deviceId ?: 0
             if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId)
             status("Saída desconectada · ${selectedOutputLabel()}", true)
+        } else if (ready && newUsbOutput != null) {
+            status("Áudio USB detectado · toque em SAÍDA DE ÁUDIO para escolher", true)
         }
         updateOutputButton()
     }
@@ -241,7 +261,7 @@ class MainActivity : Activity() {
         info = label("", 11, muted, false)
         left.addView(info)
 
-        left.addView(label("SAÍDA DE ÁUDIO", 12, muted, true).apply { setPadding(0, dp(12), 0, dp(4)) })
+        left.addView(label("SAÍDA DE ÁUDIO · TOQUE PARA TROCAR", 10, muted, true).apply { setPadding(0, dp(12), 0, dp(4)) })
         outputButton = tile(selectedOutputLabel(), 11)
         outputButton.maxLines = 1
         outputButton.setOnClickListener { showOutputPicker() }
