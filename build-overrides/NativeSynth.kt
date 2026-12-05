@@ -15,10 +15,12 @@ object NativeSynth {
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeSetOutputDevice(deviceId: Int)
     private external fun nativeSetBursts(n: Int)
+    private external fun nativeStartRecording(fileDescriptor: Int): Boolean
+    private external fun nativeStopRecording(): Long
     private external fun nativeInfo(): String
     private external fun nativeStop()
 
-    fun start(gm: String, kawai: String, speakerDeviceId: Int) = nativeInit(gm, kawai, speakerDeviceId)
+    fun start(gm: String, kawai: String, outputDeviceId: Int) = nativeInit(gm, kawai, outputDeviceId)
     fun stop() = nativeStop()
     fun noteOn(ch: Int, key: Int, vel: Int) = nativeEvent(ON, ch, key, vel)
     fun noteOff(ch: Int, key: Int) = nativeEvent(OFF, ch, key, 0)
@@ -28,6 +30,8 @@ object NativeSynth {
     fun panic() = nativeEvent(PANIC, 0, 0, 0)
     fun setOutputDevice(deviceId: Int) = nativeSetOutputDevice(deviceId)
     fun setBursts(n: Int) = nativeSetBursts(n)
+    fun startRecording(fileDescriptor: Int): Boolean = nativeStartRecording(fileDescriptor)
+    fun stopRecording(): Long = nativeStopRecording()
     fun info(): String = nativeInfo()
 
     /** Programas melódicos; canal 10 (índice 9) fica reservado à bateria GM. */
