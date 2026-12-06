@@ -189,6 +189,13 @@ class MainActivity : Activity() {
     @Volatile private var lastAudioTrackRecoveryAt = 0L
     @Volatile private var audioTrackRecoveryAttempts = 0
     @Volatile private var audioFocusScale = 1.0f
+    @Volatile private var gmSoundFontPath = ""
+    @Volatile private var kawaiSoundFontPath = ""
+    @Volatile private var lastBackendCallbackCount = 0L
+    @Volatile private var backendStalledPolls = 0
+    @Volatile private var audioBackendRecoveryAttempts = 0
+    private val audioBackendRecoveryBusy = AtomicBoolean(false)
+    private val padDecodeLock = Any()
     @Volatile private var uiCreated = false
     @Volatile private var activityDestroyed = false
     private var testToken = 0
@@ -381,6 +388,8 @@ class MainActivity : Activity() {
             try {
                 val gm = copyAsset("GeneralUser-GS.sf2")
                 val kw = copyAsset("KawaiStereoGrand.sf3")
+                gmSoundFontPath = gm
+                kawaiSoundFontPath = kw
 
                 // Estratégia universal por capacidade real, não por categoria do aparelho:
                 // 1) tenta AAudio no celular, tablet ou Chromebook compatível;
@@ -424,6 +433,9 @@ class MainActivity : Activity() {
                     ready = true
                     val startupActiveRoute = NativeSynth.activeOutputDeviceId()
                     if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
+                    lastBackendCallbackCount = audioCallbackCount()
+                    lastAudioTrackCallbackCount = lastBackendCallbackCount
+                    backendStalledPolls = 0
                     if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     else applyActiveTone()
                     NativeSynth.gain(masterLevel * audioFocusScale)
@@ -3098,6 +3110,8 @@ class MainActivity : Activity() {
             "MIDI: $midiConnectionDetails",
             "Memória: $usedMb MB usados / $maxMb MB máximo",
             "Recuperações AudioTrack: $audioTrackRecoveryAttempts",
+            "Recuperações AAudio → AudioTrack: $audioBackendRecoveryAttempts",
+            "Callbacks sem progresso: $backendStalledPolls",
             "Último diagnóstico: $lastAudioDiagnostics"
         ).joinToString("\n")
     }
@@ -3122,6 +3136,79 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("FECHAR", null)
             .show()
+    }
+
+    private fun recoverAaudioIfNeeded(snapshot: String) {
+        if (!ready || useAudioTrackBackend || activityDestroyed || recordingActive) return
+        val callbacks = Regex("CB:(\\\\d+)")
+            .find(snapshot)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        if (callbacks > lastBackendCallbackCount) {
+            lastBackendCallbackCount = callbacks
+            backendStalledPolls = 0
+            audioBackendRecoveryAttempts = 0
+            return
+        }
+        backendStalledPolls++
+        // O callback também pode estar em recuperação interna no NDK. Só migra
+        // depois de três verificações consecutivas sem progresso.
+        if (backendStalledPolls < 3 || audioBackendRecoveryAttempts >= 1) return
+        if (!audioBackendRecoveryBusy.compareAndSet(false, true)) return
+        audioBackendRecoveryAttempts++
+        try {
+            val gm = gmSoundFontPath
+            val kw = kawaiSoundFontPath
+            if (gm.isBlank() || kw.isBlank()) {
+                ui.post { if (!activityDestroyed) status("Não foi possível recuperar: SoundFonts indisponíveis", false) }
+                return
+            }
+            ready = false
+            NativeSynth.stop()
+            val engineStarted = NativeSynth.start(gm, kw, -2)
+            if (!engineStarted) {
+                ui.post {
+                    if (!activityDestroyed) {
+                        ready = false
+                        status("AAudio parou e o motor de compatibilidade não iniciou. Abra DIAGNÓSTICO.", false)
+                    }
+                }
+                return
+            }
+            useAudioTrackBackend = true
+            NativeSynth.setBursts(audioBufferMode)
+            val outputStarted = startTabletAudioTrack()
+            if (!outputStarted) {
+                stopTabletAudioTrack()
+                NativeSynth.stop()
+                ui.post {
+                    if (!activityDestroyed) {
+                        ready = false
+                        status("Falha ao migrar para AudioTrack. Consulte DIAGNÓSTICO.", false)
+                    }
+                }
+                return
+            }
+            NativeSynth.gain(masterLevel * audioFocusScale)
+            NativeSynth.setDrumVolume(drumLevel)
+            NativeSynth.setPad(padEnabled, padVolume)
+            NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
+            else applyActiveTone()
+            ready = true
+            lastBackendCallbackCount = audioCallbackCount()
+            lastAudioTrackCallbackCount = lastBackendCallbackCount
+            backendStalledPolls = 0
+            audioTrackStalledPolls.set(0)
+            restoreSavedPadSamples()
+            ui.post {
+                if (!activityDestroyed) status("Áudio recuperado automaticamente · AudioTrack ativado", true)
+            }
+        } catch (error: Exception) {
+            ui.post {
+                if (!activityDestroyed) status("Falha na recuperação automática: ${error.message}", false)
+            }
+        } finally {
+            audioBackendRecoveryBusy.set(false)
+        }
     }
 
     private fun recoverAudioTrackIfNeeded(snapshot: String) {
@@ -3604,7 +3691,9 @@ class MainActivity : Activity() {
         // Decode one sample at a time so restoring a bank does not overload the audio thread.
         Thread {
             for ((index, path, title) in saved) {
-                val decoded = try { decodePadAudio(File(path)) } catch (_: Exception) { null }
+                val decoded = try { synchronized(padDecodeLock) { decodePadAudio(File(path)) } }
+                    catch (_: OutOfMemoryError) { null }
+                    catch (_: Exception) { null }
                 if (decoded != null) {
                     ui.post {
                         if (targetGeneration != padBankGeneration ||
@@ -3649,10 +3738,18 @@ class MainActivity : Activity() {
                     importedFile!!.outputStream().use { output -> input.copyTo(output) }
                 } ?: throw IllegalStateException("Não foi possível ler esse arquivo")
                 if (importedFile!!.length() == 0L) throw IllegalStateException("O arquivo está vazio")
-                decoded = decodePadAudio(importedFile!!)
+                if (importedFile!!.length() > 50L * 1024L * 1024L) {
+                    throw IllegalStateException("Arquivo muito grande. Use um áudio de até 50 MB.")
+                }
+                decoded = try { synchronized(padDecodeLock) { decodePadAudio(importedFile!!) } }
+                    catch (_: OutOfMemoryError) {
+                        throw IllegalStateException("Memória insuficiente para abrir esse áudio. Feche outros aplicativos e tente um arquivo menor.")
+                    }
                 if (decoded!!.samples.isEmpty()) throw IllegalStateException("Não encontrei áudio nesse arquivo")
             } catch (e: Exception) {
                 failure = e.message ?: "Formato de áudio não reconhecido"
+            } catch (_: OutOfMemoryError) {
+                failure = "Memória insuficiente para importar esse áudio. Tente um arquivo menor."
             }
             val resultFile = importedFile
             val resultTitle = importedTitle
@@ -3917,7 +4014,8 @@ class MainActivity : Activity() {
                     } catch (_: Exception) {
                         "Falha ao consultar o motor de áudio"
                     }
-                    recoverAudioTrackIfNeeded(snapshot)
+                    if (useAudioTrackBackend) recoverAudioTrackIfNeeded(snapshot)
+                    else recoverAaudioIfNeeded(snapshot)
                     ui.post {
                         diagnosticsBusy.set(false)
                         if (!activityDestroyed && ready) {
