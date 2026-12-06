@@ -1210,8 +1210,7 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
         const uint64_t dropped = g_eventDropped.load(std::memory_order_acquire);
         const uint64_t callbacks = g_audioCallbackCount.load(std::memory_order_acquire);
         const int peak = g_audioPeakPercent.load(std::memory_order_acquire);
-        aaudio_stream_state_t state = AAUDIO_STREAM_STATE_UNKNOWN;
-        AAudioStream_getState(g_stream, &state);
+        const aaudio_stream_state_t state = AAudioStream_getState(g_stream);
 
         if (state == AAUDIO_STREAM_STATE_STARTED) {
             const uint64_t previous = g_lastMonitoredCallbackCount.exchange(
