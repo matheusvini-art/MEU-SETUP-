@@ -586,13 +586,16 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
         } else {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
         }
-        // O tom de diagnóstico não depende do retorno do FluidSynth.
-        renderTestTone(static_cast<float*>(audio), frames);
-        // Ganho master no sinal completo: timbres, pads personalizados e efeitos.
+        // O ganho master controla o instrumento, os pads e os efeitos.
         const float masterGain = g_masterGain.load(std::memory_order_acquire);
         auto* mixed = static_cast<float*>(audio);
         for (int i = 0; i < frames * 2; ++i) {
             mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i] * masterGain));
+        }
+        // Tom de diagnóstico independente do master para verificar a rota mesmo com master em zero.
+        renderTestTone(mixed, frames);
+        for (int i = 0; i < frames * 2; ++i) {
+            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i]));
         }
         recordFloatSamples(static_cast<const float*>(audio), frames);
         if (g_outputMuted.load(std::memory_order_acquire)) {
@@ -618,12 +621,14 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
                 processCustomPads(g_floatBuffer.data(), count);
                 processEffects(g_floatBuffer.data(), count);
             }
-            // Mesmo com falha no renderizador de timbres, o teste de rota continua audível.
-            renderTestTone(g_floatBuffer.data(), count);
-            // Aplica o mesmo ganho master ao bloco PCM16, antes de gravar e converter.
+            // O ganho master afeta o instrumento, mas não o tom independente de diagnóstico.
             const float masterGain = g_masterGain.load(std::memory_order_acquire);
             for (int i = 0; i < count * 2; ++i) {
-                g_floatBuffer[i] = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i] * masterGain));
+                g_floatBuffer[i] *= masterGain;
+            }
+            renderTestTone(g_floatBuffer.data(), count);
+            for (int i = 0; i < count * 2; ++i) {
+                g_floatBuffer[i] = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
             }
             recordFloatSamples(g_floatBuffer.data(), count);
             for (int i = 0; i < count * 2; ++i) {
