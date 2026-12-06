@@ -15,6 +15,9 @@ Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multit
 - Diagnóstico do áudio com relatório copiável (modelo do aparelho, versão Android, motor, callbacks, rota, dispositivos de saída, MIDI e uso de memória).
 - Monitoramento do AudioTrack com tentativas limitadas de recuperação automática quando o fluxo ou os callbacks param.
 - Gerenciamento de foco de áudio: reduz ou silencia o sintetizador quando outro aplicativo assume o áudio e restaura o volume ao recuperar o foco.
+- Fallback em tempo de execução: se os callbacks AAudio ficarem sem progresso por verificações consecutivas, o app migra para AudioTrack, restaura o timbre, efeitos, volume e samples persistidos.
+- Limite global de 48 MiB para samples de pads nativos, com rejeição segura quando a memória reservada estiver cheia.
+- Importação de samples serializada e tratamento específico de falta de memória, com limite de arquivo importado de 50 MB.
 - Reconexão automática de dispositivos MIDI e reavaliação das saídas de áudio quando acessórios são conectados ou removidos.
 - Painel Live Performance.
 

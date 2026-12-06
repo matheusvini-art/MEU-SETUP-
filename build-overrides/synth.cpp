@@ -1135,6 +1135,22 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     const jsize length = env->GetArrayLength(data);
     if (length <= 0 || length > sampleRate * 10) return JNI_FALSE;
 
+    // Limite global para impedir que vários samples longos esgotem a RAM.
+    constexpr size_t CUSTOM_PAD_MEMORY_LIMIT_BYTES = 48ULL * 1024ULL * 1024ULL;
+    collectUnusedCustomPadSamples();
+    std::lock_guard<std::mutex> sampleLock(g_customPadMutex);
+    CustomPadSample* previous = g_customPadSamples[pad].load(std::memory_order_acquire);
+    size_t usedBytes = 0;
+    for (CustomPadSample* owned : g_ownedCustomPadSamples) {
+        if (owned && owned != previous) usedBytes += owned->mono.size() * sizeof(float);
+    }
+    const size_t requestedBytes = static_cast<size_t>(length) * sizeof(float);
+    if (requestedBytes > CUSTOM_PAD_MEMORY_LIMIT_BYTES ||
+        usedBytes > CUSTOM_PAD_MEMORY_LIMIT_BYTES - requestedBytes) {
+        LOGE("Sample do pad %d recusado: limite de memória dos pads atingido", pad + 1);
+        return JNI_FALSE;
+    }
+
     CustomPadSample* sample = new (std::nothrow) CustomPadSample();
     if (!sample) return JNI_FALSE;
     try {
@@ -1151,7 +1167,6 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     }
     sample->sampleRate = sampleRate;
     try {
-        std::lock_guard<std::mutex> lock(g_customPadMutex);
         g_ownedCustomPadSamples.push_back(sample);
     } catch (...) {
         delete sample;
@@ -1159,7 +1174,6 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     }
     g_customPadSamples[pad].store(sample, std::memory_order_release);
     push(Ev{EV_PAD_STOP, pad, 0, 0});
-    collectUnusedCustomPadSamples();
     LOG("Sample personalizado carregado no pad %d: %d frames a %d Hz",
         pad + 1, length, sampleRate);
     return JNI_TRUE;

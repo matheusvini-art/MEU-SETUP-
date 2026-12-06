@@ -3140,7 +3140,7 @@ class MainActivity : Activity() {
 
     private fun recoverAaudioIfNeeded(snapshot: String) {
         if (!ready || useAudioTrackBackend || activityDestroyed || recordingActive) return
-        val callbacks = Regex("CB:(\\\\d+)")
+        val callbacks = Regex("CB:(\\d+)")
             .find(snapshot)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
         if (callbacks > lastBackendCallbackCount) {
             lastBackendCallbackCount = callbacks
