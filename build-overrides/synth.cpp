@@ -8,6 +8,7 @@
 #include <mutex>
 #include <cstdio>
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -687,6 +688,8 @@ static void closeStream() {
 }
 
 static void onError(AAudioStream*, void*, aaudio_result_t err);
+static int32_t setBufferBursts(int bursts);
+static void resetAdaptiveBufferState();
 
 static bool openStreamForDevice(int32_t deviceId) {
     AAudioStreamBuilder* builder = nullptr;
