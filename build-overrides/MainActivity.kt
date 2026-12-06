@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private var compactLayout = false
     private var liveProfile = false
     private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
+    private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
     private var velocityCurveRow: LinearLayout? = null
     private var pitchWheelLearnStatus: TextView? = null
     private var modWheelLearnStatus: TextView? = null
@@ -285,6 +286,8 @@ class MainActivity : Activity() {
             .getBoolean("profile_live", false)
         loadProfileEffects(liveProfile)
         velocityCurve = responsePreferences.getInt("velocity_curve", 0).coerceIn(0, 2)
+        audioBufferMode = responsePreferences.getInt("audio_buffer_mode", 0)
+            .let { if (it == 0 || it == 2 || it == 4) it else 0 }
         loadWheelSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
@@ -302,7 +305,7 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         setContentView(buildUi())
         loadKnobSettings()
-        NativeSynth.setBursts(1) // menor buffer de saída: um burst AAudio
+        NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
 
         Thread {
@@ -793,10 +796,15 @@ class MainActivity : Activity() {
             letterSpacing = 0.10f
             setPadding(dp(2), dp(8), 0, dp(6))
         })
+        sidebar.addView(label("AUTO começa no menor buffer e aumenta somente quando detecta XRuns.", 8, muted, false).apply {
+            setPadding(dp(2), 0, 0, dp(4))
+        })
         val bufferRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("MÍNIMO" to 1, "NORMAL" to 2, "SEGURO" to 4).forEachIndexed { i, (name, bursts) ->
+        listOf("AUTO" to 0, "NORMAL" to 2, "SEGURO" to 4).forEachIndexed { i, (name, bursts) ->
             val control = tile(name, 9)
             control.setOnClickListener {
+                audioBufferMode = bursts
+                responsePreferences.edit().putInt("audio_buffer_mode", bursts).apply()
                 NativeSynth.setBursts(bursts)
                 markBurst(bufferRow, i)
             }
@@ -805,7 +813,7 @@ class MainActivity : Activity() {
             })
         }
         sidebar.addView(bufferRow)
-        markBurst(bufferRow, 0)
+        markBurst(bufferRow, listOf(0, 2, 4).indexOf(audioBufferMode).coerceAtLeast(0))
 
         sidebar.addView(label("RESPOSTA DAS TECLAS", 9, muted, true).apply {
             letterSpacing = 0.10f
