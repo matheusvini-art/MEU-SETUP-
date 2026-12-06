@@ -25,6 +25,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/KeysWorship2.zip" -d .
           cp build-overrides/MainActivity.kt KeysWorship2/app/src/main/java/com/keysworship/MainActivity.kt
           cp build-overrides/NativeSynth.kt KeysWorship2/app/src/main/java/com/keysworship/NativeSynth.kt
+          cp build-overrides/SynthPianoKeyboard.kt KeysWorship2/app/src/main/java/com/keysworship/SynthPianoKeyboard.kt
           cp build-overrides/synth.cpp KeysWorship2/app/src/main/cpp/synth.cpp
           test -f KeysWorship2/app/build.gradle.kts
           test -f KeysWorship2/settings.gradle.kts
