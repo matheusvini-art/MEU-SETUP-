@@ -61,7 +61,7 @@ class SynthPianoKeyboard(
     init {
         isClickable = true
         isFocusable = true
-        contentDescription = "Teclado virtual de duas oitavas"
+        contentDescription = "Teclado virtual de $octaveCount oitavas"
     }
 
     fun shiftOctave(amount: Int) {

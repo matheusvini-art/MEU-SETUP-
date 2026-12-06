@@ -38,6 +38,8 @@ import android.graphics.drawable.GradientDrawable
 import android.widget.*
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteOrder
@@ -115,6 +117,12 @@ class MainActivity : Activity() {
     private var ready = false
     @Volatile private var drumMode = false
     private var selectedPreset = 1
+    private var activeToneName = ""
+    private var activeToneSf = 0
+    private var activeToneProgram = 0
+    private var activeToneCustom = false
+    private val userTonePresets = mutableListOf<UserTonePreset>()
+    private val MAX_USER_TONE_PRESETS = 48
     @Volatile private var padEnabled = false
     @Volatile private var padVolume = 0.45f
     @Volatile private var masterLevel = 0.55f
@@ -182,6 +190,20 @@ class MainActivity : Activity() {
     private data class DrumPad(val name: String, val note: Int, val color: Int)
     private data class KnobBinding(val channel: Int, val controller: Int)
     private data class CustomPad(val title: String, val path: String)
+    private data class UserTonePreset(
+        val name: String,
+        val sourcePreset: Int,
+        val soundFont: Int,
+        val program: Int,
+        val master: Float,
+        val reverb: Float,
+        val delay: Float,
+        val reverbEnabled: Boolean,
+        val delayEnabled: Boolean,
+        val padEnabled: Boolean,
+        val padVolume: Float,
+        val velocityCurve: Int
+    )
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
         private var values = FloatArray(8192)
@@ -218,6 +240,7 @@ class MainActivity : Activity() {
     private val responsePreferences by lazy { getSharedPreferences("synth_response", MODE_PRIVATE) }
     private val profileEffectsPreferences by lazy { getSharedPreferences("profile_effects", MODE_PRIVATE) }
     private val profilePerformancePreferences by lazy { getSharedPreferences("profile_performance", MODE_PRIVATE) }
+    private val userTonePreferences by lazy { getSharedPreferences("user_tone_library", MODE_PRIVATE) }
     private val midiLedPreferences by lazy { getSharedPreferences("midi_rgb_lights", MODE_PRIVATE) }
     // Mapeamento inicial dos oito encoders do SMK-37 Pro.
     // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
@@ -321,6 +344,7 @@ class MainActivity : Activity() {
         NativeSynth.setTabletCompatibility(tabletAudioCompatibility)
         ensurePadBankInitialized(liveProfile, migrateLegacy = true)
         loadProfilePerformance(liveProfile)
+        loadUserTonePresets(liveProfile)
         loadProfileEffects(liveProfile)
         velocityCurve = responsePreferences.getInt("velocity_curve", 0).coerceIn(0, 2)
         audioBufferMode = responsePreferences.getInt("audio_buffer_mode", 0)
@@ -350,25 +374,28 @@ class MainActivity : Activity() {
         )
 
         Thread {
-            val gm = copyAsset("GeneralUser-GS.sf2")
-            val kw = copyAsset("KawaiStereoGrand.sf3")
-            val ok = NativeSynth.start(gm, kw, -1)
+            var startupError: String? = null
+            val ok = try {
+                val gm = copyAsset("GeneralUser-GS.sf2")
+                val kw = copyAsset("KawaiStereoGrand.sf3")
+                NativeSynth.start(gm, kw, -1)
+            } catch (error: Exception) {
+                startupError = error.message ?: error.javaClass.simpleName
+                false
+            }
             ui.post {
                 if (ok) {
                     ready = true
                     val startupActiveRoute = NativeSynth.activeOutputDeviceId()
                     if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
                     if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
-                    else choose(selectedPreset)
+                    else applyActiveTone()
                     NativeSynth.gain(masterLevel)
                     NativeSynth.setDrumVolume(drumLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
 
-                    // Mantém a rota automática do Android por padrão.
-                    // Isso permite que celulares e tablets escolham o USB/SMK reconhecido
-                    // pelo sistema, sem fixar um ID de saída que varia entre aparelhos.
                     if (!outputManuallySelected) {
                         outputChoices = queryOutputChoices()
                         selectedOutputDeviceId = -1
@@ -379,20 +406,29 @@ class MainActivity : Activity() {
                             "Saída solicitada · ${selectedOutputLabel()}"
                         )
                     } else {
-                        // nativeInit já abriu a rota automática. Não derruba e reabre
-                        // o stream aqui: isso evita um corte de áudio logo ao iniciar.
                         status(
                             if (tabletAudioCompatibility)
-                                "Áudio preparado · tablet SHARED · saída automática Android"
+                                "Áudio preparado · compatibilidade ampliada ativa"
                             else
-                                "Áudio preparado · rota automática Android (SMK/fone quando conectado)",
+                                "Áudio preparado · saída automática do Android",
                             true
                         )
                     }
                     startMidi()
+                    if (!getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
+                            .getBoolean("first_run_guide_seen", false)) {
+                        ui.postDelayed({
+                            if (!activityDestroyed && !isFinishing && ready) showHelpDialog(true)
+                        }, 700)
+                    }
                 } else {
-                    status("Falha ao iniciar áudio · confira a saída", false)
-                    info.text = NativeSynth.info()
+                    status("Não foi possível iniciar o áudio · confira os arquivos e a saída", false)
+                    info.text = startupError ?: NativeSynth.info()
+                    Toast.makeText(
+                        this,
+                        "Falha ao carregar o mecanismo de áudio. Abra AJUDA para ver os passos.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }.start()
@@ -600,6 +636,7 @@ class MainActivity : Activity() {
         val labels = outputChoices.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Escolher saída de áudio")
+            .setMessage("Comece em Automático. O Android encaminha o som para a saída ativa; escolha outra rota somente se precisar.")
             .setItems(labels) { _, which ->
                 val choice = outputChoices[which]
                 selectedOutputDeviceId = choice.deviceId
@@ -617,8 +654,8 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Fechar", null)
             .setNeutralButton(
-                if (tabletAudioCompatibility) "Compatibilidade SHARED: ligada"
-                else "Ativar compatibilidade SHARED"
+                if (tabletAudioCompatibility) "Compatibilidade de áudio: ligada"
+                else "Ativar compatibilidade de áudio"
             ) { _, _ ->
                 tabletAudioCompatibility = !tabletAudioCompatibility
                 getSharedPreferences("audio_compatibility", MODE_PRIVATE)
@@ -629,9 +666,9 @@ class MainActivity : Activity() {
                     requestOutputRoute(
                         route,
                         if (tabletAudioCompatibility)
-                            "Compatibilidade SHARED ativada · rota de fones do Android"
+                            "Compatibilidade de áudio ativada · rota Android compartilhada"
                         else
-                            "Modo de menor latência reativado · rota Android"
+                            "Modo de menor latência ativado · rota Android"
                     )
                 } else {
                     status(
@@ -1458,18 +1495,29 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val actionShortcutsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(actionShortcuts, HorizontalScrollView.LayoutParams(-2, -1))
+        }
         fun addShortcut(title: String, accent: Int, action: () -> Unit): TextView {
             val button = tile(title, 9).apply {
                 background = gradientSurface(accent, shadeColor(accent, 0.58f), shadeColor(accent, 1.25f), 1, 10)
-                setPadding(dp(3), 0, dp(3), 0)
+                setPadding(dp(5), dp(3), dp(5), dp(3))
+                minHeight = dp(42)
+                maxLines = 2
+                contentDescription = title
                 setOnClickListener { action() }
             }
-            actionShortcuts.addView(button, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+            val width = if (compactLayout) 82 else 100
+            actionShortcuts.addView(button, LinearLayout.LayoutParams(dp(width), dp(42)).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
             return button
         }
         addShortcut("LIVE", Color.parseColor("#16806F")) { showLivePerformancePanel() }
+        addShortcut("MEUS TIMBRES", Color.parseColor("#3D7BFF")) { showTonePresetManager() }
         addShortcut("EFEITOS", Color.parseColor("#7054C8")) { showPadEffectsDialog() }
         quickReverbButton = addShortcut("REVERB", Color.parseColor("#7054C8")) {
             setReverbEnabled(!reverbEnabled)
@@ -1478,8 +1526,9 @@ class MainActivity : Activity() {
             setDelayEnabled(!delayEnabled)
         }
         addShortcut("SAÍDA", Color.parseColor("#246D70")) { showOutputPicker() }
+        addShortcut("AJUDA", Color.parseColor("#536579")) { showHelpDialog(false) }
         updateQuickEffectButtons()
-        mainPanel.addView(actionShortcuts, LinearLayout.LayoutParams(-1, dp(38)).apply {
+        mainPanel.addView(actionShortcutsScroll, LinearLayout.LayoutParams(-1, dp(46)).apply {
             bottomMargin = dp(5)
         })
 
@@ -1535,7 +1584,8 @@ class MainActivity : Activity() {
         val virtualKeyboard = SynthPianoKeyboard(
             this,
             { note, velocity -> if (ready) NativeSynth.noteOn(activeMidiChannel, note, shapeVelocity(velocity)) },
-            { note -> if (ready) NativeSynth.noteOff(activeMidiChannel, note) }
+            { note -> if (ready) NativeSynth.noteOff(activeMidiChannel, note) },
+            octaveCount = if (compactLayout) 2 else 3
         )
         synthPianoKeyboard = virtualKeyboard
         pianoSection.addView(virtualKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 100 else 126)))
@@ -1772,10 +1822,11 @@ class MainActivity : Activity() {
         } else {
             editPadsButton.visibility = View.GONE
             gridTitle.text = if (liveProfile) "TIMBRES · IGREJA AO VIVO" else "TIMBRES · CASA / ESTUDO"
+            val currentTone = activeToneName.ifBlank { Presets.list[selectedPreset].name }
             gridSubtitle.text = if (liveProfile)
-                "Quadrados de acesso rápido · timbres salvos no perfil da igreja"
+                "Ativo: $currentTone · biblioteca do perfil da igreja"
             else
-                "Quadrados de acesso rápido · timbres salvos no perfil de estudo"
+                "Ativo: $currentTone · biblioteca do perfil de estudo"
             drumKitButton.text = "PADS / DRUMS"
         }
     }
@@ -1797,7 +1848,7 @@ class MainActivity : Activity() {
             releasePhysicalMidiState()
             NativeSynth.panic()
             if (drums) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
-            else choose(selectedPreset)
+            else applyActiveTone()
         }
         updateDrumLibraryHeader()
         renderGrid()
@@ -1811,6 +1862,7 @@ class MainActivity : Activity() {
             ensurePadBankInitialized(live, migrateLegacy = false)
             clearRuntimePadBank()
             loadProfilePerformance(live)
+            loadUserTonePresets(live)
             loadProfileEffects(live)
         }
 
@@ -1947,6 +1999,22 @@ class MainActivity : Activity() {
         selectedPreset = profilePerformancePreferences.getInt(
             profilePerformanceKey("synth_preset", live), 1
         ).coerceIn(0, Presets.list.lastIndex)
+        val fallbackTone = Presets.list[selectedPreset]
+        activeToneName = profilePerformancePreferences.getString(
+            profilePerformanceKey("tone_name", live), fallbackTone.name
+        ) ?: fallbackTone.name
+        activeToneSf = profilePerformancePreferences.getInt(
+            profilePerformanceKey("tone_sf", live), fallbackTone.sf
+        ).let { if (it in 0..1) it else fallbackTone.sf }
+        activeToneProgram = profilePerformancePreferences.getInt(
+            profilePerformanceKey("tone_program", live), fallbackTone.prog
+        ).let { if (it in 0..127) it else fallbackTone.prog }
+        activeToneCustom = profilePerformancePreferences.getBoolean(
+            profilePerformanceKey("tone_custom", live), false
+        )
+        masterLevel = profilePerformancePreferences.getFloat(
+            profilePerformanceKey("master_level", live), 0.55f
+        ).coerceIn(0f, 1.5f)
         selectedDrumKit = profilePerformancePreferences.getInt(
             profilePerformanceKey("drum_kit", live), 0
         ).coerceIn(0, drumKits.lastIndex)
@@ -1967,6 +2035,11 @@ class MainActivity : Activity() {
     private fun saveProfilePerformance() {
         profilePerformancePreferences.edit()
             .putInt(profilePerformanceKey("synth_preset"), selectedPreset)
+            .putString(profilePerformanceKey("tone_name"), activeToneName)
+            .putInt(profilePerformanceKey("tone_sf"), activeToneSf)
+            .putInt(profilePerformanceKey("tone_program"), activeToneProgram)
+            .putBoolean(profilePerformanceKey("tone_custom"), activeToneCustom)
+            .putFloat(profilePerformanceKey("master_level"), masterLevel)
             .putInt(profilePerformanceKey("drum_kit"), selectedDrumKit)
             .putFloat(profilePerformanceKey("drum_level"), drumLevel)
             .putFloat(profilePerformanceKey("ambient_pad_level"), padVolume)
@@ -2531,11 +2604,346 @@ class MainActivity : Activity() {
         setPadding(dp(6), dp(5), dp(6), dp(5))
     }
 
+    private fun toneLibraryKey(live: Boolean = liveProfile): String =
+        if (live) "live_tones_json" else "home_tones_json"
+
+    private fun loadUserTonePresets(live: Boolean) {
+        userTonePresets.clear()
+        val raw = userTonePreferences.getString(toneLibraryKey(live), "[]") ?: "[]"
+        try {
+            val array = JSONArray(raw)
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val sf = item.optInt("sf", -1)
+                val program = item.optInt("program", -1)
+                if (sf !in 0..1 || program !in 0..127) continue
+                userTonePresets.add(
+                    UserTonePreset(
+                        name = item.optString("name", "Timbre ${index + 1}").take(28),
+                        sourcePreset = item.optInt("sourcePreset", selectedPreset)
+                            .coerceIn(0, Presets.list.lastIndex),
+                        soundFont = sf,
+                        program = program,
+                        master = item.optDouble("master", 0.55).toFloat().coerceIn(0f, 1.5f),
+                        reverb = item.optDouble("reverb", 0.24).toFloat().coerceIn(0f, 1f),
+                        delay = item.optDouble("delay", 0.08).toFloat().coerceIn(0f, 1f),
+                        reverbEnabled = item.optBoolean("reverbEnabled", true),
+                        delayEnabled = item.optBoolean("delayEnabled", true),
+                        padEnabled = item.optBoolean("padEnabled", false),
+                        padVolume = item.optDouble("padVolume", 0.45).toFloat().coerceIn(0f, 1f),
+                        velocityCurve = item.optInt("velocityCurve", 0).coerceIn(0, 2)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            userTonePresets.clear()
+            Toast.makeText(this, "A biblioteca de timbres precisou ser reiniciada", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun persistUserTonePresets() {
+        val array = JSONArray()
+        userTonePresets.forEach { preset ->
+            array.put(
+                JSONObject()
+                    .put("name", preset.name)
+                    .put("sourcePreset", preset.sourcePreset)
+                    .put("sf", preset.soundFont)
+                    .put("program", preset.program)
+                    .put("master", preset.master.toDouble())
+                    .put("reverb", preset.reverb.toDouble())
+                    .put("delay", preset.delay.toDouble())
+                    .put("reverbEnabled", preset.reverbEnabled)
+                    .put("delayEnabled", preset.delayEnabled)
+                    .put("padEnabled", preset.padEnabled)
+                    .put("padVolume", preset.padVolume.toDouble())
+                    .put("velocityCurve", preset.velocityCurve)
+            )
+        }
+        userTonePreferences.edit().putString(toneLibraryKey(), array.toString()).apply()
+    }
+
+    private fun applyActiveTone() {
+        if (!ready) return
+        if (activeToneSf !in 0..1 || activeToneProgram !in 0..127) {
+            val fallback = Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)]
+            activeToneName = fallback.name
+            activeToneSf = fallback.sf
+            activeToneProgram = fallback.prog
+            activeToneCustom = false
+        }
+        NativeSynth.program(activeToneSf, activeToneProgram)
+    }
+
+    private fun showTonePresetManager() {
+        lateinit var dialog: AlertDialog
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        panel.addView(
+            label(
+                "Salve seu timbre atual com volume e efeitos. Toque para carregar; segure um item para renomear ou excluir.",
+                11, muted, false
+            ).apply { setPadding(dp(2), 0, dp(2), dp(10)) }
+        )
+
+        val items = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (userTonePresets.isEmpty()) {
+            items.addView(
+                label(
+                    "Ainda não há timbres salvos neste perfil.\nEscolha um timbre, ajuste os efeitos e toque em SALVAR TIMBRE ATUAL.",
+                    12, Color.WHITE, false
+                ).apply { setPadding(dp(8), dp(14), dp(8), dp(14)) }
+            )
+        } else {
+            userTonePresets.forEachIndexed { index, preset ->
+                val row = tile(
+                    "${index + 1}. ${preset.name}\nPrograma ${preset.program + 1} · ${if (preset.reverbEnabled) "Reverb" else "Sem reverb"} · ${if (preset.delayEnabled) "Delay" else "Sem delay"}",
+                    10
+                ).apply {
+                    background = gradientSurface(
+                        Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
+                        Color.parseColor("#44658D"), 1, 12
+                    )
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    maxLines = 2
+                    minHeight = dp(58)
+                    setOnClickListener {
+                        applyUserTonePreset(preset)
+                        dialog.dismiss()
+                    }
+                    setOnLongClickListener {
+                        showUserToneActions(index)
+                        true
+                    }
+                }
+                items.addView(row, LinearLayout.LayoutParams(-1, dp(62)).apply {
+                    bottomMargin = dp(6)
+                })
+            }
+        }
+
+        val listScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(items)
+        }
+        panel.addView(listScroll, LinearLayout.LayoutParams(-1, dp(245)))
+
+        val saveButton = tile("＋  SALVAR TIMBRE ATUAL", 11).apply {
+            background = accentSurface(Color.parseColor("#27865D"), 12)
+            minHeight = dp(46)
+            setOnClickListener {
+                dialog.dismiss()
+                showSaveTonePresetDialog()
+            }
+        }
+        panel.addView(saveButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
+            topMargin = dp(8)
+        })
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("MEUS TIMBRES · ${if (liveProfile) "IGREJA" else "ESTUDO"}")
+            .setView(panel)
+            .setNegativeButton("FECHAR", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun showSaveTonePresetDialog() {
+        if (activeToneSf !in 0..1 || activeToneProgram !in 0..127) {
+            Toast.makeText(this, "Selecione um timbre antes de salvar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (userTonePresets.size >= MAX_USER_TONE_PRESETS) {
+            Toast.makeText(this, "Limite de \$MAX_USER_TONE_PRESETS timbres por perfil atingido", Toast.LENGTH_LONG).show()
+            return
+        }
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            hint = "Ex.: Piano suave com reverb"
+            setText(activeToneName)
+            setSelection(text.length)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("SALVAR TIMBRE ATUAL")
+            .setMessage("O preset salva o instrumento, volume master, reverb, delay, pad de fundo e resposta das teclas.")
+            .setView(field)
+            .setPositiveButton("SALVAR") { _, _ ->
+                val name = field.text.toString().trim().take(28)
+                if (name.isBlank()) {
+                    Toast.makeText(this, "Digite um nome para o timbre", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                userTonePresets.add(
+                    0,
+                    UserTonePreset(
+                        name = name,
+                        sourcePreset = selectedPreset,
+                        soundFont = activeToneSf,
+                        program = activeToneProgram,
+                        master = masterLevel,
+                        reverb = reverbLevel,
+                        delay = delayLevel,
+                        reverbEnabled = reverbEnabled,
+                        delayEnabled = delayEnabled,
+                        padEnabled = padEnabled,
+                        padVolume = padVolume,
+                        velocityCurve = velocityCurve
+                    )
+                )
+                persistUserTonePresets()
+                Toast.makeText(this, "Timbre \"\$name\" salvo neste perfil", Toast.LENGTH_SHORT).show()
+                status("Timbre personalizado salvo · \$name", true)
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun showUserToneActions(index: Int) {
+        val preset = userTonePresets.getOrNull(index) ?: return
+        AlertDialog.Builder(this)
+            .setTitle(preset.name)
+            .setItems(arrayOf("CARREGAR TIMBRE", "RENOMEAR", "EXCLUIR")) { _, action ->
+                when (action) {
+                    0 -> applyUserTonePreset(preset)
+                    1 -> renameUserTonePreset(index)
+                    2 -> confirmDeleteUserTonePreset(index)
+                }
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun renameUserTonePreset(index: Int) {
+        val preset = userTonePresets.getOrNull(index) ?: return
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            setText(preset.name)
+            setSelection(text.length)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("RENOMEAR TIMBRE")
+            .setView(field)
+            .setPositiveButton("SALVAR") { _, _ ->
+                val name = field.text.toString().trim().take(28)
+                if (name.isBlank()) {
+                    Toast.makeText(this, "O nome não pode ficar vazio", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (index in userTonePresets.indices) {
+                    userTonePresets[index] = userTonePresets[index].copy(name = name)
+                    persistUserTonePresets()
+                    Toast.makeText(this, "Timbre renomeado", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun confirmDeleteUserTonePreset(index: Int) {
+        val preset = userTonePresets.getOrNull(index) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("EXCLUIR TIMBRE?")
+            .setMessage("O timbre \"${preset.name}\" será removido da biblioteca deste perfil.")
+            .setPositiveButton("EXCLUIR") { _, _ ->
+                if (index in userTonePresets.indices) {
+                    userTonePresets.removeAt(index)
+                    persistUserTonePresets()
+                    Toast.makeText(this, "Timbre excluído", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun applyUserTonePreset(preset: UserTonePreset) {
+        if (!ready) {
+            Toast.makeText(this, "O áudio ainda está carregando", Toast.LENGTH_SHORT).show()
+            return
+        }
+        releasePhysicalMidiState()
+        synthPianoKeyboard?.releaseAll()
+        NativeSynth.panic()
+
+        selectedPreset = preset.sourcePreset.coerceIn(0, Presets.list.lastIndex)
+        activeToneName = preset.name
+        activeToneSf = preset.soundFont
+        activeToneProgram = preset.program
+        activeToneCustom = true
+        NativeSynth.program(activeToneSf, activeToneProgram)
+
+        setMasterLevel(preset.master)
+        setReverbLevel(preset.reverb)
+        setDelayLevel(preset.delay)
+        setReverbEnabled(preset.reverbEnabled)
+        setDelayEnabled(preset.delayEnabled)
+        setPadVolume(preset.padVolume)
+        setPadEnabled(preset.padEnabled)
+        setVelocityCurve(preset.velocityCurve)
+        saveProfileEffects()
+        saveProfilePerformance()
+        updateDrumLibraryHeader()
+        renderGrid()
+        status("Timbre personalizado carregado · ${preset.name}", true)
+    }
+
+    private fun showHelpDialog(firstRun: Boolean) {
+        val helpText = """
+            1. CONECTAR E TOCAR
+            Conecte seu teclado MIDI por USB/OTG. Se não tiver um teclado conectado, use o teclado virtual na parte inferior.
+
+            2. ESCOLHER O SOM
+            Toque em um quadrado de timbre. O som é gerado pelo aparelho; o teclado MIDI envia apenas as notas.
+
+            3. SAÍDA DE ÁUDIO
+            Comece em Automático · Android. Para fones, USB ou Bluetooth, conecte o dispositivo antes de abrir SAÍDA e escolha a rota reconhecida pelo sistema.
+
+            4. AJUSTAR E SALVAR
+            Abra EFEITOS para ajustar pad ambiente, reverb e delay. Em MEUS TIMBRES, salve a combinação atual, carregue, renomeie ou exclua presets.
+
+            5. PADS E GRAVAÇÃO
+            Entre em PADS / DRUMS e use EDITAR PADS para importar áudio, escolher sons, renomear e mudar cores. GRAVAR WAV salva o áudio do instrumento no aparelho.
+
+            DICA DE COMPATIBILIDADE
+            Se o áudio ficar mudo ou instável, abra SAÍDA e ative Compatibilidade SHARED. Ela pode melhorar a rota em alguns aparelhos, mas pode acrescentar um pouco de latência. Depois use TESTAR.
+        """.trimIndent()
+        val body = label(helpText, 12, Color.WHITE, false).apply {
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setLineSpacing(dp(4).toFloat(), 1.0f)
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(body)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (firstRun) "BEM-VINDO AO KEYS WORSHIP" else "AJUDA RÁPIDA")
+            .setView(scroll)
+            .setPositiveButton("ENTENDI", null)
+            .setNegativeButton(if (firstRun) "DEPOIS" else "FECHAR", null)
+            .create()
+        if (firstRun) {
+            dialog.setOnDismissListener {
+                getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
+                    .edit().putBoolean("first_run_guide_seen", true).apply()
+            }
+        }
+        dialog.show()
+    }
+
     private fun choose(i: Int) {
         selectedPreset = i.coerceIn(0, Presets.list.lastIndex)
-        saveProfilePerformance()
         val preset = Presets.list[selectedPreset]
-        NativeSynth.program(preset.sf, preset.prog)
+        activeToneName = preset.name
+        activeToneSf = preset.sf
+        activeToneProgram = preset.prog
+        activeToneCustom = false
+        if (ready) NativeSynth.program(activeToneSf, activeToneProgram)
+        saveProfilePerformance()
+        updateDrumLibraryHeader()
         renderGrid()
     }
 
@@ -3245,9 +3653,30 @@ class MainActivity : Activity() {
 
     private fun copyAsset(name: String): String {
         val out = File(filesDir, name)
-        val size = assets.openFd(name).use { it.length }
-        if (!out.exists() || out.length() != size) {
-            assets.open(name).use { input -> out.outputStream().use { output -> input.copyTo(output, 1 shl 16) } }
+        val sourceLength = try {
+            assets.openFd(name).use { it.length }
+        } catch (_: Exception) {
+            -1L
+        }
+        if (!out.exists() || sourceLength < 0L || out.length() != sourceLength) {
+            val temp = File(filesDir, "$name.tmp")
+            assets.open(name).use { input ->
+                temp.outputStream().buffered().use { output ->
+                    input.copyTo(output, 1 shl 16)
+                }
+            }
+            if (!temp.exists() || temp.length() <= 0L) {
+                temp.delete()
+                throw IllegalStateException("O arquivo $name está vazio")
+            }
+            if (out.exists()) out.delete()
+            if (!temp.renameTo(out)) {
+                temp.copyTo(out, overwrite = true)
+                temp.delete()
+            }
+        }
+        if (!out.isFile || out.length() <= 0L) {
+            throw IllegalStateException("Não foi possível preparar $name")
         }
         return out.absolutePath
     }
@@ -3424,7 +3853,7 @@ class MainActivity : Activity() {
     private fun startMidi() {
         val manager = getSystemService(MIDI_SERVICE) as? MidiManager
         if (manager == null) {
-            status("MIDI não disponível neste Android", false)
+            status("Áudio pronto · MIDI não disponível; use o teclado virtual", true)
             return
         }
         midi = manager
@@ -3456,7 +3885,7 @@ class MainActivity : Activity() {
             )
         val next = candidates.firstOrNull()
         if (next == null) {
-            status("Conecte o SMK-37 por USB", false)
+            status("Áudio pronto · conecte um teclado MIDI ou use o teclado virtual", true)
             return
         }
         openMidi(next)

@@ -1,0 +1,44 @@
+# Keys Worship Synth Edition
+
+Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multitoque e operação sem controlador físico.
+
+## O que esta versão entrega
+
+- Síntese local por FluidSynth/AAudio, com SoundFonts integrados.
+- Teclado MIDI USB e teclado virtual multitoque.
+- Perfis independentes para **Igreja · Ao vivo** e **Casa · Estudo**.
+- Biblioteca **Meus Timbres** por perfil: salvar, carregar, renomear e excluir combinações de instrumento, volume e efeitos.
+- 16 pads configuráveis, com escolha de som, importação de áudio, nome e cor.
+- Reverb, delay, camada de ambiente e controles MIDI K1–K8.
+- Gravação WAV do áudio produzido pelo sintetizador.
+- Seleção de saída e modo de compatibilidade SHARED/EXCLUSIVE.
+- Diagnóstico do áudio e painel Live Performance.
+
+## Primeiros passos
+
+1. Instale o APK em um aparelho Android compatível.
+2. Abra o aplicativo e leia a ajuda inicial.
+3. Conecte um teclado MIDI por USB/OTG ou use o teclado virtual.
+4. Comece com **Automático · Android** em **SAÍDA**.
+5. Toque em **TESTAR**. Caso a rota de áudio fique muda ou instável, tente **Compatibilidade de áudio** no seletor de saída.
+6. Escolha um timbre, ajuste os efeitos e salve sua combinação em **MEUS TIMBRES**.
+
+## Compatibilidade de áudio
+
+O mecanismo usa AAudio, disponível a partir do Android 8.0 (API 26). A abertura do fluxo tenta formatos PCM Float e PCM 16-bit, modos compartilhado e exclusivo e, quando necessário, um modo de desempenho alternativo. A rota automática deixa o Android escolher o destino ativo; a seleção manual depende dos dispositivos que o próprio Android expõe ao aplicativo.
+
+O funcionamento de USB-C, adaptadores P2/DAC, interfaces, Bluetooth e saídas do teclado depende do hardware, do firmware, do driver e da versão do Android. Nenhum aplicativo consegue garantir todos os acessórios em todos os aparelhos sem validação física de cada combinação. Para uso ao vivo, teste o conjunto real de telefone/tablet, controlador, adaptador e fone antes de uma apresentação.
+
+O modo SHARED costuma integrar melhor o áudio ao mixer do Android, mas pode acrescentar latência. O modo EXCLUSIVE pode reduzir a latência em dispositivos que implementam corretamente AAudio; por isso o aplicativo mantém tentativas alternativas e uma opção de compatibilidade.
+
+## Dados e gravações
+
+As configurações, timbres salvos e samples personalizados são mantidos localmente no aparelho. A gravação WAV registra o áudio produzido pelo sintetizador, não o microfone. Os samples importados permanecem no armazenamento privado do aplicativo e são separados entre os dois perfis.
+
+## Distribuição
+
+O workflow do GitHub gera um APK **debug**, adequado para instalação e testes diretos. Para publicação na Google Play ou distribuição de uma versão de produção, configure uma chave de assinatura de release, revise a ficha da loja e a política de privacidade, e execute testes em aparelhos físicos. O sucesso da compilação não substitui a validação de áudio em cada modelo.
+
+## Verificação de build
+
+Cada execução do workflow valida a estrutura do APK e inclui um arquivo `SHA256SUMS.txt` no artefato para conferir a integridade do pacote.

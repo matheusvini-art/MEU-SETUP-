@@ -714,53 +714,58 @@ static void resetAdaptiveBufferState();
 
 static bool openStreamForDevice(int32_t deviceId) {
     AAudioStreamBuilder* builder = nullptr;
-    if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     auto* errorContext = new (std::nothrow) StreamErrorContext{
         g_routeGeneration.load(std::memory_order_acquire)
     };
-    if (!errorContext) {
-        AAudioStreamBuilder_delete(builder);
-        return false;
-    }
-    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    // Uso e conteúdo de mídia são configuráveis pelo AAudio a partir da API 28.
-    // Em API 26/27, mantemos os padrões do AAudio (saída de mídia) para compatibilidade.
-#if __ANDROID_API__ >= 28
-    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
-    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
-#endif
-    if (deviceId > 0) AAudioStreamBuilder_setDeviceId(builder, deviceId);
-    AAudioStreamBuilder_setChannelCount(builder, 2);
-    AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
-    AAudioStreamBuilder_setErrorCallback(builder, onError, errorContext);
-    if (g_rate > 0) AAudioStreamBuilder_setSampleRate(builder, g_rate);
+    if (!errorContext) return false;
 
-    const aaudio_format_t formats[] = { AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_FORMAT_PCM_I16 };
     const bool preferShared = g_preferSharedOutput.load(std::memory_order_acquire);
+    const aaudio_format_t formats[] = { AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_FORMAT_PCM_I16 };
+    const aaudio_performance_mode_t performanceModes[] = {
+        AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+        AAUDIO_PERFORMANCE_MODE_NONE
+    };
     aaudio_result_t result = AAUDIO_ERROR_UNAVAILABLE;
-    for (aaudio_format_t format : formats) {
-        AAudioStreamBuilder_setFormat(builder, format);
-        // Perfil de tablet tenta primeiro SHARED, usando o mixer/roteamento do Android.
-        // Outros aparelhos mantêm EXCLUSIVE primeiro para preservar a menor latência.
-        for (int modeIndex = 0; modeIndex < 2; ++modeIndex) {
-            const aaudio_sharing_mode_t mode = preferShared
-                ? (modeIndex == 0 ? AAUDIO_SHARING_MODE_SHARED : AAUDIO_SHARING_MODE_EXCLUSIVE)
-                : (modeIndex == 0 ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED);
-            AAudioStreamBuilder_setSharingMode(builder, mode);
-            result = AAudioStreamBuilder_openStream(builder, &g_stream);
-            if (result == AAUDIO_OK && g_stream) {
-                g_format = AAudioStream_getFormat(g_stream);
-                break;
+
+    // Alguns drivers aceitam somente um modo de desempenho. Cada tentativa usa
+    // um builder limpo para não herdar parâmetros recusados pelo driver anterior.
+    for (int perfIndex = 0; perfIndex < 2 && !g_stream; ++perfIndex) {
+        builder = nullptr;
+        if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) continue;
+
+        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setPerformanceMode(builder, performanceModes[perfIndex]);
+#if __ANDROID_API__ >= 28
+        AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+        AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+#endif
+        if (deviceId > 0) AAudioStreamBuilder_setDeviceId(builder, deviceId);
+        AAudioStreamBuilder_setChannelCount(builder, 2);
+        AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
+        AAudioStreamBuilder_setErrorCallback(builder, onError, errorContext);
+        if (g_rate > 0) AAudioStreamBuilder_setSampleRate(builder, g_rate);
+
+        for (aaudio_format_t format : formats) {
+            AAudioStreamBuilder_setFormat(builder, format);
+            for (int modeIndex = 0; modeIndex < 2; ++modeIndex) {
+                const aaudio_sharing_mode_t mode = preferShared
+                    ? (modeIndex == 0 ? AAUDIO_SHARING_MODE_SHARED : AAUDIO_SHARING_MODE_EXCLUSIVE)
+                    : (modeIndex == 0 ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED);
+                AAudioStreamBuilder_setSharingMode(builder, mode);
+                result = AAudioStreamBuilder_openStream(builder, &g_stream);
+                if (result == AAUDIO_OK && g_stream) break;
+                g_stream = nullptr;
             }
-            g_stream = nullptr;
+            if (g_stream) break;
         }
-        if (g_stream) break;
+        AAudioStreamBuilder_delete(builder);
+        builder = nullptr;
     }
-    AAudioStreamBuilder_delete(builder);
+
+    if (builder) AAudioStreamBuilder_delete(builder);
     if (!g_stream) {
         delete errorContext;
-        LOGE("Não foi possível abrir saída AAudio para dispositivo %d: %d", deviceId, result);
+        LOGE("Não foi possível abrir AAudio para dispositivo %d: %d", deviceId, result);
         return false;
     }
     g_streamErrorContext = errorContext;
@@ -780,9 +785,10 @@ static bool openStreamForDevice(int32_t deviceId) {
         : g_bursts.load(std::memory_order_acquire);
     const int32_t acceptedFrames = setBufferBursts(requestedBursts);
     g_lastXRunCount.store(AAudioStream_getXRunCount(g_stream), std::memory_order_release);
-    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, buffer solicitado=%dx aceito=%d, destino pedido=%d, destino ativo=%d",
+    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, buffer solicitado=%dx aceito=%d, destino pedido=%d, destino ativo=%d, compartilhado=%d",
         g_rate, static_cast<int>(g_format), g_burst, capacity, requestedBursts,
-        acceptedFrames, deviceId, g_activeDeviceId.load());
+        acceptedFrames, deviceId, g_activeDeviceId.load(),
+        g_activeSharedOutput.load() ? 1 : 0);
     return true;
 }
 
