@@ -219,6 +219,28 @@ class MainActivity : Activity() {
         (Color.blue(color) * factor).toInt().coerceIn(0, 255)
     )
 
+    private fun gradientSurface(
+        top: Int,
+        bottom: Int,
+        stroke: Int = Color.TRANSPARENT,
+        strokeWidth: Int = 0,
+        radius: Int = 18
+    ) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(top, bottom)
+    ).apply {
+        cornerRadius = dp(radius).toFloat()
+        if (strokeWidth > 0) setStroke(dp(strokeWidth), stroke)
+    }
+
+    private fun accentSurface(color: Int, radius: Int = 12) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(shadeColor(color, 1.16f), shadeColor(color, 0.72f))
+    ).apply {
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(1), shadeColor(color, 1.34f))
+    }
+
     private fun padColor(index: Int): Int =
         customPadColors[index] ?: drumPads[index].color
 
@@ -537,15 +559,22 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(bg)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = gradientSurface(
+                Color.parseColor("#172334"), Color.parseColor("#0A1019"),
+                Color.parseColor("#1C2A3B"), 1, 0
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
         // Painel lateral: conexão, áudio e controles.
         val sidebar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#151B24"), 0, 0, 22)
-            setPadding(dp(16), dp(15), dp(16), dp(14))
+            background = gradientSurface(
+                Color.parseColor("#1B2736"), Color.parseColor("#111923"),
+                Color.parseColor("#2C3D52"), 1, 22
+            )
+            elevation = dp(7).toFloat()
+            setPadding(dp(17), dp(17), dp(17), dp(16))
         }
         val sidebarScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -565,16 +594,19 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = rounded(Color.parseColor("#3D7BFF"), 0, 0, 11)
+            background = accentSurface(Color.parseColor("#3D7BFF"), 12)
+            elevation = dp(4).toFloat()
         }
         brandRow.addView(brandMark, LinearLayout.LayoutParams(dp(38), dp(38)))
         val brandText = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
-        brandText.addView(label("KEYS WORSHIP", 16, Color.WHITE, true))
+        brandText.addView(label("KEYS WORSHIP", 16, Color.WHITE, true).apply {
+            letterSpacing = 0.055f
+        })
         brandText.addView(label("LIVE INSTRUMENT", 9, muted, true).apply {
-            letterSpacing = 0.12f
+            letterSpacing = 0.16f
             setPadding(0, dp(2), 0, 0)
         })
         brandRow.addView(brandText)
@@ -582,8 +614,11 @@ class MainActivity : Activity() {
 
         val connectionCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#1B2531"), 0, 0, 14)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = gradientSurface(
+                Color.parseColor("#26364A"), Color.parseColor("#1A2635"),
+                Color.parseColor("#3A506A"), 1, 15
+            )
+            setPadding(dp(13), dp(12), dp(13), dp(12))
         }
         val connectionHeader = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -613,7 +648,11 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(14), 0, dp(6))
         })
         outputButton = tile(selectedOutputLabel(), 11).apply {
-            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 12)
+            background = gradientSurface(
+                Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
+                Color.parseColor("#44658D"), 1, 12
+            )
+            elevation = dp(2).toFloat()
             maxLines = 2
             setPadding(dp(8), 0, dp(8), 0)
         }
@@ -621,7 +660,11 @@ class MainActivity : Activity() {
         sidebar.addView(outputButton, LinearLayout.LayoutParams(-1, dp(44)))
 
         val smkRgbButton = tile("ILUMINAÇÃO DOS PADS FÍSICOS · SMK-37", 10).apply {
-            background = rounded(Color.parseColor("#29213F"), Color.parseColor("#9164F7"), 1, 12)
+            background = gradientSurface(
+                Color.parseColor("#49366E"), Color.parseColor("#29213F"),
+                Color.parseColor("#A987F5"), 1, 12
+            )
+            elevation = dp(2).toFloat()
             setPadding(dp(8), dp(4), dp(8), dp(4))
             maxLines = 2
             setOnClickListener { showSmkPhysicalColorsDialog() }
@@ -694,8 +737,11 @@ class MainActivity : Activity() {
 
         val delayMeterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#1B2531"), 0, 0, 11)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = gradientSurface(
+                Color.parseColor("#243247"), Color.parseColor("#1A2533"),
+                Color.parseColor("#30445D"), 1, 11
+            )
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         val delayMeterHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -721,8 +767,11 @@ class MainActivity : Activity() {
 
         val reverbMeterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#1B2531"), 0, 0, 11)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = gradientSurface(
+                Color.parseColor("#2C2945"), Color.parseColor("#1C2031"),
+                Color.parseColor("#51446F"), 1, 11
+            )
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         reverbMeterText = label("REVERB · ${(reverbLevel * 100).toInt()}%", 9, Color.WHITE, true)
         reverbMeterCard.addView(reverbMeterText)
@@ -742,8 +791,11 @@ class MainActivity : Activity() {
 
         val padMeterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#1B2531"), 0, 0, 11)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = gradientSurface(
+                Color.parseColor("#1D3B43"), Color.parseColor("#172A34"),
+                Color.parseColor("#2B6670"), 1, 11
+            )
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         padMeterText = label("PAD · ${(padVolume * 100).toInt()}%", 9, Color.WHITE, true)
         padMeterCard.addView(padMeterText)
@@ -762,7 +814,11 @@ class MainActivity : Activity() {
         })
 
         knobsButton = tile("CONFIGURAR KNOBS K1–K8", 10).apply {
-            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 12)
+            background = gradientSurface(
+                Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
+                Color.parseColor("#44658D"), 1, 12
+            )
+            elevation = dp(2).toFloat()
             setOnClickListener { showKnobMappingDialog() }
         }
         sidebar.addView(knobsButton, LinearLayout.LayoutParams(-1, dp(40)).apply {
@@ -772,7 +828,11 @@ class MainActivity : Activity() {
         val actionSpacer = View(this)
         sidebar.addView(actionSpacer, LinearLayout.LayoutParams(-1, dp(12)))
         recordButton = tile("●  GRAVAR WAV", 12).apply {
-            background = rounded(Color.parseColor("#24543D"), 0, 0, 12)
+            background = gradientSurface(
+                Color.parseColor("#28714D"), Color.parseColor("#194630"),
+                Color.parseColor("#3D986A"), 1, 12
+            )
+            elevation = dp(3).toFloat()
         }
         updateRecordButton()
         recordButton.setOnClickListener { toggleRecording() }
@@ -782,11 +842,19 @@ class MainActivity : Activity() {
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val test = tile("TESTAR", 10).apply {
-            background = rounded(Color.parseColor("#202D3D"), 0, 0, 12)
+            background = gradientSurface(
+                Color.parseColor("#2C4059"), Color.parseColor("#1B2A3C"),
+                Color.parseColor("#456485"), 1, 12
+            )
+            elevation = dp(2).toFloat()
             setOnClickListener { testAudio() }
         }
         val panic = tile("SILENCIAR", 10).apply {
-            background = rounded(Color.parseColor("#54262D"), 0, 0, 12)
+            background = gradientSurface(
+                Color.parseColor("#71323A"), Color.parseColor("#44232C"),
+                Color.parseColor("#9A4A54"), 1, 12
+            )
+            elevation = dp(2).toFloat()
             setOnClickListener { if (ready) NativeSynth.panic() }
         }
         actionRow.addView(test, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
@@ -799,8 +867,12 @@ class MainActivity : Activity() {
 
         val mainPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#151B24"), Color.parseColor("#263445"), 1, 22)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = gradientSurface(
+                Color.parseColor("#1A2635"), Color.parseColor("#101821"),
+                Color.parseColor("#34485F"), 1, 22
+            )
+            elevation = dp(8).toFloat()
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         root.addView(mainPanel, LinearLayout.LayoutParams(0, -1, 1f).apply {
             leftMargin = dp(10)
@@ -812,15 +884,21 @@ class MainActivity : Activity() {
             setPadding(dp(4), 0, dp(4), dp(8))
         }
         val headerText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        gridTitle = label("BIBLIOTECA DE SONS", 13, Color.WHITE, true)
-        gridSubtitle = label("Selecione um instrumento para tocar", 9, muted, false).apply {
-            setPadding(0, dp(3), 0, 0)
+        gridTitle = label("BIBLIOTECA DE SONS", 15, Color.WHITE, true).apply {
+            letterSpacing = 0.045f
+        }
+        gridSubtitle = label("Selecione um instrumento para tocar", 10, muted, false).apply {
+            letterSpacing = 0.015f
+            setPadding(0, dp(4), 0, 0)
         }
         headerText.addView(gridTitle)
         headerText.addView(gridSubtitle)
         gridHeader.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
         drumKitButton = tile("PRESETS DE DRUMS", 9).apply {
-            background = rounded(Color.parseColor("#202D3D"), 0, 0, 9)
+            background = gradientSurface(
+                Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
+                Color.parseColor("#3D5877"), 1, 9
+            )
             setPadding(dp(9), dp(6), dp(9), dp(6))
             isAllCaps = false
             setOnClickListener {
@@ -834,7 +912,10 @@ class MainActivity : Activity() {
         }
         gridHeader.addView(drumKitButton)
         editPadsButton = tile("EDITAR PADS", 9).apply {
-            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#345B8E"), 1, 9)
+            background = gradientSurface(
+                Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
+                Color.parseColor("#3D5877"), 1, 9
+            )
             setPadding(dp(8), dp(6), dp(8), dp(6))
             isAllCaps = false
             visibility = View.GONE
@@ -855,8 +936,11 @@ class MainActivity : Activity() {
         val touchControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rounded(Color.parseColor("#111923"), Color.parseColor("#2B3A4D"), 1, 15)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = gradientSurface(
+                Color.parseColor("#182638"), Color.parseColor("#101923"),
+                Color.parseColor("#31465E"), 1, 15
+            )
+            setPadding(dp(8), dp(7), dp(8), dp(7))
         }
         fun addTouchWheel(
             title: String,
@@ -869,8 +953,11 @@ class MainActivity : Activity() {
             val cardView = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = rounded(Color.parseColor("#1B2531"), 0, 0, 12)
-                setPadding(dp(8), dp(3), dp(8), dp(3))
+                background = gradientSurface(
+                    Color.parseColor("#26364A"), Color.parseColor("#1B2736"),
+                    Color.parseColor("#3A506A"), 1, 12
+                )
+                setPadding(dp(8), dp(4), dp(8), dp(4))
             }
             val valueText = label(
                 if (centered) "CENTRO" else "0%",
@@ -947,11 +1034,16 @@ class MainActivity : Activity() {
                     val kit = drumKits[idx]
                     val selected = idx == selectedDrumKit
                     t = tile("${kit.name}\n${kit.description}", 11).apply {
-                        background = if (selected) rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 2, 15)
-                            else rounded(Color.parseColor("#202936"), Color.parseColor("#303B4A"), 1, 15)
+                        background = if (selected) accentSurface(Color.parseColor("#536FB7"), 15)
+                            else gradientSurface(
+                                Color.parseColor("#263447"), Color.parseColor("#1A2533"),
+                                Color.parseColor("#34465D"), 1, 15
+                            )
                         setTextColor(Color.WHITE)
                         setPadding(dp(8), dp(8), dp(8), dp(8))
                         isAllCaps = false
+                        elevation = dp(if (selected) 5 else 2).toFloat()
+                        setShadowLayer(1.5f, 0f, dp(1).toFloat(), Color.parseColor("#55000000"))
                     }
                     t.setOnClickListener {
                         selectedDrumKit = idx
@@ -991,10 +1083,16 @@ class MainActivity : Activity() {
                     val preset = Presets.list[idx]
                     val selected = idx == selectedPreset
                     t = tile(preset.name, 13).apply {
-                        background = if (selected) rounded(preset.color, 0, 0, 15)
-                            else rounded(Color.parseColor("#202936"), Color.parseColor("#303B4A"), 1, 15)
-                        setTextColor(if (selected) Color.parseColor("#101722") else Color.WHITE)
-                        setPadding(dp(5), dp(5), dp(5), dp(5))
+                        background = if (selected) accentSurface(preset.color, 15)
+                            else gradientSurface(
+                                Color.parseColor("#263447"), Color.parseColor("#1A2533"),
+                                Color.parseColor("#34465D"), 1, 15
+                            )
+                        setTextColor(if (selected) Color.WHITE else Color.parseColor("#E7EDF5"))
+                        setPadding(dp(7), dp(7), dp(7), dp(7))
+                        includeFontPadding = false
+                        elevation = dp(if (selected) 5 else 2).toFloat()
+                        setShadowLayer(1.8f, 0f, dp(1).toFloat(), Color.parseColor("#66000000"))
                     }
                     t.setOnClickListener { if (ready) choose(idx) }
                 }
@@ -1021,10 +1119,11 @@ class MainActivity : Activity() {
             drumKitButton.text = "TROCAR PRESET"
             editPadsButton.visibility = View.VISIBLE
             editPadsButton.text = if (drumEditMode) "CONCLUIR" else "EDITAR PADS"
-            editPadsButton.background = rounded(
-                if (drumEditMode) Color.parseColor("#24543D") else Color.parseColor("#202D3D"),
-                if (drumEditMode) Color.parseColor("#3DDC84") else Color.parseColor("#345B8E"),
-                1, 9
+            editPadsButton.background = if (drumEditMode)
+                accentSurface(Color.parseColor("#29915D"), 9)
+            else gradientSurface(
+                Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
+                Color.parseColor("#3D5877"), 1, 9
             )
         } else {
             editPadsButton.visibility = View.GONE
@@ -1048,8 +1147,12 @@ class MainActivity : Activity() {
         drumPresetLibraryVisible = drums
         drumEditMode = false
         if (::keyboardModeButton.isInitialized) {
-            keyboardModeButton.background = rounded(if (!drums) Color.parseColor("#3D7BFF") else card, 0, 0, 12)
-            drumsModeButton.background = rounded(if (drums) Color.parseColor("#3D7BFF") else card, 0, 0, 12)
+            keyboardModeButton.background = if (!drums) accentSurface(Color.parseColor("#3D7BFF"), 12)
+                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
+            drumsModeButton.background = if (drums) accentSurface(Color.parseColor("#3D7BFF"), 12)
+                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
+            keyboardModeButton.elevation = dp(if (!drums) 4 else 1).toFloat()
+            drumsModeButton.elevation = dp(if (drums) 4 else 1).toFloat()
         }
         if (ready) {
             NativeSynth.panic()
@@ -1437,17 +1540,28 @@ class MainActivity : Activity() {
         this.text = text
         textSize = sp.toFloat()
         setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+        includeFontPadding = false
+        letterSpacing = if (bold) 0.025f else 0.008f
+        typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD)
+            else Typeface.create("sans-serif", Typeface.NORMAL)
     }
 
     private fun tile(text: String, sp: Int) = TextView(this).apply {
         this.text = text
         textSize = sp.toFloat()
         setTextColor(Color.WHITE)
-        typeface = Typeface.DEFAULT_BOLD
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
         gravity = Gravity.CENTER
-        background = rounded(card)
+        includeFontPadding = false
+        letterSpacing = 0.018f
+        background = gradientSurface(
+            Color.parseColor("#263447"), Color.parseColor("#1A2533"),
+            Color.parseColor("#33465D"), 1, 12
+        )
         isClickable = true
+        isFocusable = true
+        elevation = dp(2).toFloat()
+        setPadding(dp(6), dp(5), dp(6), dp(5))
     }
 
     private fun choose(i: Int) {
@@ -1459,9 +1573,12 @@ class MainActivity : Activity() {
 
     private fun markBurst(row: LinearLayout, selected: Int) {
         for (i in 0 until row.childCount) {
-            (row.getChildAt(i) as? TextView)?.background = rounded(
-                if (i == selected) Color.parseColor("#3D7BFF") else card, 0, 0, 12
-            )
+            (row.getChildAt(i) as? TextView)?.background =
+                if (i == selected) accentSurface(Color.parseColor("#3D7BFF"), 12)
+                else gradientSurface(
+                    Color.parseColor("#273446"), Color.parseColor("#1B2634"),
+                    Color.parseColor("#34465B"), 1, 12
+                )
         }
     }
 
