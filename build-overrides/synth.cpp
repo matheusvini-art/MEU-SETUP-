@@ -61,6 +61,9 @@ static std::atomic<uint64_t> g_eventDropped{0};
 static fluid_settings_t* g_set = nullptr;
 static fluid_synth_t* g_syn = nullptr;
 static int g_sf[2] = {-1, -1};
+struct StreamErrorContext { uint64_t generation; };
+static StreamErrorContext* g_streamErrorContext = nullptr; // vive até AAudioStream_close concluir os callbacks.
+static std::atomic<uint64_t> g_routeGeneration{1};
 static AAudioStream* g_stream = nullptr;
 static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
@@ -682,11 +685,17 @@ static void adaptBufferFromXruns(int xruns) {
 }
 
 static void closeStream() {
-    if (g_stream) {
-        AAudioStream_requestStop(g_stream);
-        AAudioStream_close(g_stream);
-        g_stream = nullptr;
+    // Invalida primeiro qualquer callback de erro pendente. Uma desconexão antiga
+    // nunca poderá fechar o stream novo aberto por uma troca manual de saída.
+    g_routeGeneration.fetch_add(1, std::memory_order_acq_rel);
+    AAudioStream* closingStream = g_stream;
+    g_stream = nullptr;
+    if (closingStream) {
+        AAudioStream_requestStop(closingStream);
+        AAudioStream_close(closingStream);
     }
+    delete g_streamErrorContext;
+    g_streamErrorContext = nullptr;
 }
 
 static void onError(AAudioStream*, void*, aaudio_result_t err);
@@ -696,6 +705,13 @@ static void resetAdaptiveBufferState();
 static bool openStreamForDevice(int32_t deviceId) {
     AAudioStreamBuilder* builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
+    auto* errorContext = new (std::nothrow) StreamErrorContext{
+        g_routeGeneration.load(std::memory_order_acquire)
+    };
+    if (!errorContext) {
+        AAudioStreamBuilder_delete(builder);
+        return false;
+    }
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     // Uso e conteúdo de mídia são configuráveis pelo AAudio a partir da API 28.
@@ -707,7 +723,7 @@ static bool openStreamForDevice(int32_t deviceId) {
     if (deviceId > 0) AAudioStreamBuilder_setDeviceId(builder, deviceId);
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
-    AAudioStreamBuilder_setErrorCallback(builder, onError, nullptr);
+    AAudioStreamBuilder_setErrorCallback(builder, onError, errorContext);
     if (g_rate > 0) AAudioStreamBuilder_setSampleRate(builder, g_rate);
 
     const aaudio_format_t formats[] = { AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_FORMAT_PCM_I16 };
@@ -728,9 +744,11 @@ static bool openStreamForDevice(int32_t deviceId) {
     }
     AAudioStreamBuilder_delete(builder);
     if (!g_stream) {
+        delete errorContext;
         LOGE("Não foi possível abrir saída AAudio para dispositivo %d: %d", deviceId, result);
         return false;
     }
+    g_streamErrorContext = errorContext;
 
     g_rate = AAudioStream_getSampleRate(g_stream);
     g_burst = AAudioStream_getFramesPerBurst(g_stream);
@@ -765,6 +783,7 @@ static bool openStream() {
                 g_routeFailed.store(true, std::memory_order_release);
                 return false;
             }
+            g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
             g_outputMuted.store(false, std::memory_order_release);
             return true;
         }
@@ -791,18 +810,49 @@ static bool openStream() {
     return true;
 }
 
-static void onError(AAudioStream*, void*, aaudio_result_t err) {
+static void onError(AAudioStream*, void* userData, aaudio_result_t err) {
     LOGE("AAudio callback error: %d", err);
-    if (err == AAUDIO_ERROR_DISCONNECTED) {
-        std::thread([] {
-            std::lock_guard<std::mutex> lock(g_mx);
+    if (err != AAUDIO_ERROR_DISCONNECTED || !userData) return;
+
+    // Copia a geração enquanto o contexto do stream ainda está válido. A thread
+    // só recupera o áudio se o erro ainda pertencer à rota atualmente ativa.
+    const uint64_t failedGeneration =
+        static_cast<StreamErrorContext*>(userData)->generation;
+    std::thread([failedGeneration] {
+        std::lock_guard<std::mutex> lock(g_mx);
+        if (failedGeneration != g_routeGeneration.load(std::memory_order_acquire) ||
+            !g_syn || !g_stream) {
+            LOG("Ignorando recuperação de uma rota de áudio antiga");
+            return;
+        }
+
+        g_outputMuted.store(true, std::memory_order_release);
+        closeStream();
+        if (!openStream()) {
+            g_activeDeviceId.store(0, std::memory_order_release);
+            g_routeFailed.store(true, std::memory_order_release);
+            LOGE("AAudio não conseguiu recuperar a saída após desconexão");
+            return;
+        }
+
+        aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+        if (rc != AAUDIO_OK) {
+            LOGE("Falha ao reiniciar rota atual (%d); tentando saída automática", rc);
             closeStream();
-            if (openStream()) {
-                const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
-                if (rc != AAUDIO_OK) LOGE("Falha ao reiniciar AAudio: %d", rc);
+            g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+            if (openStream()) rc = AAudioStream_requestStart(g_stream);
+            if (rc != AAUDIO_OK) {
+                closeStream();
+                g_outputMuted.store(true, std::memory_order_release);
+                g_activeDeviceId.store(0, std::memory_order_release);
+                g_routeFailed.store(true, std::memory_order_release);
+                LOGE("Falha também na recuperação pela saída automática: %d", rc);
+                return;
             }
-        }).detach();
-    }
+        }
+        g_routeFailed.store(false, std::memory_order_release);
+        LOG("Saída AAudio recuperada sem reiniciar o sintetizador");
+    }).detach();
 }
 
 extern "C" {
@@ -967,11 +1017,12 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
 
     if (!g_syn) return JNI_FALSE;
 
-    // Para a rota automática, sempre reabre o stream quando o Android avisa
-    // que um dispositivo foi conectado/removido, para a política de mídia se atualizar.
-    const bool requestedRouteAlreadyActive = requestedDevice > 0 && g_stream &&
+    // Não interrompe o áudio quando a seleção já corresponde à rota ativa.
+    // Isso também evita reinicializações repetidas por notificações do Android.
+    const bool requestedRouteAlreadyActive = requestedDevice <= 0 ||
         g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice;
-    if (previous == requestedDevice && requestedRouteAlreadyActive) return JNI_TRUE;
+    if (previous == requestedDevice && g_stream && requestedRouteAlreadyActive)
+        return JNI_TRUE;
 
     g_outputMuted.store(true, std::memory_order_release);
     if (g_stream) closeStream();
@@ -979,18 +1030,31 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
     LOG("Abrindo rota de áudio: dispositivo anterior=%d solicitado=%d", previous, requestedDevice);
     if (!openStream()) {
         LOGE("Não foi possível abrir a rota solicitada nem a rota automática do Android.");
+        g_activeDeviceId.store(0, std::memory_order_release);
+        g_outputMuted.store(true, std::memory_order_release);
+        g_routeFailed.store(true, std::memory_order_release);
         return JNI_FALSE;
     }
 
-    const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+    aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+    if (rc != AAUDIO_OK && requestedDevice > 0) {
+        // Alguns aparelhos abrem o dispositivo, mas recusam iniciar o stream nele.
+        // Nesse caso, recupera a saída padrão automaticamente em vez de deixar o app mudo.
+        LOGE("Saída solicitada abriu, mas não iniciou (%d); tentando rota automática", rc);
+        closeStream();
+        g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+        if (openStream()) rc = AAudioStream_requestStart(g_stream);
+    }
     if (rc != AAUDIO_OK) {
-        LOGE("Não foi possível iniciar áudio no dispositivo %d: %d", requestedDevice, rc);
+        LOGE("Não foi possível iniciar áudio na saída selecionada: %d", rc);
         closeStream();
         g_activeDeviceId.store(0, std::memory_order_release);
         g_outputMuted.store(true, std::memory_order_release);
-        if (requestedDevice > 0) g_routeFailed.store(true, std::memory_order_release);
+        g_routeFailed.store(true, std::memory_order_release);
         return JNI_FALSE;
     }
+    g_routeFailed.store(false, std::memory_order_release);
+    g_outputMuted.store(false, std::memory_order_release);
     return JNI_TRUE;
 }
 
