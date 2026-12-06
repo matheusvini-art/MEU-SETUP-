@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     @Volatile private var tabletAudioTrack: AudioTrack? = null
     @Volatile private var tabletTrackRunning = false
     private var tabletTrackThread: Thread? = null
+    private val tabletRouteRefreshTask = Runnable { refreshTabletAudioRouteNow() }
     private var liveProfile = false
     private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
@@ -400,7 +401,11 @@ class MainActivity : Activity() {
                 // 1) tenta AAudio no celular, tablet ou Chromebook compatível;
                 // 2) confirma que o callback está realmente renderizando;
                 // 3) se falhar, reinicia o motor e usa AudioTrack pelo mixer Android.
-                val aaudioStarted = NativeSynth.start(gm, kw, -1)
+                // Tablets Android podem manter o callback AAudio ativo mesmo quando a
+                // rota USB muda e o fluxo deixa de chegar à saída física. Neles usamos
+                // AudioTrack desde o início: o mixer do Android administra USB, P2 e alto-falantes.
+                val preferTabletMixer = resources.configuration.smallestScreenWidthDp >= 600
+                val aaudioStarted = if (preferTabletMixer) false else NativeSynth.start(gm, kw, -1)
                 var aaudioHealthy = false
                 if (aaudioStarted) {
                     val callbacksBefore = audioCallbackCount()
@@ -415,7 +420,7 @@ class MainActivity : Activity() {
                     useAudioTrackBackend = false
                 } else {
                     // Descarta completamente a tentativa anterior antes do fallback.
-                    NativeSynth.stop()
+                    if (aaudioStarted) NativeSynth.stop()
                     val trackEngineStarted = NativeSynth.start(gm, kw, -2)
                     if (trackEngineStarted) {
                         useAudioTrackBackend = true
@@ -424,6 +429,8 @@ class MainActivity : Activity() {
                     } else {
                         startupError = if (aaudioStarted)
                             "AAudio iniciou, mas não entregou callbacks; AudioTrack também não iniciou"
+                        else if (preferTabletMixer)
+                            "O mixer de áudio Android não conseguiu iniciar no tablet"
                         else
                             "AAudio e AudioTrack não conseguiram iniciar o sintetizador"
                     }
@@ -843,18 +850,56 @@ class MainActivity : Activity() {
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
 
         if (!selectedStillAvailable) {
-            // A saída manual foi removida. Solicita a rota automática em background.
             selectedOutputDeviceId = -1
             outputManuallySelected = false
-            if (ready) {
+            if (ready && !useAudioTrackBackend) {
                 requestOutputRoute(-1, "Saída removida · rota automática Android reativada")
             } else {
                 status("Saída removida · rota automática será usada", true)
             }
         }
-        // Na rota automática, não reinicia o stream a cada notificação do Android.
-        // O AAudio acompanha a rota do sistema ou recupera o fluxo se houver disconnect.
         updateOutputButton()
+        // Recria o AudioTrack após a enumeração USB para obrigar o mixer Android
+        // a negociar novamente a rota ativa no tablet.
+        if (useAudioTrackBackend) scheduleTabletAudioRouteRefresh()
+    }
+
+    private fun scheduleTabletAudioRouteRefresh() {
+        if (activityDestroyed || !ready || !useAudioTrackBackend ||
+            resources.configuration.smallestScreenWidthDp < 600) return
+        ui.removeCallbacks(tabletRouteRefreshTask)
+        ui.postDelayed(tabletRouteRefreshTask, 450)
+    }
+
+    private fun refreshTabletAudioRouteNow() {
+        if (activityDestroyed || !ready || !useAudioTrackBackend ||
+            resources.configuration.smallestScreenWidthDp < 600) return
+        if (!audioTrackRecoveryBusy.compareAndSet(false, true)) return
+        try {
+            outputRouteExecutor.execute {
+                var refreshed = false
+                try {
+                    stopTabletAudioTrack()
+                    refreshed = startTabletAudioTrack()
+                } catch (_: Exception) {
+                    refreshed = false
+                } finally {
+                    audioTrackRecoveryBusy.set(false)
+                }
+                ui.post {
+                    if (!activityDestroyed && ready) {
+                        if (refreshed) {
+                            audioTrackStalledPolls.set(0)
+                            status("Saída de áudio renegociada pelo Android", true)
+                        } else {
+                            status("A saída USB mudou, mas o áudio não reiniciou. Abra DIAGNÓSTICO.", false)
+                        }
+                    }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            audioTrackRecoveryBusy.set(false)
+        }
     }
 
     private fun showOutputPicker() {
@@ -4308,6 +4353,9 @@ class MainActivity : Activity() {
         override fun onDeviceAdded(device: MidiDeviceInfo) {
             triedDevices.remove(device.id)
             connectAvailableMidi()
+            // Alguns controladores aparecem primeiro como MIDI USB. Atualiza também
+            // a negociação de áudio do tablet, mesmo sem um evento USB-audio separado.
+            scheduleTabletAudioRouteRefresh()
         }
 
         override fun onDeviceRemoved(device: MidiDeviceInfo) {
@@ -4319,6 +4367,7 @@ class MainActivity : Activity() {
             } else {
                 triedDevices.remove(device.id)
             }
+            scheduleTabletAudioRouteRefresh()
         }
     }
 
@@ -4850,6 +4899,7 @@ class MainActivity : Activity() {
         sendTouchModulation(0)
         closeMidi()
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
+        ui.removeCallbacks(tabletRouteRefreshTask)
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
         stopTabletAudioTrack()
