@@ -325,7 +325,7 @@ class MainActivity : Activity() {
                     if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     else choose(selectedPreset)
                     NativeSynth.gain(masterLevel)
-                    NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
+                    NativeSynth.setDrumVolume(drumLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
@@ -1434,7 +1434,7 @@ class MainActivity : Activity() {
 
         if (profileChanged && ready) {
             setMode(drumMode, persistProfile = false)
-            NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
+            NativeSynth.setDrumVolume(drumLevel)
             NativeSynth.setPad(padEnabled, padVolume)
             NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
             restoreSavedPadSamples()
@@ -1523,7 +1523,7 @@ class MainActivity : Activity() {
     private fun setDrumVolume(level: Float) {
         drumLevel = level.coerceIn(0f, 1f)
         saveProfilePerformance()
-        if (ready) NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
+        if (ready) NativeSynth.setDrumVolume(drumLevel)
     }
 
     private fun setPadVolume(level: Float) {
