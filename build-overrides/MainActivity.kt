@@ -616,7 +616,7 @@ class MainActivity : Activity() {
         fun liveButton(
             text: String,
             accent: Int,
-            protected: Boolean = true,
+            configAction: Boolean = true,
             action: () -> Unit
         ): TextView {
             val button = tile(text, 12).apply {
@@ -628,7 +628,7 @@ class MainActivity : Activity() {
                 maxLines = 2
                 setOnClickListener { action() }
             }
-            if (protected) protectedControls.add(button)
+            if (configAction) protectedControls.add(button)
             return button
         }
 
@@ -714,7 +714,7 @@ class MainActivity : Activity() {
         val testButton = liveButton("TESTAR ÁUDIO", Color.parseColor("#344F68")) {
             testAudio()
         }
-        val panicButton = liveButton("SILENCIAR AGORA", Color.parseColor("#8C303A"), protected = false) {
+        val panicButton = liveButton("SILENCIAR AGORA", Color.parseColor("#8C303A"), configAction = false) {
             releasePhysicalMidiState()
             if (ready) NativeSynth.panic()
             Toast.makeText(this@MainActivity, "Notas silenciadas", Toast.LENGTH_SHORT).show()
