@@ -921,7 +921,7 @@ JNIEXPORT jlong JNICALL Java_com_keysworship_NativeSynth_nativeStopRecording(
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*, jobject, jint n) {
     g_bursts = n < 1 ? 1 : n;
-    if (g_stream) AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(2, g_bursts.load()));
+    if (g_stream) AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(1, g_bursts.load()));
 }
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
