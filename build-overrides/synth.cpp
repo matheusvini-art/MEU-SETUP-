@@ -570,6 +570,9 @@ static bool openStreamForDevice(int32_t deviceId) {
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    // Mantém a mesma categoria de saída da versão funcional: mídia/música.
+    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
     if (deviceId > 0) AAudioStreamBuilder_setDeviceId(builder, deviceId);
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
@@ -659,7 +662,7 @@ extern "C" {
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         JNIEnv* env, jobject, jstring gm, jstring kawai, jint outputDeviceId) {
     std::lock_guard<std::mutex> lock(g_mx);
-    g_outputDeviceId = outputDeviceId;
+    g_outputDeviceId = outputDeviceId > 0 ? outputDeviceId : AAUDIO_UNSPECIFIED;
     if (g_syn && g_stream) return JNI_TRUE;
     if (!openStream()) return JNI_FALSE;
 
@@ -796,16 +799,17 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeClearCustomPad(
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
     if (deviceId < -1) return;
+    const int32_t requestedDevice = deviceId > 0 ? deviceId : AAUDIO_UNSPECIFIED;
     std::lock_guard<std::mutex> lock(g_mx);
-    const int32_t previous = g_outputDeviceId.exchange(deviceId, std::memory_order_acq_rel);
+    const int32_t previous = g_outputDeviceId.exchange(requestedDevice, std::memory_order_acq_rel);
     if (previous == deviceId || !g_syn || !g_stream) return;
     g_outputMuted.store(true, std::memory_order_release);
-    LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, deviceId);
+    LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, requestedDevice);
     closeStream();
     if (openStream()) {
         const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
         if (rc != AAUDIO_OK) {
-            LOGE("Não foi possível reiniciar áudio no dispositivo %d: %d", deviceId, rc);
+            LOGE("Não foi possível reiniciar áudio no dispositivo %d: %d", requestedDevice, rc);
             closeStream();
             g_outputMuted.store(true, std::memory_order_release);
         }
