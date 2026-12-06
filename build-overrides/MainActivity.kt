@@ -130,6 +130,7 @@ class MainActivity : Activity() {
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile private var selectedOutputDeviceId = -1
+    @Volatile private var outputManuallySelected = false
     private var outputChoices: List<OutputChoice> = emptyList()
     private var testToken = 0
     private var recordingActive = false
@@ -262,9 +263,9 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
-        // Rota padrão: alto-falante interno, como na versão em que o áudio funcionava.
-        // Fones e saídas USB continuam disponíveis no seletor.
-        selectedOutputDeviceId = internalSpeakerDeviceId()
+        // Prioridade combinada: áudio USB do SMK (fone/P10); celular é apenas reserva.
+        selectedOutputDeviceId = preferredKeyboardOutputId() ?: internalSpeakerDeviceId()
+        outputManuallySelected = false
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -281,6 +282,9 @@ class MainActivity : Activity() {
             ui.post {
                 if (ok) {
                     ready = true
+                    // Reaplica a rota mais recente: um USB pode ter sido conectado
+                    // enquanto os SoundFonts eram carregados em segundo plano.
+                    NativeSynth.setOutputDevice(selectedOutputDeviceId)
                     choose(selectedPreset)
                     NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     NativeSynth.gain(masterLevel)
@@ -390,9 +394,9 @@ class MainActivity : Activity() {
     }
 
     private fun selectedOutputLabel(): String =
-        if (selectedOutputDeviceId <= 0) "Saída padrão do Android · alto-falante/fone"
-        else outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
-            ?: "Saída externa"
+        outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
+            ?: if (selectedOutputDeviceId <= 0) "Saída padrão do Android · alto-falante/fone"
+            else "Saída externa"
 
     private fun updateOutputButton() {
         if (::outputButton.isInitialized) outputButton.text = selectedOutputLabel()
@@ -400,12 +404,23 @@ class MainActivity : Activity() {
 
     private fun onAudioDevicesChanged() {
         outputChoices = queryOutputChoices()
-        val selectedStillAvailable = selectedOutputDeviceId < 0 ||
+        val keyboardOutput = preferredKeyboardOutputId()
+        val selectedStillAvailable = selectedOutputDeviceId <= 0 ||
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
-        if (!selectedStillAvailable) {
+
+        // Sem escolha manual, o áudio USB do teclado sempre tem prioridade.
+        if (!outputManuallySelected && keyboardOutput != null &&
+            selectedOutputDeviceId != keyboardOutput) {
+            selectedOutputDeviceId = keyboardOutput
+            if (ready) NativeSynth.setOutputDevice(keyboardOutput)
+            status("Áudio USB do SMK ativo · som do Keys Worship no fone/P10", true)
+        } else if (!selectedStillAvailable) {
+            // A saída USB foi removida: usa o alto-falante interno como reserva,
+            // sem deixar o motor de áudio silenciado.
             selectedOutputDeviceId = internalSpeakerDeviceId()
+            outputManuallySelected = false
             if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId)
-            status("Saída anterior desconectada · voltando ao alto-falante do celular", true)
+            status("Áudio USB desconectado · reserva no alto-falante do celular", true)
         }
         updateOutputButton()
     }
@@ -418,6 +433,7 @@ class MainActivity : Activity() {
             .setItems(labels) { _, which ->
                 val choice = outputChoices[which]
                 selectedOutputDeviceId = choice.deviceId
+                outputManuallySelected = true
                 if (ready) NativeSynth.setOutputDevice(choice.deviceId)
                 updateOutputButton()
                 if (choice.deviceId < 0) {
