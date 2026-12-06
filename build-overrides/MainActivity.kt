@@ -158,6 +158,7 @@ class MainActivity : Activity() {
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile private var selectedOutputDeviceId = -1
     @Volatile private var outputManuallySelected = false
+    @Volatile private var lastWorkingOutputDeviceId = -1
     private var outputChoices: List<OutputChoice> = emptyList()
     private val outputRouteExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "KW-AudioRoute").apply { isDaemon = true }
@@ -338,6 +339,8 @@ class MainActivity : Activity() {
             ui.post {
                 if (ok) {
                     ready = true
+                    val startupActiveRoute = NativeSynth.activeOutputDeviceId()
+                    if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
                     if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     else choose(selectedPreset)
                     NativeSynth.gain(masterLevel)
@@ -484,25 +487,46 @@ class MainActivity : Activity() {
         try {
             outputRouteExecutor.execute routeTask@{
                 if (activityDestroyed || requestId != outputRouteRequest.get()) return@routeTask
-                val routeOk = try {
+                val previousActiveId = try { NativeSynth.activeOutputDeviceId() } catch (_: Exception) { 0 }
+                if (previousActiveId > 0) lastWorkingOutputDeviceId = previousActiveId
+                var routeOk = try {
                     NativeSynth.setOutputDevice(deviceId)
                 } catch (_: Exception) {
                     false
                 }
+                var restoredPreviousRoute = false
+                if (!routeOk && lastWorkingOutputDeviceId > 0 &&
+                    lastWorkingOutputDeviceId != deviceId) {
+                    routeOk = try {
+                        NativeSynth.setOutputDevice(lastWorkingOutputDeviceId)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    restoredPreviousRoute = routeOk
+                }
+                if (!routeOk && deviceId > 0) {
+                    // Último recurso: volta à rota automática do Android.
+                    routeOk = try { NativeSynth.setOutputDevice(-1) } catch (_: Exception) { false }
+                }
+                val activeAfterSwitch = try { NativeSynth.activeOutputDeviceId() } catch (_: Exception) { 0 }
+                val requestedAfterSwitch = try { NativeSynth.requestedOutputDeviceId() } catch (_: Exception) { -1 }
+                if (routeOk && activeAfterSwitch > 0) lastWorkingOutputDeviceId = activeAfterSwitch
                 ui.post {
                     if (activityDestroyed || requestId != outputRouteRequest.get()) return@post
-                    val actualRequested = NativeSynth.requestedOutputDeviceId()
-                    if (routeOk && deviceId > 0 && actualRequested <= 0) {
-                        // A saída escolhida falhou, mas o motor recuperou o áudio pela rota automática.
-                        selectedOutputDeviceId = -1
-                        outputManuallySelected = false
-                        status("Saída indisponível · áudio recuperado pela rota automática", true)
-                    } else if (routeOk) {
-                        status(successMessage, true)
-                    } else {
-                        status("Falha ao trocar a saída de áudio · confira a conexão", false)
+                    when {
+                        !routeOk -> status("Falha ao trocar a saída · o áudio não conseguiu recuperar uma rota", false)
+                        restoredPreviousRoute -> {
+                            selectedOutputDeviceId = lastWorkingOutputDeviceId
+                            outputManuallySelected = true
+                            status("Nova saída falhou · mantida a última saída funcional", true)
+                        }
+                        deviceId > 0 && requestedAfterSwitch <= 0 -> {
+                            selectedOutputDeviceId = -1
+                            outputManuallySelected = false
+                            status("Saída indisponível · áudio recuperado pela rota automática", true)
+                        }
+                        else -> status(successMessage, true)
                     }
-                    lastAudioDiagnostics = NativeSynth.info()
                     info.text = lastAudioDiagnostics + " · MIDI: " + midiNotes.get() + " notas"
                     updateOutputButton()
                     updateLivePerformanceInfo()
@@ -716,6 +740,7 @@ class MainActivity : Activity() {
         }
         val panicButton = liveButton("SILENCIAR AGORA", Color.parseColor("#8C303A"), configAction = false) {
             releasePhysicalMidiState()
+            synthPianoKeyboard?.releaseAll()
             if (ready) NativeSynth.panic()
             Toast.makeText(this@MainActivity, "Notas silenciadas", Toast.LENGTH_SHORT).show()
         }
@@ -3137,7 +3162,8 @@ class MainActivity : Activity() {
 
 
     private fun tick() {
-        if (ready && !activityDestroyed && diagnosticsBusy.compareAndSet(false, true)) {
+        if (activityDestroyed) return
+        if (ready && diagnosticsBusy.compareAndSet(false, true)) {
             try {
                 diagnosticsExecutor.execute {
                     val snapshot = try {
