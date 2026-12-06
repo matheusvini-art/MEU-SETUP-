@@ -18,6 +18,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.midi.*
 import android.os.Bundle
 import android.os.Build
@@ -63,6 +64,10 @@ class MainActivity : Activity() {
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
+    private var useTabletAudioTrack = false
+    @Volatile private var tabletAudioTrack: AudioTrack? = null
+    @Volatile private var tabletTrackRunning = false
+    private var tabletTrackThread: Thread? = null
     private var liveProfile = false
     private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
@@ -343,6 +348,11 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
+        val screenConfig = resources.configuration
+        val screenClass = screenConfig.screenLayout and
+            android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
+        useTabletAudioTrack = screenConfig.smallestScreenWidthDp >= 600 ||
+            screenClass >= android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
         // Comportamento original: o Android escolhe automaticamente a saída de mídia.
         // Com o SMK USB conectado, o sistema pode encaminhar o áudio para a saída AUDIO
         // do teclado; o alto-falante continua disponível no seletor.
@@ -363,13 +373,14 @@ class MainActivity : Activity() {
             val ok = try {
                 val gm = copyAsset("GeneralUser-GS.sf2")
                 val kw = copyAsset("KawaiStereoGrand.sf3")
-                NativeSynth.start(gm, kw, -1)
+                NativeSynth.start(gm, kw, if (useTabletAudioTrack) -2 else -1)
             } catch (error: Exception) {
                 startupError = error.message ?: error.javaClass.simpleName
                 false
             }
+            val outputOk = ok && (!useTabletAudioTrack || startTabletAudioTrack())
             ui.post {
-                if (ok) {
+                if (ok && outputOk) {
                     ready = true
                     val startupActiveRoute = NativeSynth.activeOutputDeviceId()
                     if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
@@ -391,7 +402,13 @@ class MainActivity : Activity() {
                             "Saída solicitada · ${selectedOutputLabel()}"
                         )
                     } else {
-                        status("Áudio preparado · saída automática do Android", true)
+                        status(
+                            if (useTabletAudioTrack)
+                                "Áudio preparado · AudioTrack Android · rota automática"
+                            else
+                                "Áudio preparado · saída automática do Android",
+                            true
+                        )
                     }
                     startMidi()
                     if (!getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
@@ -401,8 +418,17 @@ class MainActivity : Activity() {
                         }, 700)
                     }
                 } else {
-                    status("Não foi possível iniciar o áudio · confira os arquivos e a saída", false)
-                    info.text = startupError ?: NativeSynth.info()
+                    status(
+                        if (ok && useTabletAudioTrack)
+                            "O Android não conseguiu iniciar a saída de áudio do tablet"
+                        else
+                            "Não foi possível iniciar o áudio · confira os arquivos e a saída",
+                        false
+                    )
+                    info.text = if (ok && useTabletAudioTrack)
+                        "AudioTrack não inicializou · nenhum áudio foi enviado"
+                    else
+                        startupError ?: NativeSynth.info()
                     Toast.makeText(
                         this,
                         "Falha ao carregar o mecanismo de áudio. Abra AJUDA para ver os passos.",
@@ -429,6 +455,130 @@ class MainActivity : Activity() {
             .build()
         audioFocusRequest = request
         audioManager?.requestAudioFocus(request)
+    }
+
+    private fun startTabletAudioTrack(): Boolean {
+        val sampleRate = NativeSynth.sampleRate().coerceIn(8000, 192000)
+        val channelMask = AudioFormat.CHANNEL_OUT_STEREO
+        val encoding = AudioFormat.ENCODING_PCM_16BIT
+        val minimum = AudioTrack.getMinBufferSize(sampleRate, channelMask, encoding)
+        if (minimum <= 0) return false
+
+        val track = try {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelMask)
+                        .setEncoding(encoding)
+                        .build()
+                )
+                .setBufferSizeInBytes(maxOf(minimum * 2, 8192))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        } catch (_: Exception) {
+            return false
+        }
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            return false
+        }
+
+        try {
+            val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+            val preferred = if (selectedOutputDeviceId > 0) {
+                manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    .firstOrNull { it.id == selectedOutputDeviceId }
+            } else null
+            if (preferred != null) track.setPreferredDevice(preferred)
+            track.play()
+        } catch (_: Exception) {
+            try { track.release() } catch (_: Exception) { }
+            return false
+        }
+
+        if (!NativeSynth.activateAudioTrackOutput()) {
+            try { track.pause(); track.flush(); track.stop() } catch (_: Exception) { }
+            try { track.release() } catch (_: Exception) { }
+            return false
+        }
+
+        tabletAudioTrack = track
+        tabletTrackRunning = true
+        val worker = Thread {
+            val block = ShortArray(512) // 256 frames, stereo PCM16
+            while (tabletTrackRunning && !Thread.currentThread().isInterrupted) {
+                try {
+                    NativeSynth.renderPcm(block)
+                    var offset = 0
+                    var failed = false
+                    while (offset < block.size && tabletTrackRunning) {
+                        val written = track.write(
+                            block, offset, block.size - offset, AudioTrack.WRITE_BLOCKING
+                        )
+                        when {
+                            written > 0 -> offset += written
+                            written < 0 -> {
+                                failed = true
+                                break
+                            }
+                            else -> Thread.yield()
+                        }
+                    }
+                    if (failed) {
+                        tabletTrackRunning = false
+                        ui.post {
+                            if (!activityDestroyed)
+                                status("A saída de áudio do tablet foi desconectada", false)
+                        }
+                        break
+                    }
+                } catch (_: Exception) {
+                    tabletTrackRunning = false
+                    ui.post {
+                        if (!activityDestroyed)
+                            status("Falha no fluxo de áudio do tablet", false)
+                    }
+                    break
+                }
+            }
+        }.apply {
+            name = "KW-Tablet-AudioTrack"
+            isDaemon = true
+        }
+        tabletTrackThread = worker
+        worker.start()
+        return true
+    }
+
+    private fun setTabletAudioRoute(deviceId: Int): Boolean {
+        val track = tabletAudioTrack ?: return false
+        val preferred = if (deviceId > 0) {
+            val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.id == deviceId } ?: return false
+        } else null
+        return try { track.setPreferredDevice(preferred) } catch (_: Exception) { false }
+    }
+
+    private fun stopTabletAudioTrack() {
+        tabletTrackRunning = false
+        val track = tabletAudioTrack
+        try { track?.pause(); track?.flush(); track?.stop() } catch (_: Exception) { }
+        tabletTrackThread?.interrupt()
+        try { tabletTrackThread?.join(1200) } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        try { track?.release() } catch (_: Exception) { }
+        tabletTrackThread = null
+        tabletAudioTrack = null
     }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
@@ -525,6 +675,20 @@ class MainActivity : Activity() {
         try {
             outputRouteExecutor.execute routeTask@{
                 if (activityDestroyed || requestId != outputRouteRequest.get()) return@routeTask
+                if (tabletAudioTrack != null) {
+                    val routeOk = setTabletAudioRoute(deviceId)
+                    ui.post {
+                        if (activityDestroyed || requestId != outputRouteRequest.get()) return@post
+                        status(
+                            if (routeOk) successMessage
+                            else "O Android não aceitou a saída selecionada",
+                            routeOk
+                        )
+                        updateOutputButton()
+                        updateLivePerformanceInfo()
+                    }
+                    return@routeTask
+                }
                 val previousActiveId = try { NativeSynth.activeOutputDeviceId() } catch (_: Exception) { 0 }
                 if (previousActiveId > 0) lastWorkingOutputDeviceId = previousActiveId
                 var routeOk = try {
@@ -4326,6 +4490,7 @@ class MainActivity : Activity() {
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+        stopTabletAudioTrack()
         NativeSynth.stop()
         super.onDestroy()
     }

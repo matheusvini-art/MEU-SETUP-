@@ -70,6 +70,9 @@ static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
 static std::atomic<bool> g_activeSharedOutput{false};
+// Tablet backend: same FluidSynth renderer, delivered through Android AudioTrack.
+static std::atomic<bool> g_trackBackendRequested{false};
+static std::atomic<bool> g_trackFallbackActive{false};
 static std::atomic<bool> g_outputMuted{true};
 static std::atomic<bool> g_routeFailed{false};
 static std::atomic<int32_t> g_testToneFrames{0};
@@ -934,13 +937,41 @@ extern "C" {
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         JNIEnv* env, jobject, jstring gm, jstring kawai, jint outputDeviceId) {
     std::lock_guard<std::mutex> lock(g_mx);
-    g_outputDeviceId = outputDeviceId > 0 ? outputDeviceId : AAUDIO_UNSPECIFIED;
-    if (g_syn && g_stream) return JNI_TRUE;
+    const bool trackBackend = outputDeviceId == -2; // sentinel: Android AudioTrack output.
+    g_outputDeviceId.store(trackBackend ? AAUDIO_UNSPECIFIED :
+        (outputDeviceId > 0 ? outputDeviceId : AAUDIO_UNSPECIFIED),
+        std::memory_order_release);
+    if (g_syn && (g_stream || g_trackFallbackActive.load(std::memory_order_acquire)))
+        return JNI_TRUE;
+
     resetEventQueue();
-    if (!openStream()) return JNI_FALSE;
+    g_trackBackendRequested.store(trackBackend, std::memory_order_release);
+    g_trackFallbackActive.store(false, std::memory_order_release);
+    if (trackBackend) {
+        // 48 kHz PCM16 through Android's media mixer; it handles physical speaker/headset/USB routing.
+        g_rate = 48000;
+        g_burst = 256;
+        g_format = AAUDIO_FORMAT_PCM_FLOAT;
+        g_activeDeviceId.store(0, std::memory_order_release);
+        g_activeSharedOutput.store(true, std::memory_order_release);
+        g_outputMuted.store(true, std::memory_order_release);
+        try {
+            g_floatBuffer.resize(4096); // 2048 stereo frames, enough for the 256-frame AudioTrack blocks.
+        } catch (...) {
+            g_trackBackendRequested.store(false, std::memory_order_release);
+            return JNI_FALSE;
+        }
+    } else if (!openStream()) {
+        g_trackBackendRequested.store(false, std::memory_order_release);
+        return JNI_FALSE;
+    }
 
     g_set = new_fluid_settings();
-    if (!g_set) { closeStream(); return JNI_FALSE; }
+    if (!g_set) {
+        closeStream();
+        g_trackBackendRequested.store(false, std::memory_order_release);
+        return JNI_FALSE;
+    }
     fluid_settings_setnum(g_set, "synth.sample-rate", g_rate);
     fluid_settings_setint(g_set, "synth.threadsafe-api", 0);
     fluid_settings_setint(g_set, "synth.polyphony", 64);
@@ -950,6 +981,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     g_syn = new_fluid_synth(g_set);
     if (!g_syn) {
         delete_fluid_settings(g_set); g_set = nullptr; closeStream();
+        g_trackBackendRequested.store(false, std::memory_order_release);
         return JNI_FALSE;
     }
 
@@ -959,18 +991,19 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     g_sf[1] = fluid_synth_sfload(g_syn, kawaiPath, 1);
     env->ReleaseStringUTFChars(gm, gmPath);
     env->ReleaseStringUTFChars(kawai, kawaiPath);
-    // O volume do FluidSynth fica em unidade; o master é aplicado na mixagem final.
+    // FluidSynth stays at unity; master gain is applied in the common final mixer.
     g_masterGain.store(0.55f, std::memory_order_release);
     fluid_synth_set_gain(g_syn, 1.0f);
-    LOG("SoundFonts: GeneralUser=%d Kawai=%d; rate=%d format=%d burst=%d",
-        g_sf[0], g_sf[1], g_rate, static_cast<int>(g_format), g_burst);
+    LOG("SoundFonts: GeneralUser=%d Kawai=%d; rate=%d format=%d burst=%d backend=%s",
+        g_sf[0], g_sf[1], g_rate, static_cast<int>(g_format), g_burst,
+        trackBackend ? "AudioTrack" : "AAudio");
     if (g_sf[0] < 0 && g_sf[1] < 0) {
         delete_fluid_synth(g_syn); g_syn = nullptr;
         delete_fluid_settings(g_set); g_set = nullptr;
         closeStream();
+        g_trackBackendRequested.store(false, std::memory_order_release);
         return JNI_FALSE;
     }
-    // Aplica a cauda mais longa aos canais melódicos; o canal GM de bateria continua intacto.
     for (int ch = 0; ch < 16; ++ch) {
         if (ch != 9) fluid_synth_set_gen(g_syn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
     }
@@ -979,24 +1012,76 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         delete_fluid_synth(g_syn); g_syn = nullptr;
         delete_fluid_settings(g_set); g_set = nullptr;
         closeStream();
+        g_trackBackendRequested.store(false, std::memory_order_release);
         return JNI_FALSE;
     }
 
-    const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
-    if (rc != AAUDIO_OK) {
-        LOGE("AAudioStream_requestStart falhou: %d", rc);
-        closeStream();
-        delete_fluid_synth(g_syn); g_syn = nullptr;
-        delete_fluid_settings(g_set); g_set = nullptr;
-        return JNI_FALSE;
+    if (!trackBackend) {
+        const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+        if (rc != AAUDIO_OK) {
+            LOGE("AAudioStream_requestStart falhou: %d", rc);
+            closeStream();
+            delete_fluid_synth(g_syn); g_syn = nullptr;
+            delete_fluid_settings(g_set); g_set = nullptr;
+            return JNI_FALSE;
+        }
+    } else {
+        LOG("FluidSynth pronto para saída AudioTrack; aguardando mixer Android");
     }
     return JNI_TRUE;
 }
 
+JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeActivateAudioTrackOutput(
+        JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_mx);
+    if (!g_syn || !g_trackBackendRequested.load(std::memory_order_acquire))
+        return JNI_FALSE;
+    closeStream();
+    g_format = AAUDIO_FORMAT_PCM_FLOAT;
+    g_outputMuted.store(false, std::memory_order_release);
+    g_routeFailed.store(false, std::memory_order_release);
+    g_trackFallbackActive.store(true, std::memory_order_release);
+    LOG("Saída AudioTrack ativada pelo mixer Android");
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeRenderPcm(
+        JNIEnv* env, jobject, jshortArray output) {
+    if (!output) return;
+    const jsize length = env->GetArrayLength(output);
+    if (length < 2) return;
+    jshort* destination = env->GetShortArrayElements(output, nullptr);
+    if (!destination) return;
+
+    {
+        std::lock_guard<std::mutex> lock(g_mx);
+        if (!g_syn || !g_trackFallbackActive.load(std::memory_order_acquire)) {
+            memset(destination, 0, static_cast<size_t>(length) * sizeof(jshort));
+        } else {
+            const int32_t frames = static_cast<int32_t>(length / 2);
+            const size_t required = static_cast<size_t>(frames) * 2;
+            if (g_floatBuffer.size() < required) g_floatBuffer.resize(required);
+            g_format = AAUDIO_FORMAT_PCM_FLOAT;
+            onAudio(nullptr, nullptr, g_floatBuffer.data(), frames);
+            for (jsize i = 0; i < length; ++i) {
+                const float sample = std::max(-1.0f, std::min(1.0f,
+                    g_floatBuffer[static_cast<size_t>(i)]));
+                destination[i] = static_cast<jshort>(lrintf(sample * 32767.0f));
+            }
+        }
+    }
+    env->ReleaseShortArrayElements(output, destination, 0);
+}
+
+JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeSampleRate(
+        JNIEnv*, jobject) {
+    return g_rate > 0 ? g_rate : 48000;
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeTestTone(
         JNIEnv*, jobject) {
-    if (!g_syn || !g_stream) {
-        LOGE("Teste de áudio solicitado sem sintetizador/stream ativo");
+    if (!g_syn || (!g_stream && !g_trackFallbackActive.load(std::memory_order_acquire))) {
+        LOGE("Teste de áudio solicitado sem sintetizador/saída ativa");
         return;
     }
     if (g_outputMuted.load(std::memory_order_acquire)) {
@@ -1135,7 +1220,8 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
 
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeStartRecording(
         JNIEnv*, jobject, jint fileDescriptor) {
-    if (fileDescriptor < 0 || !g_syn || !g_stream) {
+    if (fileDescriptor < 0 || !g_syn ||
+        (!g_stream && !g_trackFallbackActive.load(std::memory_order_acquire))) {
         if (fileDescriptor >= 0) close(fileDescriptor);
         return JNI_FALSE;
     }
@@ -1204,6 +1290,21 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
     // nunca na thread de interface nem no callback de áudio.
     std::lock_guard<std::mutex> lock(g_mx);
     char buffer[512] = "áudio parado";
+    if (g_trackBackendRequested.load(std::memory_order_acquire) &&
+        !g_trackFallbackActive.load(std::memory_order_acquire) && g_syn) {
+        snprintf(buffer, sizeof(buffer), "%dkHz AudioTrack · aguardando ativação · mixer Android",
+                 g_rate / 1000);
+        return env->NewStringUTF(buffer);
+    }
+    if (g_trackFallbackActive.load(std::memory_order_acquire) && g_syn) {
+        snprintf(buffer, sizeof(buffer),
+                 "%dkHz AudioTrack PCM16 · %s · PK:%d%% · CB:%llu · mixer Android",
+                 g_rate / 1000,
+                 g_outputMuted.load(std::memory_order_acquire) ? "MUDO" : "SAÍDA",
+                 g_audioPeakPercent.load(std::memory_order_acquire),
+                 static_cast<unsigned long long>(g_audioCallbackCount.load(std::memory_order_acquire)));
+        return env->NewStringUTF(buffer);
+    }
     if (g_syn && !g_stream && g_routeFailed.load(std::memory_order_acquire)) {
         snprintf(buffer, sizeof(buffer), "MOTOR SEM SAÍDA · recuperação pendente · pedido=%d",
                  g_outputDeviceId.load(std::memory_order_acquire));
@@ -1283,6 +1384,8 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_sf[0] = g_sf[1] = -1;
     g_activeDeviceId = 0;
     g_activeSharedOutput.store(false, std::memory_order_release);
+    g_trackBackendRequested.store(false, std::memory_order_release);
+    g_trackFallbackActive.store(false, std::memory_order_release);
     g_routeFailed.store(false, std::memory_order_release);
     g_testToneFrames.store(0, std::memory_order_release);
     g_testToneTotalFrames.store(0, std::memory_order_release);
