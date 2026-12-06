@@ -12,7 +12,11 @@ Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multit
 - Reverb, delay, camada de ambiente e controles MIDI K1–K8.
 - Gravação WAV do áudio produzido pelo sintetizador.
 - Seleção de saída e modo de compatibilidade SHARED/EXCLUSIVE.
-- Diagnóstico do áudio e painel Live Performance.
+- Diagnóstico do áudio com relatório copiável (modelo do aparelho, versão Android, motor, callbacks, rota, dispositivos de saída, MIDI e uso de memória).
+- Monitoramento do AudioTrack com tentativas limitadas de recuperação automática quando o fluxo ou os callbacks param.
+- Gerenciamento de foco de áudio: reduz ou silencia o sintetizador quando outro aplicativo assume o áudio e restaura o volume ao recuperar o foco.
+- Reconexão automática de dispositivos MIDI e reavaliação das saídas de áudio quando acessórios são conectados ou removidos.
+- Painel Live Performance.
 
 ## Primeiros passos
 
