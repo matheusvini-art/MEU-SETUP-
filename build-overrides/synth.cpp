@@ -505,10 +505,12 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
         if (rc == 0) {
             processCustomPads(static_cast<float*>(audio), frames);
             processEffects(static_cast<float*>(audio), frames);
-            renderTestTone(static_cast<float*>(audio), frames);
-            recordFloatSamples(static_cast<const float*>(audio), frames);
+        } else {
+            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
         }
-        else memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+        // O tom de diagnóstico não depende do retorno do FluidSynth.
+        renderTestTone(static_cast<float*>(audio), frames);
+        recordFloatSamples(static_cast<const float*>(audio), frames);
         if (g_outputMuted.load(std::memory_order_acquire)) {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
         }
@@ -527,17 +529,17 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
             const int rc = fluid_synth_write_float(g_syn, count,
                 g_floatBuffer.data(), 0, 2, g_floatBuffer.data(), 1, 2);
             if (rc != 0) {
-                memset(out + static_cast<size_t>(offset) * 2, 0,
-                       static_cast<size_t>(count) * 2 * sizeof(int16_t));
+                std::fill(g_floatBuffer.begin(), g_floatBuffer.begin() + static_cast<size_t>(count) * 2, 0.0f);
             } else {
                 processCustomPads(g_floatBuffer.data(), count);
                 processEffects(g_floatBuffer.data(), count);
-                renderTestTone(g_floatBuffer.data(), count);
-                recordFloatSamples(g_floatBuffer.data(), count);
-                for (int i = 0; i < count * 2; ++i) {
-                    const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
-                    out[static_cast<size_t>(offset) * 2 + i] = static_cast<int16_t>(lrintf(sample * 32767.0f));
-                }
+            }
+            // Mesmo com falha no renderizador de timbres, o teste de rota continua audível.
+            renderTestTone(g_floatBuffer.data(), count);
+            recordFloatSamples(g_floatBuffer.data(), count);
+            for (int i = 0; i < count * 2; ++i) {
+                const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
+                out[static_cast<size_t>(offset) * 2 + i] = static_cast<int16_t>(lrintf(sample * 32767.0f));
             }
             offset += count;
         }
