@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
+import android.content.SharedPreferences
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
     private lateinit var keyboardModeButton: TextView
     private lateinit var drumsModeButton: TextView
     private lateinit var drumKitButton: TextView
+    private lateinit var returnTimbresButton: TextView
     private lateinit var gridTitle: TextView
     private lateinit var gridSubtitle: TextView
     private lateinit var effectsButton: TextView
@@ -114,6 +116,7 @@ class MainActivity : Activity() {
     private var selectedDrumKit = 0
     private var drumPresetLibraryVisible = false
     private var drumEditMode = false
+    private var padBankGeneration = 0
     private data class DrumKitChoice(val name: String, val program: Int, val description: String)
     private val drumKits = listOf(
         DrumKitChoice("ACÚSTICA", 0, "Bateria tradicional"),
@@ -187,11 +190,13 @@ class MainActivity : Activity() {
     )
     private val padImportTokens = IntArray(16)
     private var pendingPadPickerIndex = -1
-    private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
+    private val padPreferences: SharedPreferences
+        get() = getSharedPreferences(padBankPreferenceName(liveProfile), MODE_PRIVATE)
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
     private val wheelPreferences by lazy { getSharedPreferences("midi_wheel_mapping", MODE_PRIVATE) }
     private val responsePreferences by lazy { getSharedPreferences("synth_response", MODE_PRIVATE) }
     private val profileEffectsPreferences by lazy { getSharedPreferences("profile_effects", MODE_PRIVATE) }
+    private val profilePerformancePreferences by lazy { getSharedPreferences("profile_performance", MODE_PRIVATE) }
     private val midiLedPreferences by lazy { getSharedPreferences("midi_rgb_lights", MODE_PRIVATE) }
     // Mapeamento inicial dos oito encoders do SMK-37 Pro.
     // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
@@ -284,6 +289,8 @@ class MainActivity : Activity() {
         super.onCreate(s)
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
+        ensurePadBankInitialized(liveProfile, migrateLegacy = true)
+        loadProfilePerformance(liveProfile)
         loadProfileEffects(liveProfile)
         velocityCurve = responsePreferences.getInt("velocity_curve", 0).coerceIn(0, 2)
         audioBufferMode = responsePreferences.getInt("audio_buffer_mode", 0)
@@ -315,8 +322,10 @@ class MainActivity : Activity() {
             ui.post {
                 if (ok) {
                     ready = true
-                    choose(selectedPreset)
+                    if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
+                    else choose(selectedPreset)
                     NativeSynth.gain(masterLevel)
+                    NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
@@ -1019,8 +1028,21 @@ class MainActivity : Activity() {
                 }
             }
         }
-        drumKitButton.visibility = View.GONE
+        drumKitButton.visibility = View.VISIBLE
         gridHeader.addView(drumKitButton)
+        returnTimbresButton = tile("TIMBRES", 9).apply {
+            background = gradientSurface(
+                Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
+                Color.parseColor("#44658D"), 1, 9
+            )
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            isAllCaps = false
+            visibility = View.GONE
+            setOnClickListener { setMode(false) }
+        }
+        gridHeader.addView(returnTimbresButton, LinearLayout.LayoutParams(-2, dp(36)).apply {
+            leftMargin = dp(6)
+        })
         editPadsButton = tile("EDITAR PADS", 9).apply {
             background = gradientSurface(
                 Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
@@ -1211,7 +1233,7 @@ class MainActivity : Activity() {
             topMargin = dp(8)
         })
         renderGrid()
-        setMode(false)
+        setMode(drumMode, persistProfile = false)
         setUiProfile(liveProfile)
         return root
     }
@@ -1270,6 +1292,7 @@ class MainActivity : Activity() {
                     }
                     t.setOnClickListener {
                         selectedDrumKit = idx
+                        saveProfilePerformance()
                         if (ready) {
                             NativeSynth.panic()
                             NativeSynth.drumKit(kit.program)
@@ -1330,18 +1353,21 @@ class MainActivity : Activity() {
     }
     private fun updateDrumLibraryHeader() {
         if (!::gridTitle.isInitialized) return
+        drumKitButton.visibility = View.VISIBLE
+        returnTimbresButton.visibility = if (drumMode) View.VISIBLE else View.GONE
+
         if (drumMode && drumPresetLibraryVisible) {
             editPadsButton.visibility = View.GONE
-            gridTitle.text = "PRESETS DE DRUMS"
+            gridTitle.text = "PRESETS DE DRUMS · ${if (liveProfile) "IGREJA" else "ESTUDO"}"
             gridSubtitle.text = "Escolha um kit para carregar nos 16 pads"
-            drumKitButton.text = "VOLTAR AOS PADS"
+            drumKitButton.text = "VOLTAR PADS"
         } else if (drumMode) {
-            gridTitle.text = if (drumEditMode) "EDITAR DRUM PADS" else "DRUM PADS"
+            gridTitle.text = "DRUM PADS · ${if (liveProfile) "IGREJA" else "ESTUDO"}"
             gridSubtitle.text = if (drumEditMode)
-                "Toque em um pad para escolher bumbo, caixa ou importar seu áudio"
+                "Toque em um pad para escolher bumbo, caixa, kick ou importar seu áudio"
             else
-                "Kit ${drumKits[selectedDrumKit].name} · toque para tocar"
-            drumKitButton.text = "TROCAR PRESET"
+                "Kit ${drumKits[selectedDrumKit].name} · banco independente deste perfil"
+            drumKitButton.text = "TROCAR KIT"
             editPadsButton.visibility = View.VISIBLE
             editPadsButton.text = if (drumEditMode) "CONCLUIR" else "EDITAR PADS"
             editPadsButton.background = if (drumEditMode)
@@ -1352,15 +1378,18 @@ class MainActivity : Activity() {
             )
         } else {
             editPadsButton.visibility = View.GONE
-            gridTitle.text = "TIMBRES DO SINTETIZADOR"
-            gridSubtitle.text = "Selecione um timbre para tocar pelo SMK ou pelo teclado virtual"
-            drumKitButton.text = "DRUM PRESETS"
+            gridTitle.text = if (liveProfile) "TIMBRES · IGREJA AO VIVO" else "TIMBRES · CASA / ESTUDO"
+            gridSubtitle.text = if (liveProfile)
+                "Quadrados de acesso rápido · timbres salvos no perfil da igreja"
+            else
+                "Quadrados de acesso rápido · timbres salvos no perfil de estudo"
+            drumKitButton.text = "PADS / DRUMS"
         }
     }
-
-    private fun setMode(drums: Boolean) {
+    private fun setMode(drums: Boolean, persistProfile: Boolean = true) {
         drumMode = drums
-        touchControlPanel?.visibility = if (drums) View.GONE else View.VISIBLE
+        if (persistProfile) saveProfilePerformance()
+        touchControlPanel?.visibility = if (drums || liveProfile) View.GONE else View.VISIBLE
         if (drums) {
             pitchTouchWheel?.reset(0.5f)
             modTouchWheel?.reset(0f)
@@ -1371,50 +1400,52 @@ class MainActivity : Activity() {
         }
         drumPresetLibraryVisible = drums
         drumEditMode = false
-        if (::keyboardModeButton.isInitialized) {
-            keyboardModeButton.background = if (!drums) accentSurface(Color.parseColor("#3D7BFF"), 12)
-                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
-            drumsModeButton.background = if (drums) accentSurface(Color.parseColor("#3D7BFF"), 12)
-                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
-            keyboardModeButton.elevation = dp(if (!drums) 4 else 1).toFloat()
-            drumsModeButton.elevation = dp(if (drums) 4 else 1).toFloat()
-        }
         if (ready) {
             NativeSynth.panic()
-            if (drums) NativeSynth.drumKit(drumKits[selectedDrumKit].program) else choose(selectedPreset)
+            if (drums) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
+            else choose(selectedPreset)
         }
         updateDrumLibraryHeader()
         renderGrid()
     }
-
     private fun setUiProfile(live: Boolean) {
         val profileChanged = liveProfile != live
         if (profileChanged) {
             saveProfileEffects()
+            saveProfilePerformance()
             liveProfile = live
+            ensurePadBankInitialized(live, migrateLegacy = false)
+            clearRuntimePadBank()
+            loadProfilePerformance(live)
             loadProfileEffects(live)
-            refreshProfileEffectsUi()
-        } else {
-            liveProfile = live
         }
+
         getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .edit().putBoolean("profile_live", live).apply()
+
         if (::keyboardModeButton.isInitialized && ::drumsModeButton.isInitialized) {
             keyboardModeButton.background = if (live) accentSurface(Color.parseColor("#3D7BFF"), 12)
                 else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
             drumsModeButton.background = if (!live) accentSurface(Color.parseColor("#3D7BFF"), 12)
                 else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
         }
-        touchControlPanel?.visibility = if (live) View.GONE else View.VISIBLE
-        if (::gridTitle.isInitialized && ::gridSubtitle.isInitialized) {
-            gridTitle.text = if (live) "TIMBRES · AO VIVO" else "TIMBRES · ESTUDO"
-            gridSubtitle.text = if (live)
-                "Presets rápidos · toque no SMK ou no teclado virtual"
-            else
-                "Explore os timbres · toque no teclado físico ou virtual"
-        }
-    }
 
+        touchControlPanel?.visibility = if (live || drumMode) View.GONE else View.VISIBLE
+
+        if (profileChanged && ready) {
+            setMode(drumMode, persistProfile = false)
+            NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
+            NativeSynth.setPad(padEnabled, padVolume)
+            NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            restoreSavedPadSamples()
+        }
+
+        if (::gridTitle.isInitialized && ::gridSubtitle.isInitialized) {
+            updateDrumLibraryHeader()
+            renderGrid()
+        }
+        if (profileChanged) refreshProfileEffectsUi()
+    }
     private fun sendTouchPitchBend(value14: Int) {
         if (!ready) return
         NativeSynth.bend(activeMidiChannel, value14.coerceIn(0, 16383))
@@ -1488,17 +1519,20 @@ class MainActivity : Activity() {
 
     private fun setDrumVolume(level: Float) {
         drumLevel = level.coerceIn(0f, 1f)
+        saveProfilePerformance()
         if (ready) NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
     }
 
     private fun setPadVolume(level: Float) {
         padVolume = level.coerceIn(0f, 1f)
+        saveProfilePerformance()
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
         updatePadMeter()
     }
 
     private fun setPadEnabled(enabled: Boolean) {
         padEnabled = enabled
+        saveProfilePerformance()
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
         updatePadMeter()
         ui.post {
@@ -1508,6 +1542,77 @@ class MainActivity : Activity() {
 
     private fun profileEffectKey(name: String, live: Boolean = liveProfile) =
         "${if (live) "live" else "home"}_$name"
+
+    private fun profilePerformanceKey(name: String, live: Boolean = liveProfile) =
+        "${if (live) "live" else "home"}_$name"
+
+    private fun loadProfilePerformance(live: Boolean) {
+        selectedPreset = profilePerformancePreferences.getInt(
+            profilePerformanceKey("synth_preset", live), 1
+        ).coerceIn(0, Presets.list.lastIndex)
+        selectedDrumKit = profilePerformancePreferences.getInt(
+            profilePerformanceKey("drum_kit", live), 0
+        ).coerceIn(0, drumKits.lastIndex)
+        drumLevel = profilePerformancePreferences.getFloat(
+            profilePerformanceKey("drum_level", live), 1f
+        ).coerceIn(0f, 1f)
+        padVolume = profilePerformancePreferences.getFloat(
+            profilePerformanceKey("ambient_pad_level", live), 0.45f
+        ).coerceIn(0f, 1f)
+        padEnabled = profilePerformancePreferences.getBoolean(
+            profilePerformanceKey("ambient_pad_on", live), false
+        )
+        drumMode = profilePerformancePreferences.getBoolean(
+            profilePerformanceKey("drum_mode", live), false
+        )
+    }
+
+    private fun saveProfilePerformance() {
+        profilePerformancePreferences.edit()
+            .putInt(profilePerformanceKey("synth_preset"), selectedPreset)
+            .putInt(profilePerformanceKey("drum_kit"), selectedDrumKit)
+            .putFloat(profilePerformanceKey("drum_level"), drumLevel)
+            .putFloat(profilePerformanceKey("ambient_pad_level"), padVolume)
+            .putBoolean(profilePerformanceKey("ambient_pad_on"), padEnabled)
+            .putBoolean(profilePerformanceKey("drum_mode"), drumMode)
+            .apply()
+    }
+
+    private fun padBankPreferenceName(live: Boolean) =
+        if (live) "custom_drum_pads_live" else "custom_drum_pads_home"
+
+    private fun ensurePadBankInitialized(live: Boolean, migrateLegacy: Boolean) {
+        val bank = getSharedPreferences(padBankPreferenceName(live), MODE_PRIVATE)
+        if (bank.getBoolean("_bank_initialized", false)) return
+        val editor = bank.edit()
+        if (migrateLegacy) {
+            val legacy = getSharedPreferences("custom_drum_pads", MODE_PRIVATE)
+            legacy.all.forEach { (key, value) ->
+                if (!key.startsWith("pad_")) return@forEach
+                when (value) {
+                    is String -> editor.putString(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Float -> editor.putFloat(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+        }
+        editor.putBoolean("_bank_initialized", true).apply()
+    }
+
+    private fun clearRuntimePadBank() {
+        padBankGeneration++
+        for (i in 0 until 16) {
+            padImportTokens[i]++
+            if (ready) NativeSynth.clearCustomPad(i)
+        }
+        customPadSamples.clear()
+        customPadLabels.clear()
+        customPadNotes.clear()
+        customPadColors.clear()
+    }
 
     private fun loadProfileEffects(live: Boolean) {
         val home = !live
@@ -1980,8 +2085,11 @@ class MainActivity : Activity() {
             panel.addView(seek, LinearLayout.LayoutParams(-1, dp(40)))
         }
 
-        addControl("VOLUME DO PAD", padVolume) { amount ->
+        addControl("VOLUME DO PAD DE FUNDO", padVolume) { amount ->
             setPadVolume(amount)
+        }
+        addControl("VOLUME DA BATERIA / KICKS", drumLevel) { amount ->
+            setDrumVolume(amount)
         }
         addControl("REVERB · AMBIÊNCIA", reverbLevel) { amount ->
             setReverbLevel(amount)
@@ -1991,7 +2099,7 @@ class MainActivity : Activity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("EFEITOS DO SINTETIZADOR")
+            .setTitle("${if (liveProfile) "IGREJA · AO VIVO" else "CASA · ESTUDO"} · MIXER E EFEITOS")
             .setView(panel)
             .setPositiveButton("FECHAR", null)
             .show()
@@ -2026,8 +2134,9 @@ class MainActivity : Activity() {
     }
 
     private fun choose(i: Int) {
-        selectedPreset = i
-        val preset = Presets.list[i]
+        selectedPreset = i.coerceIn(0, Presets.list.lastIndex)
+        saveProfilePerformance()
+        val preset = Presets.list[selectedPreset]
         NativeSynth.program(preset.sf, preset.prog)
         renderGrid()
     }
@@ -2384,15 +2493,18 @@ class MainActivity : Activity() {
     }
 
     private fun restoreSavedPadSamples() {
+        val targetLiveProfile = liveProfile
+        val targetGeneration = padBankGeneration
+        val targetPreferences = padPreferences
         val saved = mutableListOf<Triple<Int, String, String>>()
         for (index in 0 until 16) {
-            val savedColor = padPreferences.getInt("pad_${index}_color", 0)
+            val savedColor = targetPreferences.getInt("pad_${index}_color", 0)
             if (savedColor != 0) customPadColors[index] = savedColor
-            val savedNote = padPreferences.getInt("pad_${index}_note", -1)
+            val savedNote = targetPreferences.getInt("pad_${index}_note", -1)
             if (savedNote in 0..127) customPadNotes[index] = savedNote
-            val path = padPreferences.getString("pad_${index}_path", null)
-            val title = padPreferences.getString("pad_${index}_title", null)
-            val label = padPreferences.getString("pad_${index}_label", null)
+            val path = targetPreferences.getString("pad_${index}_path", null)
+            val title = targetPreferences.getString("pad_${index}_title", null)
+            val label = targetPreferences.getString("pad_${index}_label", null)
             if (!label.isNullOrBlank()) customPadLabels[index] = label
             if (!path.isNullOrBlank() && !title.isNullOrBlank() && File(path).isFile) {
                 saved.add(Triple(index, path, title))
@@ -2407,6 +2519,8 @@ class MainActivity : Activity() {
                 val decoded = try { decodePadAudio(File(path)) } catch (_: Exception) { null }
                 if (decoded != null) {
                     ui.post {
+                        if (targetGeneration != padBankGeneration ||
+                            targetLiveProfile != liveProfile) return@post
                         if (ready && NativeSynth.loadCustomPad(index, decoded.samples, decoded.sampleRate)) {
                             customPadSamples[index] = CustomPad(title, path)
                             if (::grid.isInitialized && drumMode) renderGrid()
@@ -2418,6 +2532,9 @@ class MainActivity : Activity() {
     }
 
     private fun importPadAudio(index: Int, uri: Uri) {
+        val targetLiveProfile = liveProfile
+        val targetGeneration = padBankGeneration
+        val targetPreferences = padPreferences
         val token = ++padImportTokens[index]
         Toast.makeText(this, "Importando som para o pad ${index + 1}...", Toast.LENGTH_SHORT).show()
         Thread {
@@ -2432,7 +2549,10 @@ class MainActivity : Activity() {
                 val extension = displayName.substringAfterLast('.', "audio")
                     .lowercase(Locale.US).filter { it.isLetterOrDigit() }.take(8)
                     .ifBlank { "audio" }
-                val folder = File(filesDir, "custom_drum_pads")
+                val folder = File(
+                    filesDir,
+                    "custom_drum_pads/${if (targetLiveProfile) "igreja_ao_vivo" else "casa_estudo"}"
+                )
                 if (!folder.exists() && !folder.mkdirs()) {
                     throw IllegalStateException("Não foi possível criar a pasta dos samples")
                 }
@@ -2451,7 +2571,9 @@ class MainActivity : Activity() {
             val resultAudio = decoded
             val error = failure
             ui.post {
-                if (token != padImportTokens[index]) {
+                if (token != padImportTokens[index] ||
+                    targetGeneration != padBankGeneration ||
+                    targetLiveProfile != liveProfile) {
                     resultFile?.delete()
                     return@post
                 }
@@ -2466,7 +2588,7 @@ class MainActivity : Activity() {
                 val previous = customPadSamples.put(index, CustomPad(
                     resultTitle, resultFile.absolutePath
                 ))
-                padPreferences.edit()
+                targetPreferences.edit()
                     .putString("pad_${index}_path", resultFile.absolutePath)
                     .putString("pad_${index}_title", customPadSamples[index]!!.title)
                     .apply()
