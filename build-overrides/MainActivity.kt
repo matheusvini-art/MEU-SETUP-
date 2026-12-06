@@ -497,6 +497,20 @@ class MainActivity : Activity() {
                     false
                 }
                 var restoredPreviousRoute = false
+                // Se a camada nativa precisou cair para AUTO, tenta primeiro a última
+                // saída que estava funcionando nesta sessão antes de aceitar a rota automática.
+                if (routeOk && deviceId > 0 &&
+                    NativeSynth.requestedOutputDeviceId() <= 0 &&
+                    lastWorkingOutputDeviceId > 0 &&
+                    lastWorkingOutputDeviceId != deviceId) {
+                    val restored = try {
+                        NativeSynth.setOutputDevice(lastWorkingOutputDeviceId)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    restoredPreviousRoute = restored &&
+                        NativeSynth.requestedOutputDeviceId() == lastWorkingOutputDeviceId
+                }
                 if (!routeOk && lastWorkingOutputDeviceId > 0 &&
                     lastWorkingOutputDeviceId != deviceId) {
                     routeOk = try {
@@ -504,7 +518,8 @@ class MainActivity : Activity() {
                     } catch (_: Exception) {
                         false
                     }
-                    restoredPreviousRoute = routeOk
+                    restoredPreviousRoute = routeOk &&
+                        NativeSynth.requestedOutputDeviceId() == lastWorkingOutputDeviceId
                 }
                 if (!routeOk && deviceId > 0) {
                     // Último recurso: volta à rota automática do Android.
