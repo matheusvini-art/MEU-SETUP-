@@ -60,6 +60,15 @@ class MainActivity : Activity() {
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
     private var liveProfile = false
+    private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
+    private var velocityCurveRow: LinearLayout? = null
+    private var pitchWheelLearnStatus: TextView? = null
+    private var modWheelLearnStatus: TextView? = null
+    @Volatile private var pendingWheelLearn = 0 // 1 = pitch, 2 = mod
+    @Volatile private var pitchWheelChannel = -1
+    @Volatile private var pitchWheelController = -1 // -1 = MIDI Pitch Bend (14-bit)
+    @Volatile private var modulationWheelChannel = -1
+    @Volatile private var modulationWheelController = 1 // padrão MIDI CC1
     private var pitchTouchWheel: TouchMidiWheel? = null
     private var modTouchWheel: TouchMidiWheel? = null
     private var pitchValueLabel: TextView? = null
@@ -177,6 +186,8 @@ class MainActivity : Activity() {
     private var pendingPadPickerIndex = -1
     private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
+    private val wheelPreferences by lazy { getSharedPreferences("midi_wheel_mapping", MODE_PRIVATE) }
+    private val responsePreferences by lazy { getSharedPreferences("synth_response", MODE_PRIVATE) }
     private val midiLedPreferences by lazy { getSharedPreferences("midi_rgb_lights", MODE_PRIVATE) }
     // Mapeamento inicial dos oito encoders do SMK-37 Pro.
     // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
@@ -269,6 +280,8 @@ class MainActivity : Activity() {
         super.onCreate(s)
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
+        velocityCurve = responsePreferences.getInt("velocity_curve", 0).coerceIn(0, 2)
+        loadWheelSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
@@ -285,6 +298,7 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         setContentView(buildUi())
         loadKnobSettings()
+        NativeSynth.setBursts(1) // menor buffer de saída: um burst AAudio
         status("Carregando sons...", false)
 
         Thread {
@@ -787,7 +801,23 @@ class MainActivity : Activity() {
             })
         }
         sidebar.addView(bufferRow)
-        markBurst(bufferRow, 1)
+        markBurst(bufferRow, 0)
+
+        sidebar.addView(label("RESPOSTA DAS TECLAS", 9, muted, true).apply {
+            letterSpacing = 0.10f
+            setPadding(dp(2), dp(10), 0, dp(6))
+        })
+        val responseRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("LEVE" to 0, "NORMAL" to 1, "FIRME" to 2).forEachIndexed { i, item ->
+            val control = tile(item.first, 9)
+            control.setOnClickListener { setVelocityCurve(item.second) }
+            responseRow.addView(control, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                if (i < 2) rightMargin = dp(4)
+            })
+        }
+        velocityCurveRow = responseRow
+        sidebar.addView(responseRow)
+        markBurst(responseRow, velocityCurve)
 
         effectsButton = tile("AMBIENTE + EFEITOS", 11).apply {
             background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 12)
@@ -1065,7 +1095,7 @@ class MainActivity : Activity() {
         pianoSection.addView(pianoHeader)
         val virtualKeyboard = SynthPianoKeyboard(
             this,
-            { note, velocity -> if (ready) NativeSynth.noteOn(activeMidiChannel, note, velocity) },
+            { note, velocity -> if (ready) NativeSynth.noteOn(activeMidiChannel, note, shapeVelocity(velocity)) },
             { note -> if (ready) NativeSynth.noteOff(activeMidiChannel, note) }
         )
         synthPianoKeyboard = virtualKeyboard
@@ -1336,6 +1366,58 @@ class MainActivity : Activity() {
         NativeSynth.cc(activeMidiChannel, 1, value.coerceIn(0, 127))
     }
 
+    private fun shapeVelocity(input: Int): Int {
+        if (input <= 0) return 0
+        val exponent = when (velocityCurve) {
+            0 -> 0.62 // LEVE: facilita tocar baixo sem perder a faixa forte
+            1 -> 1.0  // NORMAL: curva linear
+            else -> 1.42 // FIRME: exige mais velocidade para atingir o máximo
+        }
+        val normalized = input.coerceIn(1, 127) / 127.0
+        return (1.0 + 126.0 * Math.pow(normalized, exponent)).toInt().coerceIn(1, 127)
+    }
+
+    private fun setVelocityCurve(curve: Int) {
+        velocityCurve = curve.coerceIn(0, 2)
+        responsePreferences.edit().putInt("velocity_curve", velocityCurve).apply()
+        velocityCurveRow?.let { markBurst(it, velocityCurve) }
+    }
+
+    private fun applyPitchWheel(sourceChannel: Int, value14: Int) {
+        if (!ready || drumMode) return
+        val channels = listOf(activeMidiChannel, sourceChannel).distinct().filter { it in 0..15 && it != 9 }
+        channels.forEach { NativeSynth.bend(it, value14.coerceIn(0, 16383)) }
+    }
+
+    private fun pitchFromCc(value: Int): Int {
+        val v = value.coerceIn(0, 127)
+        return if (v >= 64) 8192 + ((v - 64) * 8191 / 63)
+            else (v * 8192 / 64)
+    }
+
+    private fun applyModWheel(sourceChannel: Int, value: Int) {
+        if (!ready || drumMode) return
+        val channels = listOf(activeMidiChannel, sourceChannel).distinct().filter { it in 0..15 && it != 9 }
+        channels.forEach { NativeSynth.cc(it, 1, value.coerceIn(0, 127)) }
+    }
+
+    private fun loadWheelSettings() {
+        pitchWheelChannel = wheelPreferences.getInt("pitch_channel", -1)
+        pitchWheelController = wheelPreferences.getInt("pitch_cc", -1)
+        modulationWheelChannel = wheelPreferences.getInt("mod_channel", -1)
+        modulationWheelController = wheelPreferences.getInt("mod_cc", 1).coerceIn(0, 127)
+    }
+
+    private fun armWheelLearn(which: Int) {
+        pendingKnobLearn = -1
+        pendingWheelLearn = which
+        val message = if (which == 1) "Mova apenas a roda PITCH do SMK-37." else
+            "Mova apenas a roda MOD do SMK-37."
+        if (which == 1) pitchWheelLearnStatus?.text = "Aguardando movimento do PITCH..."
+        else modWheelLearnStatus?.text = "Aguardando movimento do MOD..."
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
     private fun setMasterLevel(level: Float) {
         masterLevel = level.coerceIn(0f, 1.5f)
         if (ready) NativeSynth.gain(masterLevel)
@@ -1507,10 +1589,45 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
+        content.addView(label("RODAS FÍSICAS · PITCH E MOD", 10, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(5))
+        })
+        fun addWheelLearnRow(title: String, statusText: String, learnAction: () -> Unit, isPitch: Boolean) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val infoColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            infoColumn.addView(label(title, 11, Color.WHITE, true))
+            val statusView = label(statusText, 9, muted, false).apply {
+                setPadding(0, dp(3), 0, 0)
+                maxLines = 2
+            }
+            if (isPitch) pitchWheelLearnStatus = statusView else modWheelLearnStatus = statusView
+            infoColumn.addView(statusView)
+            row.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            val learn = tile("APRENDER", 9).apply {
+                background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 9)
+                setOnClickListener { learnAction() }
+            }
+            row.addView(learn, LinearLayout.LayoutParams(dp(88), dp(36)).apply {
+                leftMargin = dp(6)
+            })
+            content.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(5)
+            })
+        }
+        val pitchStatus = if (pitchWheelController >= 0)
+            "CC $pitchWheelController · canal ${pitchWheelChannel + 1}" else
+            "Pitch Bend automático · mova para testar ou aprenda novamente"
+        val modStatus = "CC $modulationWheelController" +
+            if (modulationWheelChannel >= 0) " · canal ${modulationWheelChannel + 1}" else " · detecção automática"
+        addWheelLearnRow("PITCH BEND", pitchStatus, { armWheelLearn(1) }, true)
+        addWheelLearnRow("MODULATION", modStatus, { armWheelLearn(2) }, false)
         content.addView(label(
             "Mapa sugerido: K1 volume master, K2 delay, K3 reverb, K4 volume da camada ambiente, K5 liga/desliga ambiente, K6 delay on/off, K7 reverb on/off e K8 expressão do timbre. Use APRENDER para registrar o CC físico de cada knob; o vínculo fica salvo.",
             10, muted, false
-        ).apply { setPadding(0, 0, 0, dp(10)) })
+        ).apply { setPadding(0, dp(6), 0, dp(10)) })
 
         for (index in 0 until 8) {
             val row = LinearLayout(this).apply {
@@ -1537,6 +1654,7 @@ class MainActivity : Activity() {
                 background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 9)
                 setPadding(dp(5), dp(4), dp(5), dp(4))
                 setOnClickListener {
+                    pendingWheelLearn = 0
                     pendingKnobLearn = index
                     knobTargetStatus[index]?.text = "Gire K${index + 1} agora..."
                     Toast.makeText(this@MainActivity,
@@ -1576,8 +1694,52 @@ class MainActivity : Activity() {
 
     private fun handleMidiControlChange(channel: Int, controller: Int, value: Int): Boolean {
         if (controller !in 0..127 || value !in 0..127 || channel !in 0..15) return false
+
+        when (pendingWheelLearn) {
+            1 -> {
+                pitchWheelChannel = channel
+                pitchWheelController = controller
+                wheelPreferences.edit().putInt("pitch_channel", channel)
+                    .putInt("pitch_cc", controller).apply()
+                pendingWheelLearn = 0
+                applyPitchWheel(channel, pitchFromCc(value))
+                ui.post {
+                    pitchWheelLearnStatus?.text = "CC $controller · canal ${channel + 1} · aprendido"
+                    Toast.makeText(this, "PITCH aprendido", Toast.LENGTH_SHORT).show()
+                }
+                return true
+            }
+            2 -> {
+                modulationWheelChannel = channel
+                modulationWheelController = controller
+                wheelPreferences.edit().putInt("mod_channel", channel)
+                    .putInt("mod_cc", controller).apply()
+                pendingWheelLearn = 0
+                applyModWheel(channel, value)
+                ui.post {
+                    modWheelLearnStatus?.text = "CC $controller · canal ${channel + 1} · aprendido"
+                    Toast.makeText(this, "MOD aprendido", Toast.LENGTH_SHORT).show()
+                }
+                return true
+            }
+        }
+
+        val isPitchCc = pitchWheelController >= 0 && controller == pitchWheelController &&
+            (pitchWheelChannel < 0 || channel == pitchWheelChannel)
+        if (isPitchCc) {
+            applyPitchWheel(channel, pitchFromCc(value))
+            return true
+        }
+        val isModCc = controller == modulationWheelController &&
+            (modulationWheelChannel < 0 || channel == modulationWheelChannel)
+        if (isModCc) {
+            applyModWheel(channel, value)
+            return true
+        }
+
         val learning = pendingKnobLearn
         if (learning in 0 until 8) {
+            pendingWheelLearn = 0
             val binding = KnobBinding(channel, controller)
             knobBindings[learning] = binding
             knobPreferences.edit()
@@ -2512,7 +2674,7 @@ class MainActivity : Activity() {
             0x90 -> {
                 if (!drumMode) activeMidiChannel = inputChannel
                 if (b == 0) NativeSynth.noteOff(channel, a) else {
-                    NativeSynth.noteOn(channel, a, b)
+                    NativeSynth.noteOn(channel, a, shapeVelocity(b))
                     midiNotes.incrementAndGet()
                     if (firstMidiNote.compareAndSet(false, true)) {
                         ui.post { if (openId >= 0) status(openName + " · recebendo notas", true) }
@@ -2524,7 +2686,21 @@ class MainActivity : Activity() {
                     NativeSynth.cc(channel, a, b)
                 }
             }
-            0xE0 -> NativeSynth.bend(channel, (b shl 7) or a)
+            0xE0 -> {
+                val bend14 = (b shl 7) or a
+                if (pendingWheelLearn == 1) {
+                    pitchWheelChannel = inputChannel
+                    pitchWheelController = -1
+                    wheelPreferences.edit().putInt("pitch_channel", inputChannel)
+                        .putInt("pitch_cc", -1).apply()
+                    pendingWheelLearn = 0
+                    ui.post {
+                        pitchWheelLearnStatus?.text = "Pitch Bend MIDI · canal ${inputChannel + 1} · aprendido"
+                        Toast.makeText(this, "PITCH aprendido", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                applyPitchWheel(inputChannel, bend14)
+            }
         }
     }
 
