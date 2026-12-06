@@ -27,6 +27,7 @@ void delete_fluid_synth(fluid_synth_t*);
 int fluid_synth_sfload(fluid_synth_t*, const char*, int);
 int fluid_synth_noteon(fluid_synth_t*, int, int, int);
 int fluid_synth_noteoff(fluid_synth_t*, int, int);
+void fluid_synth_set_gen(fluid_synth_t*, int, int, float);
 int fluid_synth_cc(fluid_synth_t*, int, int, int);
 int fluid_synth_pitch_bend(fluid_synth_t*, int, int);
 int fluid_synth_program_select(fluid_synth_t*, int, int, int, int);
@@ -41,6 +42,9 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 
 enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP };
 static constexpr int PAD_CHANNEL = 14;
+// SoundFont generator 38 (volEnvRelease): +1200 timecents dobra o tempo de cauda após soltar a tecla.
+static constexpr int GEN_VOLENVRELEASE = 38;
+static constexpr float KEY_RELEASE_BOOST = 1200.0f;
 struct Ev { int t, ch, a, b; };
 
 static constexpr uint32_t QN = 2048;
@@ -164,8 +168,12 @@ static void apply(const Ev& e) {
                 int rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], bank, e.b);
                 if (rc != 0)
                     rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], 0, e.b);
-                if (rc != 0)
+                if (rc != 0) {
                     LOGE("Falha ao selecionar timbre: canal=%d sf=%d programa=%d rc=%d", e.ch, sfIndex, e.b, rc);
+                } else if (e.ch != 9) {
+                    // Mantém a cauda alongada mesmo depois de trocar o timbre.
+                    fluid_synth_set_gen(g_syn, e.ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+                }
             } else {
                 LOGE("Nenhum SoundFont disponível para o canal %d (solicitado=%d)", e.ch, e.a);
             }
@@ -730,6 +738,11 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         closeStream();
         return JNI_FALSE;
     }
+    // Aplica a cauda mais longa aos canais melódicos; o canal GM de bateria continua intacto.
+    for (int ch = 0; ch < 16; ++ch) {
+        if (ch != 9) fluid_synth_set_gen(g_syn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+    }
+
     if (!prepareEffects()) {
         delete_fluid_synth(g_syn); g_syn = nullptr;
         delete_fluid_settings(g_set); g_set = nullptr;
