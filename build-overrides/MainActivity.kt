@@ -1263,7 +1263,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = if (compactLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             background = gradientSurface(
-                Color.parseColor("#172334"), Color.parseColor("#0A1019"),
+                Color.parseColor("#172A40"), Color.parseColor("#080F18"),
                 Color.parseColor("#1C2A3B"), 1, 0
             )
             setPadding(dp(if (compactLayout) 8 else 14), dp(if (compactLayout) 8 else 12),
@@ -1274,7 +1274,7 @@ class MainActivity : Activity() {
         val sidebar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientSurface(
-                Color.parseColor("#1B2736"), Color.parseColor("#111923"),
+                Color.parseColor("#1D2D40"), Color.parseColor("#101A27"),
                 Color.parseColor("#2C3D52"), 1, 22
             )
             elevation = dp(7).toFloat()
@@ -1289,7 +1289,7 @@ class MainActivity : Activity() {
         }
         root.addView(
             sidebarScroll,
-            if (compactLayout) LinearLayout.LayoutParams(-1, dp(132))
+            if (compactLayout) LinearLayout.LayoutParams(-1, dp(166))
             else LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT)
         )
 
@@ -1366,7 +1366,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), 0, dp(8), 0)
         }
         outputButton.setOnClickListener { showOutputPicker() }
-        sidebar.addView(outputButton, LinearLayout.LayoutParams(-1, dp(44)))
+        sidebar.addView(outputButton, LinearLayout.LayoutParams(-1, dp(48)))
 
         val smkRgbButton = tile("ILUMINAÇÃO DOS PADS FÍSICOS · SMK-37", 10).apply {
             background = gradientSurface(
@@ -1391,7 +1391,7 @@ class MainActivity : Activity() {
         drumsModeButton = tile("CASA · ESTUDO", 10)
         keyboardModeButton.setOnClickListener { setUiProfile(true) }
         drumsModeButton.setOnClickListener { setUiProfile(false) }
-        modeRow.addView(keyboardModeButton, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+        modeRow.addView(keyboardModeButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             rightMargin = dp(4)
         })
         modeRow.addView(drumsModeButton, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
@@ -1566,7 +1566,7 @@ class MainActivity : Activity() {
         }
         updateRecordButton()
         recordButton.setOnClickListener { toggleRecording() }
-        sidebar.addView(recordButton, LinearLayout.LayoutParams(-1, dp(42)).apply {
+        sidebar.addView(recordButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
             bottomMargin = dp(7)
         })
 
@@ -1587,7 +1587,7 @@ class MainActivity : Activity() {
             elevation = dp(2).toFloat()
             setOnClickListener { if (ready) NativeSynth.panic() }
         }
-        actionRow.addView(test, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+        actionRow.addView(test, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             rightMargin = dp(4)
         })
         actionRow.addView(panic, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
@@ -1693,12 +1693,12 @@ class MainActivity : Activity() {
             val button = tile(title, 9).apply {
                 background = gradientSurface(accent, shadeColor(accent, 0.58f), shadeColor(accent, 1.25f), 1, 10)
                 setPadding(dp(5), dp(3), dp(5), dp(3))
-                minHeight = dp(42)
+                minHeight = dp(46)
                 maxLines = 2
                 contentDescription = title
                 setOnClickListener { action() }
             }
-            val width = if (compactLayout) 82 else 100
+            val width = if (compactLayout) 96 else 108
             actionShortcuts.addView(button, LinearLayout.LayoutParams(dp(width), dp(42)).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
@@ -1760,10 +1760,10 @@ class MainActivity : Activity() {
                 pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3 – C5"
             }
         }
-        pianoHeader.addView(octaveDown, LinearLayout.LayoutParams(dp(30), dp(25)).apply {
+        pianoHeader.addView(octaveDown, LinearLayout.LayoutParams(dp(36), dp(32)).apply {
             leftMargin = dp(5)
         })
-        pianoHeader.addView(rangeLabel, LinearLayout.LayoutParams(-2, dp(25)).apply {
+        pianoHeader.addView(rangeLabel, LinearLayout.LayoutParams(-2, dp(32)).apply {
             leftMargin = dp(6)
         })
         pianoHeader.addView(octaveUp, LinearLayout.LayoutParams(dp(30), dp(25)).apply {
@@ -1777,7 +1777,7 @@ class MainActivity : Activity() {
             octaveCount = if (compactLayout) 2 else 3
         )
         synthPianoKeyboard = virtualKeyboard
-        pianoSection.addView(virtualKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 100 else 126)))
+        pianoSection.addView(virtualKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 112 else 132)))
         mainPanel.addView(pianoSection, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(6)
         })
