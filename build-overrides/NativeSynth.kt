@@ -14,6 +14,7 @@ object NativeSynth {
 
     private external fun nativeInit(gmPath: String, kawaiPath: String, outputDeviceId: Int): Boolean
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
+    private external fun nativeTestTone()
     private external fun nativeSetOutputDevice(deviceId: Int)
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
@@ -28,6 +29,7 @@ object NativeSynth {
     fun start(gm: String, kawai: String, outputDeviceId: Int) = nativeInit(gm, kawai, outputDeviceId)
     fun stop() = nativeStop()
     fun noteOn(ch: Int, key: Int, vel: Int) = nativeEvent(ON, ch, key, vel)
+    fun testTone() = nativeTestTone()
     fun noteOff(ch: Int, key: Int) = nativeEvent(OFF, ch, key, 0)
     fun cc(ch: Int, num: Int, value: Int) = nativeEvent(CC, ch, num, value)
     fun bend(ch: Int, value14: Int) = nativeEvent(BEND, ch, value14, 0)
