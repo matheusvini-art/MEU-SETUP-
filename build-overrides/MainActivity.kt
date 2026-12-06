@@ -3125,7 +3125,7 @@ class MainActivity : Activity() {
         if (!ready || !useAudioTrackBackend || activityDestroyed) return
         val track = tabletAudioTrack
         val workerAlive = tabletTrackThread?.isAlive == true
-        val callbacks = Regex("CB:(\\\\d+)")
+        val callbacks = Regex("CB:(\\d+)")
             .find(snapshot)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
         val callbackAdvanced = callbacks > lastAudioTrackCallbackCount
         lastAudioTrackCallbackCount = callbacks
