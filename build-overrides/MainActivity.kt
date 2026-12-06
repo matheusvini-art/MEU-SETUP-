@@ -1037,7 +1037,8 @@ class MainActivity : Activity() {
         }
         pianoHeader.addView(label("TECLADO VIRTUAL · MULTITOQUE", 9, Color.WHITE, true),
             LinearLayout.LayoutParams(0, dp(25), 1f))
-        pianoRangeLabel = label("C3 – C5", 9, muted, true)
+        val rangeLabel = label("C3 – C5", 9, muted, true)
+        pianoRangeLabel = rangeLabel
         val octaveDown = tile("−", 11).apply {
             background = rounded(Color.parseColor("#263C55"), Color.parseColor("#456485"), 1, 8)
             setOnClickListener {
@@ -1055,19 +1056,20 @@ class MainActivity : Activity() {
         pianoHeader.addView(octaveDown, LinearLayout.LayoutParams(dp(30), dp(25)).apply {
             leftMargin = dp(5)
         })
-        pianoHeader.addView(pianoRangeLabel, LinearLayout.LayoutParams(-2, dp(25)).apply {
+        pianoHeader.addView(rangeLabel, LinearLayout.LayoutParams(-2, dp(25)).apply {
             leftMargin = dp(6)
         })
         pianoHeader.addView(octaveUp, LinearLayout.LayoutParams(dp(30), dp(25)).apply {
             leftMargin = dp(5)
         })
         pianoSection.addView(pianoHeader)
-        synthPianoKeyboard = SynthPianoKeyboard(
+        val virtualKeyboard = SynthPianoKeyboard(
             this,
             { note, velocity -> if (ready) NativeSynth.noteOn(activeMidiChannel, note, velocity) },
             { note -> if (ready) NativeSynth.noteOff(activeMidiChannel, note) }
         )
-        pianoSection.addView(synthPianoKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 100 else 126)))
+        synthPianoKeyboard = virtualKeyboard
+        pianoSection.addView(virtualKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 100 else 126)))
         mainPanel.addView(pianoSection, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(6)
         })
