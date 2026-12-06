@@ -805,7 +805,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JN
     const int32_t requestedDevice = deviceId > 0 ? deviceId : AAUDIO_UNSPECIFIED;
     std::lock_guard<std::mutex> lock(g_mx);
     const int32_t previous = g_outputDeviceId.exchange(requestedDevice, std::memory_order_acq_rel);
-    if (previous == deviceId || !g_syn || !g_stream) return;
+    if (previous == requestedDevice || !g_syn || !g_stream) return;
     g_outputMuted.store(true, std::memory_order_release);
     LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, requestedDevice);
     closeStream();
