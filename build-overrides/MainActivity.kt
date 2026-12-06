@@ -63,8 +63,6 @@ class MainActivity : Activity() {
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
-    private var isTabletDevice = false
-    private var tabletAudioCompatibility = false
     private var liveProfile = false
     private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
@@ -333,15 +331,6 @@ class MainActivity : Activity() {
         super.onCreate(s)
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
-        val configuration = resources.configuration
-        val screenSizeClass = configuration.screenLayout and
-            android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
-        isTabletDevice = configuration.smallestScreenWidthDp >= 600 ||
-            screenSizeClass >= android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
-        tabletAudioCompatibility = getSharedPreferences("audio_compatibility", MODE_PRIVATE)
-            .getBoolean("tablet_shared_output", isTabletDevice)
-        // Definido antes de abrir AAudio para o tablet começar pela rota compartilhada.
-        NativeSynth.setTabletCompatibility(tabletAudioCompatibility)
         ensurePadBankInitialized(liveProfile, migrateLegacy = true)
         loadProfilePerformance(liveProfile)
         loadUserTonePresets(liveProfile)
@@ -367,11 +356,7 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         loadKnobSettings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
-        status(
-            if (tabletAudioCompatibility) "Carregando sons · compatibilidade de áudio tablet"
-            else "Carregando sons...",
-            false
-        )
+        status("Carregando sons...", false)
 
         Thread {
             var startupError: String? = null
@@ -406,13 +391,7 @@ class MainActivity : Activity() {
                             "Saída solicitada · ${selectedOutputLabel()}"
                         )
                     } else {
-                        status(
-                            if (tabletAudioCompatibility)
-                                "Áudio preparado · compatibilidade ampliada ativa"
-                            else
-                                "Áudio preparado · saída automática do Android",
-                            true
-                        )
+                        status("Áudio preparado · saída automática do Android", true)
                     }
                     startMidi()
                     if (!getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
@@ -653,39 +632,6 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("Fechar", null)
-            .setNeutralButton(
-                if (tabletAudioCompatibility) "Compatibilidade de áudio: ligada"
-                else "Ativar compatibilidade de áudio"
-            ) { _, _ ->
-                tabletAudioCompatibility = !tabletAudioCompatibility
-                getSharedPreferences("audio_compatibility", MODE_PRIVATE)
-                    .edit().putBoolean("tablet_shared_output", tabletAudioCompatibility).apply()
-                NativeSynth.setTabletCompatibility(tabletAudioCompatibility)
-                if (ready) {
-                    val route = if (outputManuallySelected) selectedOutputDeviceId else -1
-                    requestOutputRoute(
-                        route,
-                        if (tabletAudioCompatibility)
-                            "Compatibilidade de áudio ativada · rota Android compartilhada"
-                        else
-                            "Modo de menor latência ativado · rota Android"
-                    )
-                } else {
-                    status(
-                        if (tabletAudioCompatibility) "Compatibilidade tablet ativada"
-                        else "Compatibilidade tablet desativada",
-                        true
-                    )
-                }
-                Toast.makeText(
-                    this,
-                    if (tabletAudioCompatibility)
-                        "Compatibilidade de áudio ativada. Reabrindo a saída..."
-                    else
-                        "Modo de menor latência ativado. Reabrindo a saída...",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
             .show()
     }
 
