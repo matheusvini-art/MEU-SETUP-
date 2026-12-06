@@ -3069,7 +3069,7 @@ class MainActivity : Activity() {
     private fun diagnosticReport(): String {
         val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
         val outputs = try {
-            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString("\\n") {
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString("\n") {
                 "• ${it.productName} · tipo ${it.type} · ID ${it.id}"
             }.ifBlank { "Nenhuma saída listada pelo Android" }
         } catch (error: Exception) {
@@ -3090,14 +3090,14 @@ class MainActivity : Activity() {
             "Áudio: ${runCatching { NativeSynth.info() }.getOrElse { "indisponível: ${it.message}" }}",
             "Saída solicitada ID: $selectedOutputDeviceId",
             "Saída ativa AAudio ID: ${runCatching { NativeSynth.activeOutputDeviceId() }.getOrDefault(-1)}",
-            "Saídas Android:\\n$outputs",
+            "Saídas Android:\n$outputs",
             "AudioTrack: estado=${track?.state ?: "não criado"} · playState=${track?.playState ?: "não criado"} · worker ativo=${tabletTrackThread?.isAlive == true}",
             "Foco de áudio: escala $audioFocusScale",
             "MIDI: $midiConnectionDetails",
             "Memória: $usedMb MB usados / $maxMb MB máximo",
             "Recuperações AudioTrack: $audioTrackRecoveryAttempts",
             "Último diagnóstico: $lastAudioDiagnostics"
-        ).joinToString("\\n")
+        ).joinToString("\n")
     }
 
     private fun showDiagnosticsDialog() {
