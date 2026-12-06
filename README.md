@@ -4,7 +4,7 @@ Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multit
 
 ## O que esta versão entrega
 
-- Síntese local por FluidSynth/AAudio, com SoundFonts integrados.
+- Síntese local por FluidSynth com seleção automática entre AAudio e AudioTrack, com SoundFonts integrados.
 - Teclado MIDI USB e teclado virtual multitoque.
 - Perfis independentes para **Igreja · Ao vivo** e **Casa · Estudo**.
 - Biblioteca **Meus Timbres** por perfil: salvar, carregar, renomear e excluir combinações de instrumento, volume e efeitos.
@@ -25,11 +25,11 @@ Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multit
 
 ## Compatibilidade de áudio
 
-O mecanismo usa AAudio, disponível a partir do Android 8.0 (API 26). A abertura do fluxo tenta formatos PCM Float e PCM 16-bit, modos compartilhado e exclusivo e, quando necessário, um modo de desempenho alternativo. A rota automática deixa o Android escolher o destino ativo; a seleção manual depende dos dispositivos que o próprio Android expõe ao aplicativo.
+A arquitetura não presume que tablet e celular precisem de motores diferentes. Em qualquer formato de aparelho, o aplicativo tenta primeiro AAudio (PCM Float/PCM 16-bit, compartilhado/exclusivo e alternativas de desempenho). Após iniciar, verifica se os callbacks estão realmente processando áudio. Se a abertura falhar ou os callbacks não começarem, encerra a tentativa e reinicializa o mesmo FluidSynth usando AudioTrack PCM16 pelo mixer de mídia do Android. Assim a escolha é feita pela capacidade observada do dispositivo, não pelo tamanho da tela. A rota automática deixa o Android escolher o destino ativo; a seleção manual depende dos dispositivos que o próprio Android expõe ao aplicativo.
 
 O funcionamento de USB-C, adaptadores P2/DAC, interfaces, Bluetooth e saídas do teclado depende do hardware, do firmware, do driver e da versão do Android. Nenhum aplicativo consegue garantir todos os acessórios em todos os aparelhos sem validação física de cada combinação. Para uso ao vivo, teste o conjunto real de telefone/tablet, controlador, adaptador e fone antes de uma apresentação.
 
-O modo SHARED costuma integrar melhor o áudio ao mixer do Android, mas pode acrescentar latência. O modo EXCLUSIVE pode reduzir a latência em dispositivos que implementam corretamente AAudio; por isso o aplicativo mantém tentativas alternativas e uma opção de compatibilidade.
+Quando AAudio funciona, é preferido para reduzir latência. AudioTrack é o fallback de compatibilidade, usando o mixer de mídia do Android. A escolha é automática e independe de celular/tablet.
 
 ## Dados e gravações
 

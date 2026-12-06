@@ -64,7 +64,7 @@ class MainActivity : Activity() {
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
-    private var useTabletAudioTrack = false
+    private var useAudioTrackBackend = false
     @Volatile private var tabletAudioTrack: AudioTrack? = null
     @Volatile private var tabletTrackRunning = false
     private var tabletTrackThread: Thread? = null
@@ -348,11 +348,9 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
-        val screenConfig = resources.configuration
-        val screenClass = screenConfig.screenLayout and
-            android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
-        useTabletAudioTrack = screenConfig.smallestScreenWidthDp >= 600 ||
-            screenClass >= android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
+        // A arquitetura de áudio não depende do tamanho da tela: todos os aparelhos
+        // tentam AAudio primeiro e usam AudioTrack somente se o stream não iniciar
+        // ou se o callback nativo não começar a processar áudio.
         // Comportamento original: o Android escolhe automaticamente a saída de mídia.
         // Com o SMK USB conectado, o sistema pode encaminhar o áudio para a saída AUDIO
         // do teclado; o alto-falante continua disponível no seletor.
@@ -370,15 +368,49 @@ class MainActivity : Activity() {
 
         Thread {
             var startupError: String? = null
-            val ok = try {
+            var ok = false
+            var outputOk = false
+            try {
                 val gm = copyAsset("GeneralUser-GS.sf2")
                 val kw = copyAsset("KawaiStereoGrand.sf3")
-                NativeSynth.start(gm, kw, if (useTabletAudioTrack) -2 else -1)
+
+                // Estratégia universal por capacidade real, não por categoria do aparelho:
+                // 1) tenta AAudio no celular, tablet ou Chromebook compatível;
+                // 2) confirma que o callback está realmente renderizando;
+                // 3) se falhar, reinicia o motor e usa AudioTrack pelo mixer Android.
+                val aaudioStarted = NativeSynth.start(gm, kw, -1)
+                var aaudioHealthy = false
+                if (aaudioStarted) {
+                    val callbacksBefore = audioCallbackCount()
+                    Thread.sleep(650)
+                    val callbacksAfter = audioCallbackCount()
+                    aaudioHealthy = callbacksAfter > callbacksBefore
+                }
+
+                if (aaudioHealthy) {
+                    ok = true
+                    outputOk = true
+                    useAudioTrackBackend = false
+                } else {
+                    // Descarta completamente a tentativa anterior antes do fallback.
+                    NativeSynth.stop()
+                    val trackEngineStarted = NativeSynth.start(gm, kw, -2)
+                    if (trackEngineStarted) {
+                        useAudioTrackBackend = true
+                        ok = true
+                        outputOk = startTabletAudioTrack()
+                    } else {
+                        startupError = if (aaudioStarted)
+                            "AAudio iniciou, mas não entregou callbacks; AudioTrack também não iniciou"
+                        else
+                            "AAudio e AudioTrack não conseguiram iniciar o sintetizador"
+                    }
+                }
             } catch (error: Exception) {
                 startupError = error.message ?: error.javaClass.simpleName
-                false
+                ok = false
+                outputOk = false
             }
-            val outputOk = ok && (!useTabletAudioTrack || startTabletAudioTrack())
             ui.post {
                 if (ok && outputOk) {
                     ready = true
@@ -403,10 +435,10 @@ class MainActivity : Activity() {
                         )
                     } else {
                         status(
-                            if (useTabletAudioTrack)
-                                "Áudio preparado · AudioTrack Android · rota automática"
+                            if (useAudioTrackBackend)
+                                "Áudio preparado · compatibilidade Android (AudioTrack)"
                             else
-                                "Áudio preparado · saída automática do Android",
+                                "Áudio preparado · baixa latência (AAudio)",
                             true
                         )
                     }
@@ -419,16 +451,10 @@ class MainActivity : Activity() {
                     }
                 } else {
                     status(
-                        if (ok && useTabletAudioTrack)
-                            "O Android não conseguiu iniciar a saída de áudio do tablet"
-                        else
-                            "Não foi possível iniciar o áudio · confira os arquivos e a saída",
+                        "Não foi possível iniciar a saída de áudio neste aparelho",
                         false
                     )
-                    info.text = if (ok && useTabletAudioTrack)
-                        "AudioTrack não inicializou · nenhum áudio foi enviado"
-                    else
-                        startupError ?: NativeSynth.info()
+                    info.text = startupError ?: NativeSynth.info()
                     Toast.makeText(
                         this,
                         "Falha ao carregar o mecanismo de áudio. Abra AJUDA para ver os passos.",
@@ -455,6 +481,17 @@ class MainActivity : Activity() {
             .build()
         audioFocusRequest = request
         audioManager?.requestAudioFocus(request)
+    }
+
+    private fun audioCallbackCount(): Long {
+        return try {
+            Regex("CB:(\\d+)")
+                .find(NativeSynth.info())
+                ?.groupValues?.getOrNull(1)
+                ?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
     }
 
     private fun startTabletAudioTrack(): Boolean {
