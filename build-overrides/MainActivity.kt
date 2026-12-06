@@ -203,6 +203,8 @@ class MainActivity : Activity() {
     private var recordingActive = false
     private var recordingUri: Uri? = null
     private var recordingPath: String? = null
+    private var lastWavUri: Uri? = null
+    private var pendingVideoUri: Uri? = null
 
     private data class OutputChoice(val deviceId: Int, val label: String)
     private data class DrumPad(val name: String, val note: Int, val color: Int)
@@ -294,6 +296,8 @@ class MainActivity : Activity() {
     )
 
     private val REQUEST_PAD_AUDIO = 4107
+    private val REQUEST_VIDEO_CAPTURE = 4110
+    private val REQUEST_SYNC_WAV = 4111
     private val MAX_PAD_AUDIO_SECONDS = 10
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -1569,6 +1573,17 @@ class MainActivity : Activity() {
         updateRecordButton()
         recordButton.setOnClickListener { toggleRecording() }
         sidebar.addView(recordButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
+            bottomMargin = dp(7)
+        })
+        val videoButton = tile("▣  VÍDEO + ÁUDIO DO KEYS", 11).apply {
+            background = gradientSurface(
+                Color.parseColor("#315B86"), Color.parseColor("#203D5C"),
+                Color.parseColor("#4B82B5"), 1, 12
+            )
+            elevation = dp(2).toFloat()
+            setOnClickListener { launchVideoCapture() }
+        }
+        sidebar.addView(videoButton, LinearLayout.LayoutParams(-1, dp(44)).apply {
             bottomMargin = dp(7)
         })
 
@@ -3417,6 +3432,8 @@ class MainActivity : Activity() {
         recordingActive = false
         val uri = recordingUri
         val path = recordingPath
+        if (uri != null) lastWavUri = uri
+        else if (path != null) lastWavUri = Uri.fromFile(File(path))
         recordingUri = null
         recordingPath = null
         if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -3616,13 +3633,85 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_PAD_AUDIO) return
-        val index = pendingPadPickerIndex
-        pendingPadPickerIndex = -1
-        val uri = data?.data
-        if (resultCode == RESULT_OK && index in 0..15 && uri != null) {
-            importPadAudio(index, uri)
+        if (requestCode == REQUEST_PAD_AUDIO) {
+            val index = pendingPadPickerIndex
+            pendingPadPickerIndex = -1
+            val uri = data?.data
+            if (resultCode == RESULT_OK && index in 0..15 && uri != null) importPadAudio(index, uri)
+            return
         }
+        if (requestCode == REQUEST_VIDEO_CAPTURE) {
+            val video = data?.data
+            if (resultCode != RESULT_OK || video == null) {
+                Toast.makeText(this, "Gravação de vídeo cancelada", Toast.LENGTH_SHORT).show()
+                return
+            }
+            pendingVideoUri = video
+            if (recordingActive) stopRecording(true)
+            val wav = lastWavUri
+            if (wav != null) combineCapturedVideo(video, wav) else requestWavForSync()
+            return
+        }
+        if (requestCode == REQUEST_SYNC_WAV) {
+            val wav = data?.data
+            val video = pendingVideoUri
+            if (resultCode == RESULT_OK && wav != null && video != null) {
+                try { contentResolver.takePersistableUriPermission(wav, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                combineCapturedVideo(video, wav)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchVideoCapture() {
+        if (recordingActive) {
+            Toast.makeText(this, "Grave o vídeo agora. Ao voltar, o WAV digital do sintetizador será finalizado e sincronizado.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Para captar o som digital, inicie GRAVAR WAV antes de abrir a câmera.", Toast.LENGTH_LONG).show()
+        }
+        val intent = Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE).apply {
+            putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
+        }
+        try { startActivityForResult(intent, REQUEST_VIDEO_CAPTURE) }
+        catch (_: Exception) { Toast.makeText(this, "Nenhum aplicativo de câmera compatível foi encontrado", Toast.LENGTH_LONG).show() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestWavForSync() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/wav"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try { startActivityForResult(intent, REQUEST_SYNC_WAV) }
+        catch (_: Exception) { Toast.makeText(this, "Não foi possível localizar o WAV", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun combineCapturedVideo(video: Uri, wav: Uri) {
+        status("Sincronizando vídeo com o áudio digital...", true)
+        Toast.makeText(this, "Preparando vídeo com o áudio do sintetizador", Toast.LENGTH_LONG).show()
+        Thread {
+            try {
+                val output = VideoAudioMuxer.combine(this, video, wav)
+                runOnUiThread {
+                    pendingVideoUri = null
+                    lastWavUri = null
+                    status("Vídeo final salvo em Filmes/KeysWorship", true)
+                    Toast.makeText(this, "Vídeo sincronizado e salvo em Filmes/KeysWorship", Toast.LENGTH_LONG).show()
+                    val view = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(output, "video/mp4")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try { startActivity(view) } catch (_: Exception) {}
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status("Falha ao sincronizar vídeo", false)
+                    Toast.makeText(this, "Não foi possível sincronizar: ${e.message ?: "formato incompatível"}", Toast.LENGTH_LONG).show()
+                    requestWavForSync()
+                }
+            }
+        }.start()
     }
 
     private fun renameDrumPad(index: Int) {
