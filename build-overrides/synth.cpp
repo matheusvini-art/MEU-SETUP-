@@ -1121,8 +1121,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
         for (CustomPadSample* sample : g_ownedCustomPadSamples) delete sample;
         g_ownedCustomPadSamples.clear();
     }
-    g_head.store(0, std::memory_order_release);
-    g_tail.store(0, std::memory_order_release);
+    resetEventQueue();
 }
 
 } // extern "C"
