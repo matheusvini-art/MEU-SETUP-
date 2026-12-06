@@ -1258,7 +1258,7 @@ class MainActivity : Activity() {
         val rowHeight = when {
             presetLibrary -> 78
             drumMode -> if (compactLayout) 64 else 72
-            compactLayout -> 64
+            compactLayout -> 72
             else -> 76
         }
 
@@ -1398,7 +1398,7 @@ class MainActivity : Activity() {
             pitchValueLabel?.text = "CENTRO"
             modValueLabel?.text = "0%"
         }
-        drumPresetLibraryVisible = drums
+        drumPresetLibraryVisible = false
         drumEditMode = false
         if (ready) {
             NativeSynth.panic()
@@ -1444,7 +1444,10 @@ class MainActivity : Activity() {
             updateDrumLibraryHeader()
             renderGrid()
         }
-        if (profileChanged) refreshProfileEffectsUi()
+        if (profileChanged) {
+            refreshProfileEffectsUi()
+            updatePadMeter()
+        }
     }
     private fun sendTouchPitchBend(value14: Int) {
         if (!ready) return
@@ -1641,6 +1644,7 @@ class MainActivity : Activity() {
         updateDelayMeter()
         reverbSwitchControl?.let { if (it.isChecked != reverbEnabled) it.isChecked = reverbEnabled }
         delaySwitchControl?.let { if (it.isChecked != delayEnabled) it.isChecked = delayEnabled }
+        padLayerSwitch?.let { if (it.isChecked != padEnabled) it.isChecked = padEnabled }
         updateQuickEffectButtons()
     }
 
@@ -2594,7 +2598,7 @@ class MainActivity : Activity() {
                     .apply()
                 previous?.let { if (it.path != resultFile.absolutePath) File(it.path).delete() }
                 customPadLabels.remove(index)
-                padPreferences.edit().remove("pad_${index}_label").apply()
+                targetPreferences.edit().remove("pad_${index}_label").apply()
                 renderGrid()
                 Toast.makeText(this, "Som carregado no pad ${index + 1}", Toast.LENGTH_SHORT).show()
             }
