@@ -90,6 +90,8 @@ class MainActivity : Activity() {
     private lateinit var editPadsButton: TextView
     private var liveRouteText: TextView? = null
     private var liveHealthText: TextView? = null
+    private var liveReverbButton: TextView? = null
+    private var liveDelayButton: TextView? = null
     private var livePerformanceDialog: AlertDialog? = null
     private var livePerformanceLocked = false
     private var lastAudioDiagnostics = "Aguardando diagnóstico de áudio..."
@@ -693,19 +695,17 @@ class MainActivity : Activity() {
             Color.parseColor("#7054C8")
         ) {
             setReverbEnabled(!reverbEnabled)
-            itUpdateLiveEffectButtons()
+            updateLiveEffectButtons()
         }
         val delayButton = liveButton(
             if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO",
             Color.parseColor("#315F91")
         ) {
             setDelayEnabled(!delayEnabled)
-            itUpdateLiveEffectButtons()
+            updateLiveEffectButtons()
         }
-        fun refreshEffectButtons() {
-            reverbButton.text = if (reverbEnabled) "REVERB · LIGADO" else "REVERB · DESLIGADO"
-            delayButton.text = if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO"
-        }
+        liveReverbButton = reverbButton
+        liveDelayButton = delayButton
         effectRow.addView(reverbButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
             rightMargin = dp(5)
         })
@@ -793,6 +793,8 @@ class MainActivity : Activity() {
             livePerformanceDialog = null
             liveRouteText = null
             liveHealthText = null
+            liveReverbButton = null
+            liveDelayButton = null
         }
         livePerformanceDialog = dialog
         dialog.setOnShowListener {
@@ -803,30 +805,15 @@ class MainActivity : Activity() {
             dialog.window?.setBackgroundDrawable(rounded(Color.parseColor("#0B121C"), r = 0))
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        refreshEffectButtons()
+        updateLiveEffectButtons()
         applyLockState()
         updateLivePerformanceInfo()
         dialog.show()
     }
 
-    private fun itUpdateLiveEffectButtons() {
-        // A tela LIVE usa os estados globais dos efeitos e atualiza seus botões ao tocar.
-        val buttons = livePerformanceDialog?.window?.decorView
-        if (buttons != null) {
-            val all = ArrayList<View>()
-            buttons.findViewsWithText(all, "REVERB · LIGADO", View.FIND_VIEWS_WITH_TEXT)
-            buttons.findViewsWithText(all, "REVERB · DESLIGADO", View.FIND_VIEWS_WITH_TEXT)
-            buttons.findViewsWithText(all, "DELAY · LIGADO", View.FIND_VIEWS_WITH_TEXT)
-            buttons.findViewsWithText(all, "DELAY · DESLIGADO", View.FIND_VIEWS_WITH_TEXT)
-            all.filterIsInstance<TextView>().forEach { view ->
-                when {
-                    view.text.toString().startsWith("REVERB") ->
-                        view.text = if (reverbEnabled) "REVERB · LIGADO" else "REVERB · DESLIGADO"
-                    view.text.toString().startsWith("DELAY") ->
-                        view.text = if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO"
-                }
-            }
-        }
+    private fun updateLiveEffectButtons() {
+        liveReverbButton?.text = if (reverbEnabled) "REVERB · LIGADO" else "REVERB · DESLIGADO"
+        liveDelayButton?.text = if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO"
         updateQuickEffectButtons()
     }
 
