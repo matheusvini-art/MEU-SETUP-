@@ -641,33 +641,37 @@ static bool openStream() {
     g_routeFailed.store(false, std::memory_order_release);
 
     if (preferredDevice > 0) {
-        // Rota USB explícita: nunca aceitar a saída padrão como substituta.
+        // Primeiro tenta a saída escolhida. Se o aparelho/firmware não aceitar
+        // o ID explícito, volta para a política de mídia do Android (rota automática).
         if (!openStreamForDevice(preferredDevice)) {
-            LOGE("Não foi possível abrir a saída de áudio solicitada: dispositivo=%d", preferredDevice);
-            g_activeDeviceId.store(0, std::memory_order_release);
-            g_routeFailed.store(true, std::memory_order_release);
-            return false;
+            LOGE("Saída solicitada indisponível (%d); tentando rota automática do Android", preferredDevice);
+            if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) {
+                g_activeDeviceId.store(0, std::memory_order_release);
+                g_routeFailed.store(true, std::memory_order_release);
+                return false;
+            }
+            g_outputMuted.store(false, std::memory_order_release);
+            return true;
         }
 
         const int32_t activeDevice = g_activeDeviceId.load(std::memory_order_acquire);
+        // Alguns aparelhos abrem a rota de mídia do sistema mesmo após receber
+        // um ID explícito diferente. Mantém o stream audível e registra os dois IDs,
+        // em vez de encerrar todo o áudio por uma diferença de identificação.
         if (activeDevice != preferredDevice) {
-            LOGE("Rota USB não confirmada. Pedido=%d ativo=%d. Fechando rota incorreta.",
+            LOGE("Android abriu rota diferente da solicitada. Pedido=%d ativo=%d; mantendo stream.",
                  preferredDevice, activeDevice);
-            closeStream();
-            g_activeDeviceId.store(0, std::memory_order_release);
-            g_routeFailed.store(true, std::memory_order_release);
-            return false;
         }
-
         g_outputMuted.store(false, std::memory_order_release);
         return true;
     }
 
+    // Rota automática: o Android escolhe USB/SMK, fone ou alto-falante
+    // conforme a política de saída de mídia do aparelho.
     if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) {
         g_activeDeviceId.store(0, std::memory_order_release);
         return false;
     }
-    // -1 e 0 usam a rota padrão do Android (alto-falante, fone ou rota do sistema).
     g_outputMuted.store(false, std::memory_order_release);
     return true;
 }
@@ -836,16 +840,18 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
 
     if (!g_syn) return JNI_FALSE;
 
-    const bool routeAlreadyActive = g_stream &&
-        (requestedDevice <= 0 || g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice);
-    if (previous == requestedDevice && routeAlreadyActive) return JNI_TRUE;
+    // Para a rota automática, sempre reabre o stream quando o Android avisa
+    // que um dispositivo foi conectado/removido, para a política de mídia se atualizar.
+    const bool requestedRouteAlreadyActive = requestedDevice > 0 && g_stream &&
+        g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice;
+    if (previous == requestedDevice && requestedRouteAlreadyActive) return JNI_TRUE;
 
     g_outputMuted.store(true, std::memory_order_release);
     if (g_stream) closeStream();
 
     LOG("Abrindo rota de áudio: dispositivo anterior=%d solicitado=%d", previous, requestedDevice);
     if (!openStream()) {
-        LOGE("Rota solicitada não foi aberta; nenhum áudio será enviado para outra saída.");
+        LOGE("Não foi possível abrir a rota solicitada nem a rota automática do Android.");
         return JNI_FALSE;
     }
 
