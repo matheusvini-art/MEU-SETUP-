@@ -56,6 +56,11 @@ static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
 static std::atomic<bool> g_outputMuted{true};
+static std::atomic<int32_t> g_testToneFrames{0};
+static std::atomic<int32_t> g_testToneTotalFrames{0};
+static float g_testTonePhase = 0.0f; // acessado somente pelo callback AAudio
+static std::atomic<uint64_t> g_audioCallbackCount{0};
+static std::atomic<int32_t> g_audioPeakPercent{0};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
 static std::atomic<int> g_bursts{2};
 static std::mutex g_mx;
@@ -335,6 +340,44 @@ static void processEffects(float* samples, int32_t frames) {
     }
 }
 
+static void renderTestTone(float* samples, int32_t frames) {
+    if (!samples || frames <= 0) return;
+    int remaining = g_testToneFrames.load(std::memory_order_acquire);
+    if (remaining <= 0) return;
+
+    const int32_t total = std::max(1, g_testToneTotalFrames.load(std::memory_order_acquire));
+    const int32_t count = std::min<int32_t>(frames, remaining);
+    const float rate = static_cast<float>(g_rate > 0 ? g_rate : 48000);
+    const float phaseStep = 6.28318530718f * 660.0f / rate;
+    for (int32_t frame = 0; frame < count; ++frame) {
+        const float elapsed = static_cast<float>(total - remaining + frame) / total;
+        const float left = static_cast<float>(remaining - frame) / total;
+        const float envelope = std::min(1.0f, std::min(elapsed / 0.025f, left / 0.08f));
+        const float value = 0.22f * std::max(0.0f, envelope) * sinf(g_testTonePhase);
+        samples[frame * 2] += value;
+        samples[frame * 2 + 1] += value;
+        g_testTonePhase += phaseStep;
+        if (g_testTonePhase >= 6.28318530718f) g_testTonePhase -= 6.28318530718f;
+    }
+    g_testToneFrames.store(std::max(0, remaining - count), std::memory_order_release);
+}
+
+static int32_t measurePeakPercent(const float* samples, int32_t frames) {
+    if (!samples || frames <= 0) return 0;
+    float peak = 0.0f;
+    for (int32_t i = 0; i < frames * 2; ++i)
+        peak = std::max(peak, std::fabs(samples[i]));
+    return static_cast<int32_t>(std::min(100.0f, peak * 100.0f));
+}
+
+static int32_t measurePeakPercent(const int16_t* samples, int32_t frames) {
+    if (!samples || frames <= 0) return 0;
+    int32_t peak = 0;
+    for (int32_t i = 0; i < frames * 2; ++i)
+        peak = std::max(peak, std::abs(static_cast<int32_t>(samples[i])));
+    return static_cast<int32_t>(std::min(100.0, peak * (100.0 / 32767.0)));
+}
+
 static void drainEvents() {
     uint32_t h = g_head.load(std::memory_order_relaxed);
     const uint32_t t = g_tail.load(std::memory_order_acquire);
@@ -462,12 +505,15 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
         if (rc == 0) {
             processCustomPads(static_cast<float*>(audio), frames);
             processEffects(static_cast<float*>(audio), frames);
+            renderTestTone(static_cast<float*>(audio), frames);
             recordFloatSamples(static_cast<const float*>(audio), frames);
         }
         else memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
         if (g_outputMuted.load(std::memory_order_acquire)) {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
         }
+        g_audioPeakPercent.store(measurePeakPercent(static_cast<const float*>(audio), frames),
+                                 std::memory_order_release);
     } else if (g_format == AAUDIO_FORMAT_PCM_I16) {
         auto* out = static_cast<int16_t*>(audio);
         const int capacity = static_cast<int>(g_floatBuffer.size() / 2);
@@ -486,6 +532,7 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
             } else {
                 processCustomPads(g_floatBuffer.data(), count);
                 processEffects(g_floatBuffer.data(), count);
+                renderTestTone(g_floatBuffer.data(), count);
                 recordFloatSamples(g_floatBuffer.data(), count);
                 for (int i = 0; i < count * 2; ++i) {
                     const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
@@ -497,9 +544,12 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
         if (g_outputMuted.load(std::memory_order_acquire)) {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
         }
+        g_audioPeakPercent.store(measurePeakPercent(static_cast<const int16_t*>(audio), frames),
+                                 std::memory_order_release);
     } else {
         memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
     }
+    g_audioCallbackCount.fetch_add(1, std::memory_order_relaxed);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -658,6 +708,22 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     return JNI_TRUE;
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeTestTone(
+        JNIEnv*, jobject) {
+    if (!g_syn || !g_stream) {
+        LOGE("Teste de áudio solicitado sem sintetizador/stream ativo");
+        return;
+    }
+    if (g_outputMuted.load(std::memory_order_acquire)) {
+        LOGE("Teste de áudio solicitado, mas a rota está marcada como MUDO");
+        return;
+    }
+    const int32_t duration = std::max<int32_t>(1, (g_rate > 0 ? g_rate : 48000) * 3 / 4);
+    g_testToneTotalFrames.store(duration, std::memory_order_release);
+    g_testToneFrames.store(duration, std::memory_order_release);
+    LOG("Tom de teste independente disparado: 660 Hz por 750 ms");
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
         JNIEnv*, jobject, jint type, jint channel, jint a, jint b) {
     if (g_syn) push(Ev{type, channel, a, b});
@@ -809,11 +875,12 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
         const char* format = g_format == AAUDIO_FORMAT_PCM_FLOAT ? "FLOAT" :
                              (g_format == AAUDIO_FORMAT_PCM_I16 ? "PCM16" : "OUTRO");
         const char* route = g_outputMuted.load(std::memory_order_acquire) ? "MUDO" : "SAÍDA";
-        const char* rec = g_recActive.load(std::memory_order_acquire) ? " · REC" : "";
+        const char* rec = g_recActive.load(std::memory_order_acquire) ? " REC" : "";
         snprintf(buffer, sizeof(buffer),
-                 "%d Hz · %s · %s %d/%d · buffer %.1f ms · falhas %d · GM %s · Kawai %s%s",
+                 "%dHz %s %s %d/%d · cb:%llu pico:%d%% · SF:%s/%s%s",
                  g_rate, format, route, g_activeDeviceId.load(), g_outputDeviceId.load(),
-                 1000.0 * size / g_rate, xruns < 0 ? 0 : xruns,
+                 static_cast<unsigned long long>(g_audioCallbackCount.load(std::memory_order_acquire)),
+                 g_audioPeakPercent.load(std::memory_order_acquire),
                  g_sf[0] >= 0 ? "OK" : "ERRO", g_sf[1] >= 0 ? "OK" : "ERRO", rec);
     }
     return env->NewStringUTF(buffer);
@@ -827,6 +894,9 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     if (g_set) { delete_fluid_settings(g_set); g_set = nullptr; }
     g_sf[0] = g_sf[1] = -1;
     g_activeDeviceId = 0;
+    g_testToneFrames.store(0, std::memory_order_release);
+    g_testToneTotalFrames.store(0, std::memory_order_release);
+    g_audioPeakPercent.store(0, std::memory_order_release);
     g_floatBuffer.clear();
     g_delayL.clear();
     g_delayR.clear();
