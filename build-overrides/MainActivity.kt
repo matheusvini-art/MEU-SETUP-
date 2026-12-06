@@ -183,6 +183,12 @@ class MainActivity : Activity() {
         Thread(task, "KW-AudioMonitor").apply { isDaemon = true }
     }
     private val diagnosticsBusy = AtomicBoolean(false)
+    private val audioTrackRecoveryBusy = AtomicBoolean(false)
+    private val audioTrackStalledPolls = AtomicInteger(0)
+    @Volatile private var lastAudioTrackCallbackCount = 0L
+    @Volatile private var lastAudioTrackRecoveryAt = 0L
+    @Volatile private var audioTrackRecoveryAttempts = 0
+    @Volatile private var audioFocusScale = 1.0f
     @Volatile private var activityDestroyed = false
     private var testToken = 0
     private var recordingActive = false
@@ -476,11 +482,30 @@ class MainActivity : Activity() {
             .setAudioAttributes(attributes)
             .setAcceptsDelayedFocusGain(false)
             .setOnAudioFocusChangeListener { change ->
-                // Não dispara pânico quando o Android troca a rota de áudio.
+                when (change) {
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        audioFocusScale = 1.0f
+                        if (ready) NativeSynth.gain(masterLevel)
+                        if (!activityDestroyed) status("Foco de áudio recuperado", true)
+                    }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        audioFocusScale = 0.20f
+                        if (ready) NativeSynth.gain(masterLevel * audioFocusScale)
+                    }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                    AudioManager.AUDIOFOCUS_LOSS -> {
+                        audioFocusScale = 0.0f
+                        if (ready) NativeSynth.gain(0f)
+                        if (!activityDestroyed) status("Áudio pausado temporariamente por outro aplicativo", false)
+                    }
+                }
             }
             .build()
         audioFocusRequest = request
-        audioManager?.requestAudioFocus(request)
+        val result = audioManager?.requestAudioFocus(request)
+        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            status("O Android não concedeu foco de áudio; verifique outros aplicativos", false)
+        }
     }
 
     private fun audioCallbackCount(): Long {
@@ -1673,6 +1698,7 @@ class MainActivity : Activity() {
             setDelayEnabled(!delayEnabled)
         }
         addShortcut("SAÍDA", Color.parseColor("#246D70")) { showOutputPicker() }
+        addShortcut("DIAGNÓSTICO", Color.parseColor("#8A5A32")) { showDiagnosticsDialog() }
         addShortcut("AJUDA", Color.parseColor("#536579")) { showHelpDialog(false) }
         updateQuickEffectButtons()
         mainPanel.addView(actionShortcutsScroll, LinearLayout.LayoutParams(-1, dp(46)).apply {
@@ -2106,7 +2132,7 @@ class MainActivity : Activity() {
 
     private fun setMasterLevel(level: Float) {
         masterLevel = level.coerceIn(0f, 1.5f)
-        if (ready) NativeSynth.gain(masterLevel)
+        if (ready) NativeSynth.gain(masterLevel * audioFocusScale)
         val progress = (masterLevel / 1.5f * 100f).toInt()
         ui.post {
             masterVolumeSeek?.let { if (it.progress != progress) it.progress = progress }
@@ -3038,6 +3064,110 @@ class MainActivity : Activity() {
         status("Timbre personalizado carregado · ${preset.name}", true)
     }
 
+    private fun diagnosticReport(): String {
+        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+        val outputs = try {
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString("\\n") {
+                "• ${it.productName} · tipo ${it.type} · ID ${it.id}"
+            }.ifBlank { "Nenhuma saída listada pelo Android" }
+        } catch (error: Exception) {
+            "Falha ao consultar saídas: ${error.message}"
+        }
+        val runtime = Runtime.getRuntime()
+        val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
+        val maxMb = runtime.maxMemory() / (1024L * 1024L)
+        val track = tabletAudioTrack
+        return listOf(
+            "KEYS WORSHIP · RELATÓRIO DE DIAGNÓSTICO",
+            "Data: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}",
+            "Aparelho: ${Build.MANUFACTURER} ${Build.MODEL}",
+            "Android API: ${Build.VERSION.SDK_INT}",
+            "Perfil: ${if (liveProfile) "Igreja · Ao Vivo" else "Casa · Estudo"}",
+            "Motor: ${if (useAudioTrackBackend) "AudioTrack" else "AAudio"}",
+            "Motor pronto: $ready",
+            "Áudio: ${runCatching { NativeSynth.info() }.getOrElse { "indisponível: ${it.message}" }}",
+            "Saída solicitada ID: $selectedOutputDeviceId",
+            "Saída ativa AAudio ID: ${runCatching { NativeSynth.activeOutputDeviceId() }.getOrDefault(-1)}",
+            "Saídas Android:\\n$outputs",
+            "AudioTrack: estado=${track?.state ?: "não criado"} · playState=${track?.playState ?: "não criado"} · worker ativo=${tabletTrackThread?.isAlive == true}",
+            "Foco de áudio: escala $audioFocusScale",
+            "MIDI: $midiConnectionDetails",
+            "Memória: $usedMb MB usados / $maxMb MB máximo",
+            "Recuperações AudioTrack: $audioTrackRecoveryAttempts",
+            "Último diagnóstico: $lastAudioDiagnostics"
+        ).joinToString("\\n")
+    }
+
+    private fun showDiagnosticsDialog() {
+        val report = diagnosticReport()
+        val body = label(report, 11, Color.WHITE, false).apply {
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setTextIsSelectable(true)
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            addView(body)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("CENTRAL DE DIAGNÓSTICO")
+            .setView(scroll)
+            .setPositiveButton("COPIAR RELATÓRIO") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Keys Worship diagnóstico", diagnosticReport()))
+                Toast.makeText(this, "Relatório copiado. Você pode enviá-lo para análise.", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("ATUALIZAR") { _, _ -> showDiagnosticsDialog() }
+            .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    private fun recoverAudioTrackIfNeeded(snapshot: String) {
+        if (!ready || !useAudioTrackBackend || activityDestroyed) return
+        val track = tabletAudioTrack
+        val workerAlive = tabletTrackThread?.isAlive == true
+        val callbacks = Regex("CB:(\\\\d+)")
+            .find(snapshot)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        val callbackAdvanced = callbacks > lastAudioTrackCallbackCount
+        lastAudioTrackCallbackCount = callbacks
+        val trackReady = track?.state == AudioTrack.STATE_INITIALIZED &&
+            track.playState == AudioTrack.PLAYSTATE_PLAYING && workerAlive
+        if (trackReady && callbackAdvanced) {
+            audioTrackStalledPolls.set(0)
+            audioTrackRecoveryAttempts = 0
+            return
+        }
+        val stalled = audioTrackStalledPolls.incrementAndGet()
+        if (stalled < 2 || audioTrackRecoveryAttempts >= 3) return
+        if (!audioTrackRecoveryBusy.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis()
+        if (now - lastAudioTrackRecoveryAt < 5000L) {
+            audioTrackRecoveryBusy.set(false)
+            return
+        }
+        lastAudioTrackRecoveryAt = now
+        audioTrackRecoveryAttempts++
+        try {
+            stopTabletAudioTrack()
+            val recovered = startTabletAudioTrack()
+            if (recovered) {
+                audioTrackStalledPolls.set(0)
+                ui.post {
+                    if (!activityDestroyed) status("Saída AudioTrack recuperada automaticamente", true)
+                }
+            } else {
+                ui.post {
+                    if (!activityDestroyed) status("Falha ao recuperar áudio. Abra DIAGNÓSTICO e copie o relatório.", false)
+                }
+            }
+        } catch (error: Exception) {
+            ui.post {
+                if (!activityDestroyed) status("Erro na recuperação do áudio: ${error.message}", false)
+            }
+        } finally {
+            audioTrackRecoveryBusy.set(false)
+        }
+    }
+
     private fun showHelpDialog(firstRun: Boolean) {
         val helpText = """
             1. CONECTAR E TOCAR
@@ -3226,7 +3356,9 @@ class MainActivity : Activity() {
             status("Áudio ainda não está pronto", false)
             return
         }
-        // Tom senoidal independente do SoundFont: confirma se o fluxo AAudio
+        // Recupera o foco caso outro aplicativo tenha assumido o áudio.
+        audioFocusRequest?.let { audioManager?.requestAudioFocus(it) }
+        // Tom senoidal independente do SoundFont: confirma se o fluxo ativo
         // está realmente entregando amostras à saída do Android.
         NativeSynth.testTone()
         val channel = if (drumMode) 9 else 0
@@ -3782,6 +3914,7 @@ class MainActivity : Activity() {
                     } catch (_: Exception) {
                         "Falha ao consultar o motor de áudio"
                     }
+                    recoverAudioTrackIfNeeded(snapshot)
                     ui.post {
                         diagnosticsBusy.set(false)
                         if (!activityDestroyed && ready) {
