@@ -486,7 +486,7 @@ class MainActivity : Activity() {
                     AudioManager.AUDIOFOCUS_GAIN -> {
                         audioFocusScale = 1.0f
                         if (ready) NativeSynth.gain(masterLevel)
-                        if (!activityDestroyed) status("Foco de áudio recuperado", true)
+                        if (::status.isInitialized && !activityDestroyed) status("Foco de áudio recuperado", true)
                     }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                         audioFocusScale = 0.20f
@@ -496,7 +496,7 @@ class MainActivity : Activity() {
                     AudioManager.AUDIOFOCUS_LOSS -> {
                         audioFocusScale = 0.0f
                         if (ready) NativeSynth.gain(0f)
-                        if (!activityDestroyed) status("Áudio pausado temporariamente por outro aplicativo", false)
+                        if (::status.isInitialized && !activityDestroyed) status("Áudio pausado temporariamente por outro aplicativo", false)
                     }
                 }
             }
