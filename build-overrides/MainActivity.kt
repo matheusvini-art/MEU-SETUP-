@@ -424,7 +424,7 @@ class MainActivity : Activity() {
                     if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
                     if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
                     else applyActiveTone()
-                    NativeSynth.gain(masterLevel)
+                    NativeSynth.gain(masterLevel * audioFocusScale)
                     NativeSynth.setDrumVolume(drumLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
@@ -504,7 +504,9 @@ class MainActivity : Activity() {
         audioFocusRequest = request
         val result = audioManager?.requestAudioFocus(request)
         if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            status("O Android não concedeu foco de áudio; verifique outros aplicativos", false)
+            audioFocusScale = 0.0f
+        } else {
+            audioFocusScale = 1.0f
         }
     }
 
@@ -3116,7 +3118,6 @@ class MainActivity : Activity() {
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Keys Worship diagnóstico", diagnosticReport()))
                 Toast.makeText(this, "Relatório copiado. Você pode enviá-lo para análise.", Toast.LENGTH_LONG).show()
             }
-            .setNeutralButton("ATUALIZAR") { _, _ -> showDiagnosticsDialog() }
             .setNegativeButton("FECHAR", null)
             .show()
     }
