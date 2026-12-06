@@ -62,6 +62,8 @@ static std::atomic<int32_t> g_testToneTotalFrames{0};
 static float g_testTonePhase = 0.0f; // acessado somente pelo callback AAudio
 static std::atomic<uint64_t> g_audioCallbackCount{0};
 static std::atomic<int32_t> g_audioPeakPercent{0};
+// Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
+static std::atomic<float> g_masterGain{0.55f};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
 static std::atomic<int> g_bursts{2};
 static std::mutex g_mx;
@@ -145,6 +147,11 @@ static void apply(const Ev& e) {
         case EV_BEND:
             fluid_synth_pitch_bend(g_syn, e.ch, e.a);
             break;
+        case EV_GAIN: {
+            const float gain = std::max(0.0f, std::min(1.5f, e.a / 1000.0f));
+            g_masterGain.store(gain, std::memory_order_release);
+            break;
+        }
         case EV_PROG: {
             // Se o SoundFont solicitado não carregou, usa o outro que estiver disponível.
             int sfIndex = e.a;
@@ -511,6 +518,12 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
         }
         // O tom de diagnóstico não depende do retorno do FluidSynth.
         renderTestTone(static_cast<float*>(audio), frames);
+        // Ganho master no sinal completo: timbres, pads personalizados e efeitos.
+        const float masterGain = g_masterGain.load(std::memory_order_acquire);
+        auto* mixed = static_cast<float*>(audio);
+        for (int i = 0; i < frames * 2; ++i) {
+            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i] * masterGain));
+        }
         recordFloatSamples(static_cast<const float*>(audio), frames);
         if (g_outputMuted.load(std::memory_order_acquire)) {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
@@ -537,6 +550,11 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
             }
             // Mesmo com falha no renderizador de timbres, o teste de rota continua audível.
             renderTestTone(g_floatBuffer.data(), count);
+            // Aplica o mesmo ganho master ao bloco PCM16, antes de gravar e converter.
+            const float masterGain = g_masterGain.load(std::memory_order_acquire);
+            for (int i = 0; i < count * 2; ++i) {
+                g_floatBuffer[i] = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i] * masterGain));
+            }
             recordFloatSamples(g_floatBuffer.data(), count);
             for (int i = 0; i < count * 2; ++i) {
                 const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
@@ -697,7 +715,9 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     g_sf[1] = fluid_synth_sfload(g_syn, kawaiPath, 1);
     env->ReleaseStringUTFChars(gm, gmPath);
     env->ReleaseStringUTFChars(kawai, kawaiPath);
-    fluid_synth_set_gain(g_syn, 0.55f);
+    // O volume do FluidSynth fica em unidade; o master é aplicado na mixagem final.
+    g_masterGain.store(0.55f, std::memory_order_release);
+    fluid_synth_set_gain(g_syn, 1.0f);
     LOG("SoundFonts: GeneralUser=%d Kawai=%d; rate=%d format=%d burst=%d",
         g_sf[0], g_sf[1], g_rate, static_cast<int>(g_format), g_burst);
     if (g_sf[0] < 0 && g_sf[1] < 0) {
@@ -933,6 +953,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_testToneFrames.store(0, std::memory_order_release);
     g_testToneTotalFrames.store(0, std::memory_order_release);
     g_audioPeakPercent.store(0, std::memory_order_release);
+    g_masterGain.store(0.55f, std::memory_order_release);
     g_floatBuffer.clear();
     g_delayL.clear();
     g_delayR.clear();
