@@ -65,7 +65,7 @@ static std::atomic<int32_t> g_audioPeakPercent{0};
 // Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
 static std::atomic<float> g_masterGain{0.55f};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
-static std::atomic<int> g_bursts{2};
+static std::atomic<int> g_bursts{1};
 static std::mutex g_mx;
 // Alocado antes do início do áudio. O callback não aloca memória.
 static std::vector<float> g_floatBuffer;
@@ -629,7 +629,7 @@ static bool openStreamForDevice(int32_t deviceId) {
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(g_stream);
     const int32_t safeFrames = std::max<int32_t>(2048, capacity > 0 ? capacity : g_burst * 8);
     g_floatBuffer.resize(static_cast<size_t>(safeFrames) * 2);
-    AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(2, g_bursts.load()));
+    AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(1, g_bursts.load()));
     LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, destino pedido=%d, destino ativo=%d",
         g_rate, static_cast<int>(g_format), g_burst, capacity, deviceId, g_activeDeviceId.load());
     return true;
