@@ -47,10 +47,15 @@ static constexpr int GEN_VOLENVRELEASE = 38;
 static constexpr float KEY_RELEASE_BOOST = 1200.0f;
 struct Ev { int t, ch, a, b; };
 
-static constexpr uint32_t QN = 2048;
-static Ev g_q[QN];
-static std::atomic<uint32_t> g_head{0}, g_tail{0};
-static std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
+static constexpr size_t QN = 2048;
+static_assert((QN & (QN - 1)) == 0, "Event queue size must be a power of two");
+struct QueueCell {
+    std::atomic<size_t> sequence{0};
+    Ev data{};
+};
+static QueueCell g_q[QN];
+static std::atomic<size_t> g_enqueuePos{0}, g_dequeuePos{0};
+static std::atomic<uint64_t> g_eventDropped{0};
 
 static fluid_settings_t* g_set = nullptr;
 static fluid_synth_t* g_syn = nullptr;
@@ -69,7 +74,11 @@ static std::atomic<int32_t> g_audioPeakPercent{0};
 // Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
 static std::atomic<float> g_masterGain{0.55f};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
-static std::atomic<int> g_bursts{1};
+// 0 = AUTO (ajuste dinâmico); valores positivos representam múltiplos do burst AAudio.
+static std::atomic<int> g_bursts{0};
+static std::atomic<int> g_autoBufferBursts{1};
+static std::atomic<int> g_lastXRunCount{-1};
+static std::atomic<int> g_stableXRunPolls{0};
 static std::mutex g_mx;
 // Alocado antes do início do áudio. O callback não aloca memória.
 static std::vector<float> g_floatBuffer;
@@ -103,14 +112,58 @@ static std::atomic<bool> g_recActive{false};
 static std::mutex g_recControlMutex;
 static std::thread g_recWriter;
 
+static void resetEventQueue() {
+    for (size_t i = 0; i < QN; ++i)
+        g_q[i].sequence.store(i, std::memory_order_relaxed);
+    g_enqueuePos.store(0, std::memory_order_relaxed);
+    g_dequeuePos.store(0, std::memory_order_relaxed);
+    g_eventDropped.store(0, std::memory_order_relaxed);
+}
+
 static void push(Ev e) {
-    while (g_lock.test_and_set(std::memory_order_acquire)) {}
-    uint32_t t = g_tail.load(std::memory_order_relaxed);
-    if (t - g_head.load(std::memory_order_acquire) < QN) {
-        g_q[t % QN] = e;
-        g_tail.store(t + 1, std::memory_order_release);
+    size_t pos = g_enqueuePos.load(std::memory_order_relaxed);
+    QueueCell* cell = nullptr;
+    for (;;) {
+        cell = &g_q[pos & (QN - 1)];
+        const size_t sequence = cell->sequence.load(std::memory_order_acquire);
+        const std::intptr_t difference =
+            static_cast<std::intptr_t>(sequence) - static_cast<std::intptr_t>(pos);
+        if (difference == 0) {
+            if (g_enqueuePos.compare_exchange_weak(
+                    pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed))
+                break;
+        } else if (difference < 0) {
+            g_eventDropped.fetch_add(1, std::memory_order_relaxed);
+            return; // Nunca bloqueia uma thread de controle esperando a fila liberar.
+        } else {
+            pos = g_enqueuePos.load(std::memory_order_relaxed);
+        }
     }
-    g_lock.clear(std::memory_order_release);
+    cell->data = e;
+    cell->sequence.store(pos + 1, std::memory_order_release);
+}
+
+static bool popEvent(Ev& event) {
+    size_t pos = g_dequeuePos.load(std::memory_order_relaxed);
+    QueueCell* cell = nullptr;
+    for (;;) {
+        cell = &g_q[pos & (QN - 1)];
+        const size_t sequence = cell->sequence.load(std::memory_order_acquire);
+        const std::intptr_t difference =
+            static_cast<std::intptr_t>(sequence) - static_cast<std::intptr_t>(pos + 1);
+        if (difference == 0) {
+            if (g_dequeuePos.compare_exchange_weak(
+                    pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed))
+                break;
+        } else if (difference < 0) {
+            return false;
+        } else {
+            pos = g_dequeuePos.load(std::memory_order_relaxed);
+        }
+    }
+    event = cell->data;
+    cell->sequence.store(pos + QN, std::memory_order_release);
+    return true;
 }
 
 static void clearDelayBuffers() {
@@ -395,13 +448,8 @@ static int32_t measurePeakPercent(const int16_t* samples, int32_t frames) {
 }
 
 static void drainEvents() {
-    uint32_t h = g_head.load(std::memory_order_relaxed);
-    const uint32_t t = g_tail.load(std::memory_order_acquire);
-    while (h != t) {
-        apply(g_q[h % QN]);
-        ++h;
-    }
-    g_head.store(h, std::memory_order_release);
+    Ev event{};
+    while (popEvent(event)) apply(event);
 }
 
 static void recordFloatSamples(const float* samples, int32_t frames) {
@@ -582,6 +630,54 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
+static int32_t setBufferBursts(int bursts) {
+    if (!g_stream || g_burst <= 0) return 0;
+    const int requested = std::max(1, std::min(4, bursts));
+    return AAudioStream_setBufferSizeInFrames(g_stream, g_burst * requested);
+}
+
+static void resetAdaptiveBufferState() {
+    g_autoBufferBursts.store(1, std::memory_order_release);
+    g_stableXRunPolls.store(0, std::memory_order_release);
+    g_lastXRunCount.store(g_stream ? AAudioStream_getXRunCount(g_stream) : -1,
+                          std::memory_order_release);
+}
+
+static void adaptBufferFromXruns(int xruns) {
+    if (!g_stream || g_bursts.load(std::memory_order_acquire) != 0 || xruns < 0)
+        return;
+
+    const int previous = g_lastXRunCount.exchange(xruns, std::memory_order_acq_rel);
+    if (previous < 0) return;
+
+    int desired = g_autoBufferBursts.load(std::memory_order_acquire);
+    if (xruns > previous) {
+        const int next = std::min(4, desired + 1);
+        if (next != desired) {
+            const int32_t actual = setBufferBursts(next);
+            if (actual >= 0) {
+                g_autoBufferBursts.store(next, std::memory_order_release);
+                LOG("AUTO buffer: XRuns %d -> %d; burst=%d; buffer pedido=%d; aceito=%d",
+                    previous, xruns, g_burst, next, actual);
+            }
+        }
+        g_stableXRunPolls.store(0, std::memory_order_release);
+        return;
+    }
+
+    // Após 12 segundos sem novos XRuns, tenta reduzir um nível para recuperar latência.
+    const int stable = g_stableXRunPolls.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (stable >= 12 && desired > 1) {
+        const int next = desired - 1;
+        const int32_t actual = setBufferBursts(next);
+        if (actual >= 0) {
+            g_autoBufferBursts.store(next, std::memory_order_release);
+            LOG("AUTO buffer: período estável; reduzindo para %dx burst (aceito=%d)", next, actual);
+        }
+        g_stableXRunPolls.store(0, std::memory_order_release);
+    }
+}
+
 static void closeStream() {
     if (g_stream) {
         AAudioStream_requestStop(g_stream);
@@ -637,9 +733,15 @@ static bool openStreamForDevice(int32_t deviceId) {
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(g_stream);
     const int32_t safeFrames = std::max<int32_t>(2048, capacity > 0 ? capacity : g_burst * 8);
     g_floatBuffer.resize(static_cast<size_t>(safeFrames) * 2);
-    AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(1, g_bursts.load()));
-    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, destino pedido=%d, destino ativo=%d",
-        g_rate, static_cast<int>(g_format), g_burst, capacity, deviceId, g_activeDeviceId.load());
+    if (g_bursts.load(std::memory_order_acquire) == 0) resetAdaptiveBufferState();
+    const int requestedBursts = g_bursts.load(std::memory_order_acquire) == 0
+        ? g_autoBufferBursts.load(std::memory_order_acquire)
+        : g_bursts.load(std::memory_order_acquire);
+    const int32_t acceptedFrames = setBufferBursts(requestedBursts);
+    g_lastXRunCount.store(AAudioStream_getXRunCount(g_stream), std::memory_order_release);
+    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, buffer solicitado=%dx aceito=%d, destino pedido=%d, destino ativo=%d",
+        g_rate, static_cast<int>(g_format), g_burst, capacity, requestedBursts,
+        acceptedFrames, deviceId, g_activeDeviceId.load());
     return true;
 }
 
@@ -705,6 +807,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     std::lock_guard<std::mutex> lock(g_mx);
     g_outputDeviceId = outputDeviceId > 0 ? outputDeviceId : AAUDIO_UNSPECIFIED;
     if (g_syn && g_stream) return JNI_TRUE;
+    resetEventQueue();
     if (!openStream()) return JNI_FALSE;
 
     g_set = new_fluid_settings();
@@ -933,8 +1036,17 @@ JNIEXPORT jlong JNICALL Java_com_keysworship_NativeSynth_nativeStopRecording(
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*, jobject, jint n) {
-    g_bursts = n < 1 ? 1 : n;
-    if (g_stream) AAudioStream_setBufferSizeInFrames(g_stream, g_burst * std::max(1, g_bursts.load()));
+    const int mode = n <= 0 ? 0 : std::max(1, std::min(4, static_cast<int>(n)));
+    g_bursts.store(mode, std::memory_order_release);
+    if (mode == 0) {
+        resetAdaptiveBufferState();
+        setBufferBursts(1);
+    } else {
+        g_stableXRunPolls.store(0, std::memory_order_release);
+        g_lastXRunCount.store(g_stream ? AAudioStream_getXRunCount(g_stream) : -1,
+                              std::memory_order_release);
+        setBufferBursts(mode);
+    }
 }
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
@@ -944,18 +1056,26 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
                  g_outputDeviceId.load(std::memory_order_acquire));
     }
     if (g_stream && g_rate > 0) {
-        const int32_t size = AAudioStream_getBufferSizeInFrames(g_stream);
         const int32_t xruns = AAudioStream_getXRunCount(g_stream);
+        adaptBufferFromXruns(xruns);
+        const int32_t size = AAudioStream_getBufferSizeInFrames(g_stream);
+        const int mode = g_bursts.load(std::memory_order_acquire);
+        const int burstLevel = mode == 0
+            ? g_autoBufferBursts.load(std::memory_order_acquire) : mode;
+        const float bufferMs = size > 0
+            ? (static_cast<float>(size) * 1000.0f / static_cast<float>(g_rate)) : 0.0f;
         const char* format = g_format == AAUDIO_FORMAT_PCM_FLOAT ? "FLOAT" :
                              (g_format == AAUDIO_FORMAT_PCM_I16 ? "PCM16" : "OUTRO");
         const char* route = g_outputMuted.load(std::memory_order_acquire) ? "MUDO" : "SAÍDA";
+        const char* modeName = mode == 0 ? "AUTO" : "FIXO";
         const char* rec = g_recActive.load(std::memory_order_acquire) ? " REC" : "";
+        const uint64_t dropped = g_eventDropped.load(std::memory_order_acquire);
         snprintf(buffer, sizeof(buffer),
-                 "%dHz %s %s %d/%d · cb:%llu pico:%d%% · SF:%s/%s%s",
-                 g_rate, format, route, g_activeDeviceId.load(), g_outputDeviceId.load(),
-                 static_cast<unsigned long long>(g_audioCallbackCount.load(std::memory_order_acquire)),
-                 g_audioPeakPercent.load(std::memory_order_acquire),
-                 g_sf[0] >= 0 ? "OK" : "ERRO", g_sf[1] >= 0 ? "OK" : "ERRO", rec);
+                 "%dkHz %s %s · %s %dx · buf:%df/%.1fms · XR:%d · MIDI drop:%llu · %d/%d%s",
+                 g_rate / 1000, format, route, modeName, burstLevel,
+                 size, bufferMs, std::max(0, xruns),
+                 static_cast<unsigned long long>(dropped),
+                 g_activeDeviceId.load(), g_outputDeviceId.load(), rec);
     }
     return env->NewStringUTF(buffer);
 }
@@ -973,6 +1093,11 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_testToneTotalFrames.store(0, std::memory_order_release);
     g_audioPeakPercent.store(0, std::memory_order_release);
     g_masterGain.store(0.55f, std::memory_order_release);
+    g_bursts.store(0, std::memory_order_release);
+    g_autoBufferBursts.store(1, std::memory_order_release);
+    g_lastXRunCount.store(-1, std::memory_order_release);
+    g_stableXRunPolls.store(0, std::memory_order_release);
+    resetEventQueue();
     g_floatBuffer.clear();
     g_delayL.clear();
     g_delayR.clear();
