@@ -56,6 +56,10 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
     private var touchControlPanel: View? = null
+    private var synthPianoKeyboard: SynthPianoKeyboard? = null
+    private var pianoRangeLabel: TextView? = null
+    private var compactLayout = false
+    private var liveProfile = false
     private var pitchTouchWheel: TouchMidiWheel? = null
     private var modTouchWheel: TouchMidiWheel? = null
     private var pitchValueLabel: TextView? = null
@@ -178,12 +182,12 @@ class MainActivity : Activity() {
     // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
     private val knobTargets = arrayOf(
         "MASTER", "DELAY", "REVERB", "PAD_VOLUME",
-        "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "DRUM_VOLUME"
+        "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "EXPRESSION"
     )
     private val knobTargetLabels = arrayOf(
         "Volume master", "Quantidade de delay", "Quantidade de reverb", "Ambiente · volume",
         "Ambiente · ligar/desligar", "Delay · ligar/desligar",
-        "Reverb · ligar/desligar", "Bateria · volume"
+        "Reverb · ligar/desligar", "Expressão · volume do timbre"
     )
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
@@ -263,6 +267,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
+            .getBoolean("profile_live", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
@@ -289,8 +295,6 @@ class MainActivity : Activity() {
                 if (ok) {
                     ready = true
                     choose(selectedPreset)
-                    NativeSynth.drumKit(drumKits[selectedDrumKit].program)
-                    NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
                     NativeSynth.gain(masterLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
@@ -608,13 +612,15 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi(): View {
+        compactLayout = resources.configuration.screenWidthDp < 720
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (compactLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             background = gradientSurface(
                 Color.parseColor("#172334"), Color.parseColor("#0A1019"),
                 Color.parseColor("#1C2A3B"), 1, 0
             )
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(if (compactLayout) 8 else 14), dp(if (compactLayout) 8 else 12),
+                dp(if (compactLayout) 8 else 14), dp(if (compactLayout) 8 else 12))
         }
 
         // Painel lateral: conexão, áudio e controles.
@@ -625,7 +631,8 @@ class MainActivity : Activity() {
                 Color.parseColor("#2C3D52"), 1, 22
             )
             elevation = dp(7).toFloat()
-            setPadding(dp(17), dp(17), dp(17), dp(16))
+            setPadding(dp(if (compactLayout) 10 else 17), dp(if (compactLayout) 10 else 17),
+                dp(if (compactLayout) 10 else 17), dp(if (compactLayout) 10 else 16))
         }
         val sidebarScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -633,7 +640,11 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(sidebar)
         }
-        root.addView(sidebarScroll, LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT))
+        root.addView(
+            sidebarScroll,
+            if (compactLayout) LinearLayout.LayoutParams(-1, dp(132))
+            else LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT)
+        )
 
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -653,10 +664,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
-        brandText.addView(label("KEYS WORSHIP", 16, Color.WHITE, true).apply {
+        brandText.addView(label("KEYS WORSHIP SYNTH", 15, Color.WHITE, true).apply {
             letterSpacing = 0.055f
         })
-        brandText.addView(label("LIVE INSTRUMENT", 9, muted, true).apply {
+        brandText.addView(label("SYNTHESIZER EDITION", 9, muted, true).apply {
             letterSpacing = 0.16f
             setPadding(0, dp(2), 0, 0)
         })
@@ -724,15 +735,15 @@ class MainActivity : Activity() {
             topMargin = dp(7)
         })
 
-        sidebar.addView(label("MODO DE EXECUÇÃO", 9, muted, true).apply {
+        sidebar.addView(label("PERFIL DE USO", 9, muted, true).apply {
             letterSpacing = 0.10f
             setPadding(dp(2), dp(14), 0, dp(6))
         })
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        keyboardModeButton = tile("TECLADO", 11)
-        drumsModeButton = tile("DRUM PADS", 11)
-        keyboardModeButton.setOnClickListener { setMode(false) }
-        drumsModeButton.setOnClickListener { setMode(true) }
+        keyboardModeButton = tile("IGREJA · AO VIVO", 10)
+        drumsModeButton = tile("CASA · ESTUDO", 10)
+        keyboardModeButton.setOnClickListener { setUiProfile(true) }
+        drumsModeButton.setOnClickListener { setUiProfile(false) }
         modeRow.addView(keyboardModeButton, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
             rightMargin = dp(4)
         })
@@ -778,7 +789,7 @@ class MainActivity : Activity() {
         sidebar.addView(bufferRow)
         markBurst(bufferRow, 1)
 
-        effectsButton = tile("PAD + EFEITOS", 11).apply {
+        effectsButton = tile("AMBIENTE + EFEITOS", 11).apply {
             background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 12)
             setOnClickListener { showPadEffectsDialog() }
         }
@@ -925,9 +936,14 @@ class MainActivity : Activity() {
             elevation = dp(8).toFloat()
             setPadding(dp(18), dp(16), dp(18), dp(16))
         }
-        root.addView(mainPanel, LinearLayout.LayoutParams(0, -1, 1f).apply {
-            leftMargin = dp(10)
-        })
+        root.addView(
+            mainPanel,
+            if (compactLayout) LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                topMargin = dp(7)
+            } else LinearLayout.LayoutParams(0, -1, 1f).apply {
+                leftMargin = dp(10)
+            }
+        )
 
         val gridHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -935,10 +951,10 @@ class MainActivity : Activity() {
             setPadding(dp(4), 0, dp(4), dp(8))
         }
         val headerText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        gridTitle = label("BIBLIOTECA DE SONS", 15, Color.WHITE, true).apply {
+        gridTitle = label("TIMBRES DO SINTETIZADOR", 15, Color.WHITE, true).apply {
             letterSpacing = 0.045f
         }
-        gridSubtitle = label("Selecione um instrumento para tocar", 10, muted, false).apply {
+        gridSubtitle = label("Selecione um timbre para tocar pelo SMK ou pelo teclado virtual", 10, muted, false).apply {
             letterSpacing = 0.015f
             setPadding(0, dp(4), 0, 0)
         }
@@ -961,6 +977,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        drumKitButton.visibility = View.GONE
         gridHeader.addView(drumKitButton)
         editPadsButton = tile("EDITAR PADS", 9).apply {
             background = gradientSurface(
@@ -981,8 +998,79 @@ class MainActivity : Activity() {
         })
         mainPanel.addView(gridHeader)
 
+        val actionShortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun addShortcut(title: String, accent: Int, action: () -> Unit) {
+            val button = tile(title, 9).apply {
+                background = gradientSurface(accent, shadeColor(accent, 0.58f), shadeColor(accent, 1.25f), 1, 10)
+                setPadding(dp(3), 0, dp(3), 0)
+                setOnClickListener { action() }
+            }
+            actionShortcuts.addView(button, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        addShortcut("EFEITOS", Color.parseColor("#7054C8")) { showPadEffectsDialog() }
+        addShortcut("MIDI", Color.parseColor("#315F91")) { showKnobMappingDialog() }
+        addShortcut("SAÍDA", Color.parseColor("#246D70")) { showOutputPicker() }
+        addShortcut("TESTE", Color.parseColor("#3A7657")) { testAudio() }
+        mainPanel.addView(actionShortcuts, LinearLayout.LayoutParams(-1, dp(38)).apply {
+            bottomMargin = dp(5)
+        })
+
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         mainPanel.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val pianoSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradientSurface(
+                Color.parseColor("#162536"), Color.parseColor("#101923"),
+                Color.parseColor("#30445D"), 1, 13
+            )
+            setPadding(dp(7), dp(5), dp(7), dp(6))
+        }
+        val pianoHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pianoHeader.addView(label("TECLADO VIRTUAL · MULTITOQUE", 9, Color.WHITE, true),
+            LinearLayout.LayoutParams(0, dp(25), 1f))
+        pianoRangeLabel = label("C3 – C5", 9, muted, true)
+        val octaveDown = tile("−", 11).apply {
+            background = rounded(Color.parseColor("#263C55"), Color.parseColor("#456485"), 1, 8)
+            setOnClickListener {
+                synthPianoKeyboard?.shiftOctave(-1)
+                pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3 – C5"
+            }
+        }
+        val octaveUp = tile("+", 11).apply {
+            background = rounded(Color.parseColor("#263C55"), Color.parseColor("#456485"), 1, 8)
+            setOnClickListener {
+                synthPianoKeyboard?.shiftOctave(1)
+                pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3 – C5"
+            }
+        }
+        pianoHeader.addView(octaveDown, LinearLayout.LayoutParams(dp(30), dp(25)).apply {
+            leftMargin = dp(5)
+        })
+        pianoHeader.addView(pianoRangeLabel, LinearLayout.LayoutParams(-2, dp(25)).apply {
+            leftMargin = dp(6)
+        })
+        pianoHeader.addView(octaveUp, LinearLayout.LayoutParams(dp(30), dp(25)).apply {
+            leftMargin = dp(5)
+        })
+        pianoSection.addView(pianoHeader)
+        synthPianoKeyboard = SynthPianoKeyboard(
+            this,
+            { note, velocity -> if (ready) NativeSynth.noteOn(activeMidiChannel, note, velocity) },
+            { note -> if (ready) NativeSynth.noteOff(activeMidiChannel, note) }
+        )
+        pianoSection.addView(synthPianoKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 100 else 126)))
+        mainPanel.addView(pianoSection, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(6)
+        })
 
         val touchControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1027,7 +1115,9 @@ class MainActivity : Activity() {
             infoColumn.addView(label(hint, 8, muted, false).apply {
                 setPadding(0, dp(3), 0, 0)
             })
-            cardView.addView(wheel, LinearLayout.LayoutParams(dp(48), dp(104)))
+            cardView.addView(wheel, LinearLayout.LayoutParams(
+                dp(if (compactLayout) 40 else 48), dp(if (compactLayout) 66 else 104)
+            ))
             cardView.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
             touchControls.addView(cardView, LinearLayout.LayoutParams(0, -1, 1f).apply {
                 setMargins(dp(4), 0, dp(4), 0)
@@ -1061,11 +1151,12 @@ class MainActivity : Activity() {
         modValueLabel = modText
 
         touchControlPanel = touchControls
-        mainPanel.addView(touchControls, LinearLayout.LayoutParams(-1, dp(116)).apply {
+        mainPanel.addView(touchControls, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 78 else 116)).apply {
             topMargin = dp(8)
         })
         renderGrid()
         setMode(false)
+        setUiProfile(liveProfile)
         return root
     }
 
@@ -1178,8 +1269,8 @@ class MainActivity : Activity() {
             )
         } else {
             editPadsButton.visibility = View.GONE
-            gridTitle.text = "BIBLIOTECA DE SONS"
-            gridSubtitle.text = "Selecione um instrumento para tocar"
+            gridTitle.text = "TIMBRES DO SINTETIZADOR"
+            gridSubtitle.text = "Selecione um timbre para tocar pelo SMK ou pelo teclado virtual"
             drumKitButton.text = "DRUM PRESETS"
         }
     }
@@ -1211,6 +1302,26 @@ class MainActivity : Activity() {
         }
         updateDrumLibraryHeader()
         renderGrid()
+    }
+
+    private fun setUiProfile(live: Boolean) {
+        liveProfile = live
+        getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
+            .edit().putBoolean("profile_live", live).apply()
+        if (::keyboardModeButton.isInitialized && ::drumsModeButton.isInitialized) {
+            keyboardModeButton.background = if (live) accentSurface(Color.parseColor("#3D7BFF"), 12)
+                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
+            drumsModeButton.background = if (!live) accentSurface(Color.parseColor("#3D7BFF"), 12)
+                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
+        }
+        touchControlPanel?.visibility = if (live) View.GONE else View.VISIBLE
+        if (::gridTitle.isInitialized && ::gridSubtitle.isInitialized) {
+            gridTitle.text = if (live) "TIMBRES · AO VIVO" else "TIMBRES · ESTUDO"
+            gridSubtitle.text = if (live)
+                "Presets rápidos · toque no SMK ou no teclado virtual"
+            else
+                "Explore os timbres · toque no teclado físico ou virtual"
+        }
     }
 
     private fun sendTouchPitchBend(value14: Int) {
@@ -1362,7 +1473,7 @@ class MainActivity : Activity() {
                 val migratedTarget = when {
                     index == 4 && savedTarget == "REVERB_TOGGLE" -> "PAD_TOGGLE"
                     index == 6 && savedTarget == "PAD_TOGGLE" -> "REVERB_TOGGLE"
-                    index == 7 && savedTarget == "NONE" -> "DRUM_VOLUME"
+                    index == 7 && savedTarget == "NONE" -> "EXPRESSION"
                     else -> savedTarget
                 }
                 knobTargets[index] = migratedTarget
@@ -1387,7 +1498,7 @@ class MainActivity : Activity() {
 
     private fun knobTargetsTargetChoices(): List<String> =
         listOf("MASTER", "DELAY", "REVERB", "PAD_VOLUME",
-            "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "DRUM_VOLUME")
+            "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "EXPRESSION")
 
     private fun showKnobMappingDialog() {
         val content = LinearLayout(this).apply {
@@ -1395,7 +1506,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
         content.addView(label(
-            "Mapa recomendado: K1 master, K2 delay, K3 reverb, K4 ambiente, K5 liga/desliga ambiente, K6 delay, K7 reverb e K8 volume da bateria. Toque em APRENDER uma vez para registrar o CC físico de cada knob; o vínculo fica salvo.",
+            "Mapa sugerido: K1 volume master, K2 delay, K3 reverb, K4 volume da camada ambiente, K5 liga/desliga ambiente, K6 delay on/off, K7 reverb on/off e K8 expressão do timbre. Use APRENDER para registrar o CC físico de cada knob; o vínculo fica salvo.",
             10, muted, false
         ).apply { setPadding(0, 0, 0, dp(10)) })
 
@@ -1514,7 +1625,7 @@ class MainActivity : Activity() {
             "REVERB_TOGGLE" -> setReverbEnabled(midiValue >= 64)
             "DELAY_TOGGLE" -> setDelayEnabled(midiValue >= 64)
             "PAD_TOGGLE" -> setPadEnabled(midiValue >= 64)
-            "DRUM_VOLUME" -> setDrumVolume(amount)
+            "EXPRESSION" -> if (ready) NativeSynth.cc(activeMidiChannel, 11, midiValue.coerceIn(0, 127))
         }
     }
 
@@ -1599,7 +1710,7 @@ class MainActivity : Activity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("PAD & EFEITOS")
+            .setTitle("EFEITOS DO SINTETIZADOR")
             .setView(panel)
             .setPositiveButton("FECHAR", null)
             .show()
@@ -2951,6 +3062,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (recordingActive) stopRecording(false)
+        synthPianoKeyboard?.releaseAll()
         sendTouchPitchBend(8192)
         sendTouchModulation(0)
         closeMidi()
