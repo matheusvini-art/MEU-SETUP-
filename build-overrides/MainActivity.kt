@@ -267,8 +267,10 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
-        // Inicializa primeiro na rota padrão; a saída USB será aberta em seguida
-        // e só será considerada ativa se o AAudio confirmar o ID do SMK.
+        // Comportamento original: o Android escolhe automaticamente a saída de mídia.
+        // Com o SMK USB conectado, o sistema pode encaminhar o áudio para a saída AUDIO
+        // do teclado; o alto-falante continua disponível no seletor.
+        selectedOutputDeviceId = -1
         outputManuallySelected = false
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
@@ -294,22 +296,21 @@ class MainActivity : Activity() {
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
 
-                    // Se o SMK já estava conectado antes de abrir o app, atualiza a lista
-                    // novamente e tenta sua saída USB depois que o sintetizador está pronto.
+                    // Mantém a rota automática do Android por padrão.
+                    // Isso permite que celulares e tablets escolham o USB/SMK reconhecido
+                    // pelo sistema, sem fixar um ID de saída que varia entre aparelhos.
                     if (!outputManuallySelected) {
                         outputChoices = queryOutputChoices()
-                        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
+                        selectedOutputDeviceId = -1
                     }
                     val startupRouteOk = NativeSynth.setOutputDevice(selectedOutputDeviceId)
-                    if (selectedOutputDeviceId > 0) {
-                        status(
-                            if (startupRouteOk) "Áudio USB confirmado · ${selectedOutputLabel()}"
-                            else "SMK detectado, mas a saída USB não abriu · confira diagnóstico",
-                            startupRouteOk
-                        )
-                    } else {
-                        status("Áudio preparado · saída padrão do Android", startupRouteOk)
-                    }
+                    status(
+                        if (selectedOutputDeviceId <= 0)
+                            "Áudio preparado · rota automática Android (SMK/fone quando conectado)"
+                        else
+                            "Saída solicitada · ${selectedOutputLabel()}",
+                        startupRouteOk
+                    )
                     startMidi()
                 } else {
                     status("Falha ao iniciar áudio · confira a saída", false)
@@ -387,7 +388,7 @@ class MainActivity : Activity() {
             }
             OutputChoice(device.id, label)
         }
-        return listOf(OutputChoice(-1, "Saída padrão do Android · alto-falante/fone")) + found
+        return listOf(OutputChoice(-1, "Automático · Android (SMK/USB quando conectado)")) + found
     }
 
     private fun internalSpeakerDeviceId(): Int {
@@ -409,7 +410,7 @@ class MainActivity : Activity() {
 
     private fun selectedOutputLabel(): String =
         outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
-            ?: if (selectedOutputDeviceId <= 0) "Saída padrão do Android · alto-falante/fone"
+            ?: if (selectedOutputDeviceId <= 0) "Automático · Android (SMK/USB quando conectado)"
             else "Saída externa"
 
     private fun updateOutputButton() {
@@ -418,29 +419,27 @@ class MainActivity : Activity() {
 
     private fun onAudioDevicesChanged() {
         outputChoices = queryOutputChoices()
-        val keyboardOutput = preferredKeyboardOutputId()
         val selectedStillAvailable = selectedOutputDeviceId <= 0 ||
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
 
-        // Sem escolha manual, o áudio USB do teclado sempre tem prioridade.
-        if (!outputManuallySelected && keyboardOutput != null &&
-            selectedOutputDeviceId != keyboardOutput) {
-            selectedOutputDeviceId = keyboardOutput
-            val routeOk = if (ready) NativeSynth.setOutputDevice(keyboardOutput) else true
-            status(
-                if (routeOk) "Áudio USB confirmado · saída AUDIO do SMK"
-                else "SMK reconhecido, mas a rota de áudio USB falhou · sem desvio para o tablet",
-                routeOk
-            )
-        } else if (!selectedStillAvailable) {
-            // A saída USB foi removida: usa o alto-falante interno como reserva,
-            // sem deixar o motor de áudio silenciado.
+        if (!selectedStillAvailable) {
+            // A saída escolhida foi removida: volta para a rota automática do Android.
             selectedOutputDeviceId = -1
             outputManuallySelected = false
-            val routeOk = if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId) else true
+            val routeOk = if (ready) NativeSynth.setOutputDevice(-1) else true
             status(
-                if (routeOk) "Áudio USB desconectado · rota padrão do Android"
-                else "Não foi possível reabrir a saída padrão do Android",
+                if (routeOk) "Saída removida · rota automática Android reativada"
+                else "Não foi possível reabrir a rota automática",
+                routeOk
+            )
+        } else if (!outputManuallySelected) {
+            // Ao conectar/desconectar USB, reabre a rota automática para o Android
+            // encaminhar o áudio ao dispositivo de mídia preferido (SMK/fone, se disponível).
+            selectedOutputDeviceId = -1
+            val routeOk = if (ready) NativeSynth.setOutputDevice(-1) else true
+            status(
+                if (routeOk) "Rota automática atualizada · Android seleciona SMK/fone disponível"
+                else "Não foi possível atualizar a rota automática de áudio",
                 routeOk
             )
         }
@@ -455,18 +454,18 @@ class MainActivity : Activity() {
             .setItems(labels) { _, which ->
                 val choice = outputChoices[which]
                 selectedOutputDeviceId = choice.deviceId
-                outputManuallySelected = true
+                outputManuallySelected = choice.deviceId > 0
                 val routeOk = if (ready) NativeSynth.setOutputDevice(choice.deviceId) else true
                 updateOutputButton()
                 if (!routeOk) {
                     status(
-                        "Não foi possível abrir ${choice.label}. O áudio não será enviado ao alto-falante como substituto.",
+                        "A rota solicitada não abriu. Confira os IDs ativo/pedido no diagnóstico.",
                         false
                     )
-                } else if (choice.deviceId < 0) {
-                    status("Saída padrão do Android ativa", true)
+                } else if (choice.deviceId <= 0) {
+                    status("Rota automática Android ativa · SMK/fone quando conectado", true)
                 } else {
-                    status("Saída confirmada · ${choice.label}", true)
+                    status("Saída solicitada · ${choice.label}", true)
                 }
             }
             .setNegativeButton("Fechar", null)
