@@ -18,6 +18,7 @@ object NativeSynth {
     private external fun nativeSetOutputDevice(deviceId: Int): Boolean
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
+    private external fun nativeSetDrumVolume(volume: Float)
     private external fun nativeSetEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
     private external fun nativeClearCustomPad(pad: Int)
@@ -38,6 +39,11 @@ object NativeSynth {
     fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(deviceId)
     fun setBursts(n: Int) = nativeSetBursts(n)
     fun setPad(enabled: Boolean, volume: Float) = nativeSetPad(enabled, volume.coerceIn(0f, 1f))
+    fun setDrumVolume(volume: Float) {
+        val level = volume.coerceIn(0f, 1f)
+        nativeSetDrumVolume(level)
+        nativeEvent(CC, 9, 7, (level * 127f).toInt().coerceIn(0, 127))
+    }
     fun setEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
         nativeSetEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f), reverbEnabled, delayEnabled)
     fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
