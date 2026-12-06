@@ -88,6 +88,11 @@ class MainActivity : Activity() {
     private lateinit var effectsButton: TextView
     private lateinit var knobsButton: TextView
     private lateinit var editPadsButton: TextView
+    private var liveRouteText: TextView? = null
+    private var liveHealthText: TextView? = null
+    private var livePerformanceDialog: AlertDialog? = null
+    private var livePerformanceLocked = false
+    private var lastAudioDiagnostics = "Aguardando diagnóstico de áudio..."
     private var masterVolumeSeek: SeekBar? = null
     private var delayMeterText: TextView? = null
     private var delayMeterBar: ProgressBar? = null
@@ -148,6 +153,7 @@ class MainActivity : Activity() {
     private val triedDevices = mutableSetOf<Int>()
     private val midiNotes = AtomicInteger(0)
     private val firstMidiNote = AtomicBoolean(false)
+    private val physicalHeldNotes = Array(16) { BooleanArray(128) }
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile private var selectedOutputDeviceId = -1
@@ -157,6 +163,10 @@ class MainActivity : Activity() {
         Thread(task, "KW-AudioRoute").apply { isDaemon = true }
     }
     private val outputRouteRequest = AtomicInteger(0)
+    private val diagnosticsExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "KW-AudioMonitor").apply { isDaemon = true }
+    }
+    private val diagnosticsBusy = AtomicBoolean(false)
     @Volatile private var activityDestroyed = false
     private var testToken = 0
     private var recordingActive = false
@@ -481,10 +491,21 @@ class MainActivity : Activity() {
                 }
                 ui.post {
                     if (activityDestroyed || requestId != outputRouteRequest.get()) return@post
-                    if (routeOk) status(successMessage, true)
-                    else status("Falha ao trocar a saída de áudio · confira a conexão", false)
-                    info.text = NativeSynth.info()
+                    val actualRequested = NativeSynth.requestedOutputDeviceId()
+                    if (routeOk && deviceId > 0 && actualRequested <= 0) {
+                        // A saída escolhida falhou, mas o motor recuperou o áudio pela rota automática.
+                        selectedOutputDeviceId = -1
+                        outputManuallySelected = false
+                        status("Saída indisponível · áudio recuperado pela rota automática", true)
+                    } else if (routeOk) {
+                        status(successMessage, true)
+                    } else {
+                        status("Falha ao trocar a saída de áudio · confira a conexão", false)
+                    }
+                    lastAudioDiagnostics = NativeSynth.info()
+                    info.text = lastAudioDiagnostics + " · MIDI: " + midiNotes.get() + " notas"
                     updateOutputButton()
+                    updateLivePerformanceInfo()
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -534,6 +555,266 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Fechar", null)
             .show()
+    }
+
+    private fun showLivePerformancePanel() {
+        if (livePerformanceDialog?.isShowing == true) return
+        livePerformanceLocked = false
+        val protectedControls = mutableListOf<View>()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(14))
+            background = gradientSurface(
+                Color.parseColor("#172B39"), Color.parseColor("#0B121C"),
+                Color.parseColor("#34776E"), 1, 0
+            )
+        }
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleColumn.addView(label("LIVE PERFORMANCE", 20, Color.WHITE, true))
+        titleColumn.addView(label(
+            "PAINEL DE PALCO · CONTROLES ESSENCIAIS",
+            9, Color.parseColor("#9FB8BB"), true
+        ).apply { setPadding(0, dp(4), 0, 0) })
+        heading.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        val lockButton = tile("BLOQUEAR AJUSTES", 9).apply {
+            background = gradientSurface(
+                Color.parseColor("#375C56"), Color.parseColor("#203D3A"),
+                Color.parseColor("#65A89B"), 1, 10
+            )
+        }
+        heading.addView(lockButton, LinearLayout.LayoutParams(dp(132), dp(42)))
+        panel.addView(heading)
+
+        val routeCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradientSurface(
+                Color.parseColor("#243C4C"), Color.parseColor("#192B38"),
+                Color.parseColor("#426E78"), 1, 14
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        routeCard.addView(label("MONITOR DE SAÍDA", 9, Color.parseColor("#A9C3C9"), true))
+        liveRouteText = label("Rota ativa: verificando...", 13, Color.WHITE, true).apply {
+            setPadding(0, dp(5), 0, 0)
+            maxLines = 2
+        }
+        routeCard.addView(liveRouteText)
+        liveHealthText = label("Aguardando diagnóstico do motor...", 9, Color.parseColor("#B4C2CC"), false).apply {
+            setPadding(0, dp(6), 0, 0)
+            maxLines = 3
+        }
+        routeCard.addView(liveHealthText)
+        panel.addView(routeCard, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(14)
+            bottomMargin = dp(12)
+        })
+
+        fun liveButton(
+            text: String,
+            accent: Int,
+            protected: Boolean = true,
+            action: () -> Unit
+        ): TextView {
+            val button = tile(text, 12).apply {
+                background = gradientSurface(
+                    accent, shadeColor(accent, 0.58f),
+                    shadeColor(accent, 1.28f), 1, 13
+                )
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                maxLines = 2
+                setOnClickListener { action() }
+            }
+            if (protected) protectedControls.add(button)
+            return button
+        }
+
+        val routeButton = liveButton("TROCAR SAÍDA DE ÁUDIO", Color.parseColor("#246D70")) {
+            showOutputPicker()
+        }
+        panel.addView(routeButton, LinearLayout.LayoutParams(-1, dp(54)).apply {
+            bottomMargin = dp(8)
+        })
+
+        val instrumentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presetsButton = liveButton("ESCOLHER TIMBRE", Color.parseColor("#365C91")) {
+            val names = Presets.list.map { it.name }.toTypedArray()
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Selecionar timbre")
+                .setItems(names) { _, which ->
+                    choose(which)
+                    updateLivePerformanceInfo()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+        val padsButton = liveButton("PADS / DRUMS", Color.parseColor("#A05C37")) {
+            setMode(true)
+            livePerformanceDialog?.dismiss()
+        }
+        instrumentRow.addView(presetsButton, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+            rightMargin = dp(5)
+        })
+        instrumentRow.addView(padsButton, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+            leftMargin = dp(5)
+        })
+        panel.addView(instrumentRow)
+
+        val effectRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val reverbButton = liveButton(
+            if (reverbEnabled) "REVERB · LIGADO" else "REVERB · DESLIGADO",
+            Color.parseColor("#7054C8")
+        ) {
+            setReverbEnabled(!reverbEnabled)
+            itUpdateLiveEffectButtons()
+        }
+        val delayButton = liveButton(
+            if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO",
+            Color.parseColor("#315F91")
+        ) {
+            setDelayEnabled(!delayEnabled)
+            itUpdateLiveEffectButtons()
+        }
+        fun refreshEffectButtons() {
+            reverbButton.text = if (reverbEnabled) "REVERB · LIGADO" else "REVERB · DESLIGADO"
+            delayButton.text = if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO"
+        }
+        effectRow.addView(reverbButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+            rightMargin = dp(5)
+        })
+        effectRow.addView(delayButton, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+            leftMargin = dp(5)
+        })
+        panel.addView(effectRow, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(9)
+        })
+
+        panel.addView(label("VOLUME MASTER", 10, Color.WHITE, true).apply {
+            setPadding(dp(2), dp(16), 0, dp(2))
+        })
+        val masterSeek = SeekBar(this).apply {
+            max = 150
+            progress = (masterLevel * 100f).toInt().coerceIn(0, 150)
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#45C3A5"))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) setMasterLevel(progress / 100f)
+                }
+                override fun onStartTrackingTouch(seek: SeekBar?) {}
+                override fun onStopTrackingTouch(seek: SeekBar?) {}
+            })
+        }
+        panel.addView(masterSeek, LinearLayout.LayoutParams(-1, dp(46)))
+
+        val safetyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val testButton = liveButton("TESTAR ÁUDIO", Color.parseColor("#344F68")) {
+            testAudio()
+        }
+        val panicButton = liveButton("SILENCIAR AGORA", Color.parseColor("#8C303A"), protected = false) {
+            releasePhysicalMidiState()
+            if (ready) NativeSynth.panic()
+            Toast.makeText(this@MainActivity, "Notas silenciadas", Toast.LENGTH_SHORT).show()
+        }
+        safetyRow.addView(testButton, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+            rightMargin = dp(5)
+        })
+        safetyRow.addView(panicButton, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+            leftMargin = dp(5)
+        })
+        panel.addView(safetyRow, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(12)
+        })
+
+        val closeButton = tile("VOLTAR AO SINTETIZADOR", 10).apply {
+            background = gradientSurface(
+                Color.parseColor("#273446"), Color.parseColor("#1B2634"),
+                Color.parseColor("#435A70"), 1, 11
+            )
+            setOnClickListener { livePerformanceDialog?.dismiss() }
+        }
+        panel.addView(closeButton, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            topMargin = dp(14)
+        })
+
+        fun applyLockState() {
+            protectedControls.forEach { view ->
+                view.isEnabled = !livePerformanceLocked
+                view.alpha = if (livePerformanceLocked) 0.38f else 1f
+            }
+            lockButton.text = if (livePerformanceLocked) "AJUSTES BLOQUEADOS" else "BLOQUEAR AJUSTES"
+            lockButton.background = if (livePerformanceLocked)
+                gradientSurface(Color.parseColor("#853943"), Color.parseColor("#4C252E"),
+                    Color.parseColor("#C45C69"), 1, 10)
+            else gradientSurface(Color.parseColor("#375C56"), Color.parseColor("#203D3A"),
+                Color.parseColor("#65A89B"), 1, 10)
+        }
+        lockButton.setOnClickListener {
+            livePerformanceLocked = !livePerformanceLocked
+            applyLockState()
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            addView(panel)
+        }
+        val dialog = AlertDialog.Builder(this).setView(scroll).create()
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnDismissListener {
+            livePerformanceDialog = null
+            liveRouteText = null
+            liveHealthText = null
+        }
+        livePerformanceDialog = dialog
+        dialog.setOnShowListener {
+            dialog.window?.setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+            dialog.window?.setBackgroundDrawable(rounded(Color.parseColor("#0B121C"), r = 0))
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        refreshEffectButtons()
+        applyLockState()
+        updateLivePerformanceInfo()
+        dialog.show()
+    }
+
+    private fun itUpdateLiveEffectButtons() {
+        // A tela LIVE usa os estados globais dos efeitos e atualiza seus botões ao tocar.
+        val buttons = livePerformanceDialog?.window?.decorView
+        if (buttons != null) {
+            val all = ArrayList<View>()
+            buttons.findViewsWithText(all, "REVERB · LIGADO", View.FIND_VIEWS_WITH_TEXT)
+            buttons.findViewsWithText(all, "REVERB · DESLIGADO", View.FIND_VIEWS_WITH_TEXT)
+            buttons.findViewsWithText(all, "DELAY · LIGADO", View.FIND_VIEWS_WITH_TEXT)
+            buttons.findViewsWithText(all, "DELAY · DESLIGADO", View.FIND_VIEWS_WITH_TEXT)
+            all.filterIsInstance<TextView>().forEach { view ->
+                when {
+                    view.text.toString().startsWith("REVERB") ->
+                        view.text = if (reverbEnabled) "REVERB · LIGADO" else "REVERB · DESLIGADO"
+                    view.text.toString().startsWith("DELAY") ->
+                        view.text = if (delayEnabled) "DELAY · LIGADO" else "DELAY · DESLIGADO"
+                }
+            }
+        }
+        updateQuickEffectButtons()
+    }
+
+    private fun updateLivePerformanceInfo() {
+        if (livePerformanceDialog == null) return
+        val activeId = try { NativeSynth.activeOutputDeviceId() } catch (_: Exception) { 0 }
+        val requestedId = try { NativeSynth.requestedOutputDeviceId() } catch (_: Exception) { -1 }
+        val activeLabel = outputChoices.firstOrNull { it.deviceId == activeId }?.label
+            ?: if (activeId <= 0) "Rota automática Android" else "Dispositivo $activeId"
+        val requestedLabel = outputChoices.firstOrNull { it.deviceId == requestedId }?.label
+            ?: if (requestedId <= 0) "Automático" else "Dispositivo $requestedId"
+        liveRouteText?.text = "ATIVA: $activeLabel\nSOLICITADA: $requestedLabel"
+        liveHealthText?.text = lastAudioDiagnostics.take(220)
     }
 
 
@@ -1107,6 +1388,7 @@ class MainActivity : Activity() {
             })
             return button
         }
+        addShortcut("LIVE", Color.parseColor("#16806F")) { showLivePerformancePanel() }
         addShortcut("EFEITOS", Color.parseColor("#7054C8")) { showPadEffectsDialog() }
         quickReverbButton = addShortcut("REVERB", Color.parseColor("#7054C8")) {
             setReverbEnabled(!reverbEnabled)
@@ -1431,6 +1713,7 @@ class MainActivity : Activity() {
         drumPresetLibraryVisible = false
         drumEditMode = false
         if (ready) {
+            releasePhysicalMidiState()
             NativeSynth.panic()
             if (drums) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
             else choose(selectedPreset)
@@ -2854,7 +3137,27 @@ class MainActivity : Activity() {
 
 
     private fun tick() {
-        if (ready) info.text = NativeSynth.info() + " · MIDI: " + midiNotes.get() + " notas"
+        if (ready && !activityDestroyed && diagnosticsBusy.compareAndSet(false, true)) {
+            try {
+                diagnosticsExecutor.execute {
+                    val snapshot = try {
+                        NativeSynth.info()
+                    } catch (_: Exception) {
+                        "Falha ao consultar o motor de áudio"
+                    }
+                    ui.post {
+                        diagnosticsBusy.set(false)
+                        if (!activityDestroyed && ready) {
+                            lastAudioDiagnostics = snapshot
+                            info.text = snapshot + " · MIDI: " + midiNotes.get() + " notas"
+                            updateLivePerformanceInfo()
+                        }
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                diagnosticsBusy.set(false)
+            }
+        }
         ui.postDelayed({ tick() }, 1000)
     }
 
@@ -2938,15 +3241,56 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Descarrega notas que ficaram pressionadas quando o controlador é removido.
+     * Mapeamentos MIDI continuam salvos; somente os estados transitórios são zerados.
+     */
+    private fun releasePhysicalMidiState() {
+        val notesToRelease = ArrayList<Pair<Int, Int>>()
+        synchronized(this) {
+            for (channel in 0 until 16) {
+                for (note in 0 until 128) {
+                    if (physicalHeldNotes[channel][note]) {
+                        notesToRelease.add(channel to note)
+                        physicalHeldNotes[channel][note] = false
+                    }
+                }
+            }
+            runningStatus = -1
+            pendingStatus = -1
+            pendingCount = 0
+            inSysEx = false
+        }
+        if (ready) {
+            notesToRelease.forEach { (channel, note) -> NativeSynth.noteOff(channel, note) }
+            for (channel in 0 until 16) {
+                NativeSynth.cc(channel, 64, 0) // solta sustain
+                NativeSynth.cc(channel, 1, 0)  // limpa modulação pendente
+                NativeSynth.bend(channel, 8192)
+            }
+        }
+        pitchTouchWheel?.reset(0.5f)
+        modTouchWheel?.reset(0f)
+        pitchValueLabel?.text = "CENTRO"
+        modValueLabel?.text = "0%"
+    }
+
     private fun dispatchMidi(statusByte: Int, a: Int, b: Int) {
         if (statusByte !in 0x80..0xEF) return
         val inputChannel = statusByte and 0x0F
         val channel = if (drumMode) 9 else inputChannel
         when (statusByte and 0xF0) {
-            0x80 -> NativeSynth.noteOff(channel, a)
+            0x80 -> {
+                if (a in 0..127) physicalHeldNotes[channel][a] = false
+                NativeSynth.noteOff(channel, a)
+            }
             0x90 -> {
                 if (!drumMode) activeMidiChannel = inputChannel
-                if (b == 0) NativeSynth.noteOff(channel, a) else {
+                if (b == 0) {
+                    if (a in 0..127) physicalHeldNotes[channel][a] = false
+                    NativeSynth.noteOff(channel, a)
+                } else {
+                    if (a in 0..127) physicalHeldNotes[channel][a] = true
                     NativeSynth.noteOn(channel, a, shapeVelocity(b))
                     midiNotes.incrementAndGet()
                     if (firstMidiNote.compareAndSet(false, true)) {
@@ -3489,6 +3833,7 @@ class MainActivity : Activity() {
     }
 
     private fun closeMidi() {
+        releasePhysicalMidiState()
         try {
             openPort?.disconnect(receiver)
             openPort?.close()
@@ -3515,6 +3860,7 @@ class MainActivity : Activity() {
         activityDestroyed = true
         outputRouteRequest.incrementAndGet()
         outputRouteExecutor.shutdownNow()
+        diagnosticsExecutor.shutdownNow()
         if (recordingActive) stopRecording(false)
         synthPianoKeyboard?.releaseAll()
         sendTouchPitchBend(8192)
