@@ -91,6 +91,8 @@ class MainActivity : Activity() {
     private var reverbMeterText: TextView? = null
     private var reverbMeterBar: ProgressBar? = null
     private var lastReverbMeterProgress = -1
+    private var quickReverbButton: TextView? = null
+    private var quickDelayButton: TextView? = null
     private var padMeterText: TextView? = null
     private var padMeterBar: ProgressBar? = null
     private var lastPadMeterProgress = -1
@@ -188,6 +190,7 @@ class MainActivity : Activity() {
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
     private val wheelPreferences by lazy { getSharedPreferences("midi_wheel_mapping", MODE_PRIVATE) }
     private val responsePreferences by lazy { getSharedPreferences("synth_response", MODE_PRIVATE) }
+    private val profileEffectsPreferences by lazy { getSharedPreferences("profile_effects", MODE_PRIVATE) }
     private val midiLedPreferences by lazy { getSharedPreferences("midi_rgb_lights", MODE_PRIVATE) }
     // Mapeamento inicial dos oito encoders do SMK-37 Pro.
     // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
@@ -280,6 +283,7 @@ class MainActivity : Activity() {
         super.onCreate(s)
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
+        loadProfileEffects(liveProfile)
         velocityCurve = responsePreferences.getInt("velocity_curve", 0).coerceIn(0, 2)
         loadWheelSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1032,7 +1036,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        fun addShortcut(title: String, accent: Int, action: () -> Unit) {
+        fun addShortcut(title: String, accent: Int, action: () -> Unit): TextView {
             val button = tile(title, 9).apply {
                 background = gradientSurface(accent, shadeColor(accent, 0.58f), shadeColor(accent, 1.25f), 1, 10)
                 setPadding(dp(3), 0, dp(3), 0)
@@ -1041,17 +1045,29 @@ class MainActivity : Activity() {
             actionShortcuts.addView(button, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
+            return button
         }
         addShortcut("EFEITOS", Color.parseColor("#7054C8")) { showPadEffectsDialog() }
-        addShortcut("MIDI", Color.parseColor("#315F91")) { showKnobMappingDialog() }
+        quickReverbButton = addShortcut("REVERB", Color.parseColor("#7054C8")) {
+            setReverbEnabled(!reverbEnabled)
+        }
+        quickDelayButton = addShortcut("DELAY", Color.parseColor("#315F91")) {
+            setDelayEnabled(!delayEnabled)
+        }
         addShortcut("SAÍDA", Color.parseColor("#246D70")) { showOutputPicker() }
-        addShortcut("TESTE", Color.parseColor("#3A7657")) { testAudio() }
+        updateQuickEffectButtons()
         mainPanel.addView(actionShortcuts, LinearLayout.LayoutParams(-1, dp(38)).apply {
             bottomMargin = dp(5)
         })
 
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        mainPanel.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        val gridScroll = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(grid)
+        }
+        mainPanel.addView(gridScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val pianoSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1195,27 +1211,52 @@ class MainActivity : Activity() {
     private fun renderGrid() {
         if (!::grid.isInitialized) return
         grid.removeAllViews()
+
         val presetLibrary = drumMode && drumPresetLibraryVisible
-        val columns = if (presetLibrary) 3 else 4
-        val rows = if (presetLibrary) 3 else 4
+        val itemCount = when {
+            presetLibrary -> drumKits.size
+            drumMode -> 16
+            else -> Presets.list.size
+        }
+        val columns = when {
+            presetLibrary -> 3
+            drumMode -> 4
+            compactLayout -> 4
+            else -> 8
+        }
+        val rows = (itemCount + columns - 1) / columns
+        val rowHeight = when {
+            presetLibrary -> 78
+            drumMode -> if (compactLayout) 64 else 72
+            compactLayout -> 64
+            else -> 76
+        }
+
         for (r in 0 until rows) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            grid.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
+            grid.addView(line, LinearLayout.LayoutParams(-1, dp(rowHeight)))
             for (col in 0 until columns) {
                 val idx = r * columns + col
+                if (idx >= itemCount) {
+                    line.addView(View(this), LinearLayout.LayoutParams(0, -1, 1f))
+                    continue
+                }
+
                 val t: TextView
                 if (presetLibrary) {
                     val kit = drumKits[idx]
                     val selected = idx == selectedDrumKit
-                    t = tile("${kit.name}\n${kit.description}", 11).apply {
+                    t = tile("${kit.name}\n${kit.description}", 10).apply {
                         background = if (selected) accentSurface(Color.parseColor("#536FB7"), 15)
                             else gradientSurface(
                                 Color.parseColor("#263447"), Color.parseColor("#1A2533"),
                                 Color.parseColor("#34465D"), 1, 15
                             )
                         setTextColor(Color.WHITE)
-                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        setPadding(dp(6), dp(5), dp(6), dp(5))
                         isAllCaps = false
+                        maxLines = 2
+                        includeFontPadding = false
                         elevation = dp(if (selected) 5 else 2).toFloat()
                         setShadowLayer(1.5f, 0f, dp(1).toFloat(), Color.parseColor("#55000000"))
                     }
@@ -1236,12 +1277,12 @@ class MainActivity : Activity() {
                         idx + 1, drumPadTitle(idx), padSource), 10).apply {
                         background = padBackground(padColor(idx), drumEditMode)
                         setTextColor(Color.WHITE)
-                        setPadding(dp(7), dp(7), dp(7), dp(7))
+                        setPadding(dp(6), dp(5), dp(6), dp(5))
                         gravity = Gravity.CENTER
                         maxLines = 3
                         includeFontPadding = false
-                        letterSpacing = 0.035f
-                        setLineSpacing(dp(3).toFloat(), 1.05f)
+                        letterSpacing = 0.025f
+                        setLineSpacing(dp(2).toFloat(), 1.02f)
                         setShadowLayer(2.5f, 0f, dp(1).toFloat(), Color.parseColor("#66000000"))
                         elevation = dp(3).toFloat()
                     }
@@ -1256,27 +1297,29 @@ class MainActivity : Activity() {
                 } else {
                     val preset = Presets.list[idx]
                     val selected = idx == selectedPreset
-                    t = tile(preset.name, 13).apply {
+                    t = tile(preset.name, 11).apply {
                         background = if (selected) accentSurface(preset.color, 15)
                             else gradientSurface(
                                 Color.parseColor("#263447"), Color.parseColor("#1A2533"),
                                 Color.parseColor("#34465D"), 1, 15
                             )
                         setTextColor(if (selected) Color.WHITE else Color.parseColor("#E7EDF5"))
-                        setPadding(dp(7), dp(7), dp(7), dp(7))
+                        setPadding(dp(5), dp(5), dp(5), dp(5))
+                        gravity = Gravity.CENTER
+                        maxLines = 2
                         includeFontPadding = false
+                        letterSpacing = 0.01f
                         elevation = dp(if (selected) 5 else 2).toFloat()
                         setShadowLayer(1.8f, 0f, dp(1).toFloat(), Color.parseColor("#66000000"))
                     }
                     t.setOnClickListener { if (ready) choose(idx) }
                 }
                 line.addView(t, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                    setMargins(dp(7), dp(7), dp(7), dp(7))
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
                 })
             }
         }
     }
-
     private fun updateDrumLibraryHeader() {
         if (!::gridTitle.isInitialized) return
         if (drumMode && drumPresetLibraryVisible) {
@@ -1337,7 +1380,15 @@ class MainActivity : Activity() {
     }
 
     private fun setUiProfile(live: Boolean) {
-        liveProfile = live
+        val profileChanged = liveProfile != live
+        if (profileChanged) {
+            saveProfileEffects()
+            liveProfile = live
+            loadProfileEffects(live)
+            refreshProfileEffectsUi()
+        } else {
+            liveProfile = live
+        }
         getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .edit().putBoolean("profile_live", live).apply()
         if (::keyboardModeButton.isInitialized && ::drumsModeButton.isInitialized) {
@@ -1447,18 +1498,70 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun profileEffectKey(name: String, live: Boolean = liveProfile) =
+        "${if (live) "live" else "home"}_$name"
+
+    private fun loadProfileEffects(live: Boolean) {
+        val home = !live
+        reverbLevel = profileEffectsPreferences.getFloat(
+            profileEffectKey("reverb_level", live), if (home) 0.34f else 0.24f
+        ).coerceIn(0f, 1f)
+        delayLevel = profileEffectsPreferences.getFloat(
+            profileEffectKey("delay_level", live), if (home) 0.10f else 0.08f
+        ).coerceIn(0f, 1f)
+        reverbEnabled = profileEffectsPreferences.getBoolean(profileEffectKey("reverb_on", live), true)
+        delayEnabled = profileEffectsPreferences.getBoolean(profileEffectKey("delay_on", live), true)
+    }
+
+    private fun saveProfileEffects() {
+        profileEffectsPreferences.edit()
+            .putFloat(profileEffectKey("reverb_level"), reverbLevel)
+            .putFloat(profileEffectKey("delay_level"), delayLevel)
+            .putBoolean(profileEffectKey("reverb_on"), reverbEnabled)
+            .putBoolean(profileEffectKey("delay_on"), delayEnabled)
+            .apply()
+    }
+
+    private fun refreshProfileEffectsUi() {
+        syncEffects()
+        updateReverbMeter()
+        updateDelayMeter()
+        reverbSwitchControl?.let { if (it.isChecked != reverbEnabled) it.isChecked = reverbEnabled }
+        delaySwitchControl?.let { if (it.isChecked != delayEnabled) it.isChecked = delayEnabled }
+        updateQuickEffectButtons()
+    }
+
+    private fun updateQuickEffectButtons() {
+        quickReverbButton?.apply {
+            text = if (reverbEnabled) "REVERB ON" else "REVERB OFF"
+            background = if (reverbEnabled)
+                gradientSurface(Color.parseColor("#7054C8"), Color.parseColor("#3E2D75"), Color.parseColor("#A98BFF"), 1, 10)
+            else
+                gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+        }
+        quickDelayButton?.apply {
+            text = if (delayEnabled) "DELAY ON" else "DELAY OFF"
+            background = if (delayEnabled)
+                gradientSurface(Color.parseColor("#315F91"), Color.parseColor("#203F62"), Color.parseColor("#5D91C8"), 1, 10)
+            else
+                gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+        }
+    }
+
     private fun syncEffects() {
         if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
     }
 
     private fun setReverbLevel(level: Float) {
         reverbLevel = level.coerceIn(0f, 1f)
+        saveProfileEffects()
         syncEffects()
         updateReverbMeter()
     }
 
     private fun setDelayLevel(level: Float) {
         delayLevel = level.coerceIn(0f, 1f)
+        saveProfileEffects()
         syncEffects()
         updateDelayMeter()
     }
@@ -1531,7 +1634,9 @@ class MainActivity : Activity() {
 
     private fun setReverbEnabled(enabled: Boolean) {
         reverbEnabled = enabled
+        saveProfileEffects()
         syncEffects()
+        updateQuickEffectButtons()
         updateReverbMeter()
         ui.post {
             reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
@@ -1540,7 +1645,9 @@ class MainActivity : Activity() {
 
     private fun setDelayEnabled(enabled: Boolean) {
         delayEnabled = enabled
+        saveProfileEffects()
         syncEffects()
+        updateQuickEffectButtons()
         updateDelayMeter()
         ui.post {
             delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
