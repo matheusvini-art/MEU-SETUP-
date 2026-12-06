@@ -56,6 +56,7 @@ static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
 static std::atomic<bool> g_outputMuted{true};
+static std::atomic<bool> g_routeFailed{false};
 static std::atomic<int32_t> g_testToneFrames{0};
 static std::atomic<int32_t> g_testToneTotalFrames{0};
 static float g_testTonePhase = 0.0f; // acessado somente pelo callback AAudio
@@ -619,28 +620,35 @@ static bool openStreamForDevice(int32_t deviceId) {
 static bool openStream() {
     const int32_t preferredDevice = g_outputDeviceId.load(std::memory_order_acquire);
     g_outputMuted.store(true, std::memory_order_release);
+    g_routeFailed.store(false, std::memory_order_release);
 
     if (preferredDevice > 0) {
+        // Rota USB explícita: nunca aceitar a saída padrão como substituta.
         if (!openStreamForDevice(preferredDevice)) {
-            LOGE("Saída externa indisponível (%d); abrindo fluxo silencioso para manter o sintetizador e a gravação", preferredDevice);
-            if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) return false;
-            // Se a saída USB escolhida não estiver disponível, usa a rota padrão do Android.
-            // Nunca deixa o instrumento inteiro mudo por causa de uma rota externa ausente.
-            g_outputMuted.store(false, std::memory_order_release);
-            return true;
+            LOGE("Não foi possível abrir a saída de áudio solicitada: dispositivo=%d", preferredDevice);
+            g_activeDeviceId.store(0, std::memory_order_release);
+            g_routeFailed.store(true, std::memory_order_release);
+            return false;
         }
-        const bool matched = g_activeDeviceId.load(std::memory_order_acquire) == preferredDevice;
-        // Mesmo se o Android informar um ID diferente, mantém o áudio audível
-        // pela rota que o próprio sistema realmente abriu.
+
+        const int32_t activeDevice = g_activeDeviceId.load(std::memory_order_acquire);
+        if (activeDevice != preferredDevice) {
+            LOGE("Rota USB não confirmada. Pedido=%d ativo=%d. Fechando rota incorreta.",
+                 preferredDevice, activeDevice);
+            closeStream();
+            g_activeDeviceId.store(0, std::memory_order_release);
+            g_routeFailed.store(true, std::memory_order_release);
+            return false;
+        }
+
         g_outputMuted.store(false, std::memory_order_release);
-        if (!matched) {
-            LOGE("Saída pedida não foi confirmada. Pedido=%d ativo=%d. Mantendo rota ativa do Android.",
-                 preferredDevice, g_activeDeviceId.load());
-        }
         return true;
     }
 
-    if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) return false;
+    if (!openStreamForDevice(AAUDIO_UNSPECIFIED)) {
+        g_activeDeviceId.store(0, std::memory_order_release);
+        return false;
+    }
     // -1 e 0 usam a rota padrão do Android (alto-falante, fone ou rota do sistema).
     g_outputMuted.store(false, std::memory_order_release);
     return true;
@@ -800,29 +808,37 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeClearCustomPad(
     collectUnusedCustomPadSamples();
 }
 
-JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
-    if (deviceId < -1) return;
+JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
+    if (deviceId < -1) return JNI_FALSE;
     const int32_t requestedDevice = deviceId > 0 ? deviceId : AAUDIO_UNSPECIFIED;
     std::lock_guard<std::mutex> lock(g_mx);
     const int32_t previous = g_outputDeviceId.exchange(requestedDevice, std::memory_order_acq_rel);
-    if (!g_syn || !g_stream) return;
-    // Se a abertura de uma saída USB falhou antes, openStream() pode ter usado
-    // a rota padrão como reserva. Ao selecionar novamente o mesmo USB, tentamos
-    // abrir de novo em vez de ignorar a troca só porque o ID solicitado não mudou.
-    const bool requestedRouteAlreadyActive =
-        requestedDevice <= 0 || g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice;
-    if (previous == requestedDevice && requestedRouteAlreadyActive) return;
+
+    if (!g_syn) return JNI_FALSE;
+
+    const bool routeAlreadyActive = g_stream &&
+        (requestedDevice <= 0 || g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice);
+    if (previous == requestedDevice && routeAlreadyActive) return JNI_TRUE;
+
     g_outputMuted.store(true, std::memory_order_release);
-    LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, requestedDevice);
-    closeStream();
-    if (openStream()) {
-        const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
-        if (rc != AAUDIO_OK) {
-            LOGE("Não foi possível reiniciar áudio no dispositivo %d: %d", requestedDevice, rc);
-            closeStream();
-            g_outputMuted.store(true, std::memory_order_release);
-        }
+    if (g_stream) closeStream();
+
+    LOG("Abrindo rota de áudio: dispositivo anterior=%d solicitado=%d", previous, requestedDevice);
+    if (!openStream()) {
+        LOGE("Rota solicitada não foi aberta; nenhum áudio será enviado para outra saída.");
+        return JNI_FALSE;
     }
+
+    const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+    if (rc != AAUDIO_OK) {
+        LOGE("Não foi possível iniciar áudio no dispositivo %d: %d", requestedDevice, rc);
+        closeStream();
+        g_activeDeviceId.store(0, std::memory_order_release);
+        g_outputMuted.store(true, std::memory_order_release);
+        if (requestedDevice > 0) g_routeFailed.store(true, std::memory_order_release);
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeStartRecording(
@@ -884,6 +900,10 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*,
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
     char buffer[320] = "áudio parado";
+    if (!g_stream && g_routeFailed.load(std::memory_order_acquire)) {
+        snprintf(buffer, sizeof(buffer), "USB solicitado não abriu · sem rota alternativa · ID=%d",
+                 g_outputDeviceId.load(std::memory_order_acquire));
+    }
     if (g_stream && g_rate > 0) {
         const int32_t size = AAudioStream_getBufferSizeInFrames(g_stream);
         const int32_t xruns = AAudioStream_getXRunCount(g_stream);
@@ -909,6 +929,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     if (g_set) { delete_fluid_settings(g_set); g_set = nullptr; }
     g_sf[0] = g_sf[1] = -1;
     g_activeDeviceId = 0;
+    g_routeFailed.store(false, std::memory_order_release);
     g_testToneFrames.store(0, std::memory_order_release);
     g_testToneTotalFrames.store(0, std::memory_order_release);
     g_audioPeakPercent.store(0, std::memory_order_release);
