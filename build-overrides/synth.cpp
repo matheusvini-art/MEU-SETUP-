@@ -69,8 +69,6 @@ static AAudioStream* g_stream = nullptr;
 static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
-// Tablets podem precisar do mixer compartilhado do Android para usar a rota de fones.
-static std::atomic<bool> g_preferSharedOutput{false};
 static std::atomic<bool> g_activeSharedOutput{false};
 static std::atomic<bool> g_outputMuted{true};
 static std::atomic<bool> g_routeFailed{false};
@@ -719,7 +717,7 @@ static bool openStreamForDevice(int32_t deviceId) {
     };
     if (!errorContext) return false;
 
-    const bool preferShared = g_preferSharedOutput.load(std::memory_order_acquire);
+    // A mesma política de áudio é usada em celulares e tablets.
     const aaudio_format_t formats[] = { AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_FORMAT_PCM_I16 };
     const aaudio_performance_mode_t performanceModes[] = {
         AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
@@ -748,9 +746,8 @@ static bool openStreamForDevice(int32_t deviceId) {
         for (aaudio_format_t format : formats) {
             AAudioStreamBuilder_setFormat(builder, format);
             for (int modeIndex = 0; modeIndex < 2; ++modeIndex) {
-                const aaudio_sharing_mode_t mode = preferShared
-                    ? (modeIndex == 0 ? AAUDIO_SHARING_MODE_SHARED : AAUDIO_SHARING_MODE_EXCLUSIVE)
-                    : (modeIndex == 0 ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED);
+                const aaudio_sharing_mode_t mode = modeIndex == 0
+                    ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED;
                 AAudioStreamBuilder_setSharingMode(builder, mode);
                 result = AAudioStreamBuilder_openStream(builder, &g_stream);
                 if (result == AAUDIO_OK && g_stream) break;
@@ -1098,11 +1095,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
     // Isso também evita reinicializações repetidas por notificações do Android.
     const bool requestedRouteAlreadyActive = requestedDevice <= 0 ||
         g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice;
-    const bool requestedSharingModeActive =
-        g_activeSharedOutput.load(std::memory_order_acquire) ==
-        g_preferSharedOutput.load(std::memory_order_acquire);
-    if (previous == requestedDevice && g_stream &&
-        requestedRouteAlreadyActive && requestedSharingModeActive)
+    if (previous == requestedDevice && g_stream && requestedRouteAlreadyActive)
         return JNI_TRUE;
 
     g_outputMuted.store(true, std::memory_order_release);
@@ -1279,11 +1272,6 @@ JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeActiveOutputDevice
 JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeRequestedOutputDeviceId(
         JNIEnv*, jobject) {
     return g_outputDeviceId.load(std::memory_order_acquire);
-}
-
-JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetTabletCompatibility(
-        JNIEnv*, jobject, jboolean enabled) {
-    g_preferSharedOutput.store(enabled == JNI_TRUE, std::memory_order_release);
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobject) {
