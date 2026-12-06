@@ -770,6 +770,11 @@ static bool openStreamForDevice(int32_t deviceId) {
     }
     g_streamErrorContext = errorContext;
 
+    // O callback precisa interpretar o buffer no mesmo formato que o driver aceitou.
+    // Alguns tablets recusam PCM_FLOAT e abrem somente PCM_I16; sem esta leitura,
+    // o callback trataria áudio 16-bit como float e a saída poderia ficar muda.
+    g_format = AAudioStream_getFormat(g_stream);
+
     g_rate = AAudioStream_getSampleRate(g_stream);
     g_burst = AAudioStream_getFramesPerBurst(g_stream);
     g_activeDeviceId = AAudioStream_getDeviceId(g_stream);
