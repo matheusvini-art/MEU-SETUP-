@@ -805,7 +805,13 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JN
     const int32_t requestedDevice = deviceId > 0 ? deviceId : AAUDIO_UNSPECIFIED;
     std::lock_guard<std::mutex> lock(g_mx);
     const int32_t previous = g_outputDeviceId.exchange(requestedDevice, std::memory_order_acq_rel);
-    if (previous == requestedDevice || !g_syn || !g_stream) return;
+    if (!g_syn || !g_stream) return;
+    // Se a abertura de uma saída USB falhou antes, openStream() pode ter usado
+    // a rota padrão como reserva. Ao selecionar novamente o mesmo USB, tentamos
+    // abrir de novo em vez de ignorar a troca só porque o ID solicitado não mudou.
+    const bool requestedRouteAlreadyActive =
+        requestedDevice <= 0 || g_activeDeviceId.load(std::memory_order_acquire) == requestedDevice;
+    if (previous == requestedDevice && requestedRouteAlreadyActive) return;
     g_outputMuted.store(true, std::memory_order_release);
     LOG("Alterando saída de áudio: dispositivo %d -> %d", previous, requestedDevice);
     closeStream();
