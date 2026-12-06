@@ -61,6 +61,8 @@ class MainActivity : Activity() {
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
+    private var isTabletDevice = false
+    private var tabletAudioCompatibility = false
     private var liveProfile = false
     private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
@@ -308,6 +310,15 @@ class MainActivity : Activity() {
         super.onCreate(s)
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
+        val configuration = resources.configuration
+        val screenSizeClass = configuration.screenLayout and
+            android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
+        isTabletDevice = configuration.smallestScreenWidthDp >= 600 ||
+            screenSizeClass >= android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
+        tabletAudioCompatibility = getSharedPreferences("audio_compatibility", MODE_PRIVATE)
+            .getBoolean("tablet_shared_output", isTabletDevice)
+        // Definido antes de abrir AAudio para o tablet começar pela rota compartilhada.
+        NativeSynth.setTabletCompatibility(tabletAudioCompatibility)
         ensurePadBankInitialized(liveProfile, migrateLegacy = true)
         loadProfilePerformance(liveProfile)
         loadProfileEffects(liveProfile)
@@ -332,7 +343,11 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         loadKnobSettings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
-        status("Carregando sons...", false)
+        status(
+            if (tabletAudioCompatibility) "Carregando sons · compatibilidade de áudio tablet"
+            else "Carregando sons...",
+            false
+        )
 
         Thread {
             val gm = copyAsset("GeneralUser-GS.sf2")
@@ -366,7 +381,13 @@ class MainActivity : Activity() {
                     } else {
                         // nativeInit já abriu a rota automática. Não derruba e reabre
                         // o stream aqui: isso evita um corte de áudio logo ao iniciar.
-                        status("Áudio preparado · rota automática Android (SMK/fone quando conectado)", true)
+                        status(
+                            if (tabletAudioCompatibility)
+                                "Áudio preparado · tablet SHARED · saída automática Android"
+                            else
+                                "Áudio preparado · rota automática Android (SMK/fone quando conectado)",
+                            true
+                        )
                     }
                     startMidi()
                 } else {
@@ -432,9 +453,9 @@ class MainActivity : Activity() {
             val isKeyboard = product.contains("SMK", true) ||
                 product.contains("M-VAVE", true) || product.contains("M VAVE", true)
             val label = when (device.type) {
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do celular"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone do celular (com microfone)$suffix"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone do celular$suffix"
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante interno"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Fone P2 (com microfone)$suffix"
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone P2$suffix"
                 AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE -> "Saída analógica$suffix"
                 AudioDeviceInfo.TYPE_USB_HEADSET -> if (isKeyboard) "Saída AUDIO do SMK · P2 3,5 mm$suffix" else "Saída de áudio USB$suffix"
                 AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY ->
@@ -595,6 +616,39 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("Fechar", null)
+            .setNeutralButton(
+                if (tabletAudioCompatibility) "Compatibilidade SHARED: ligada"
+                else "Ativar compatibilidade SHARED"
+            ) { _, _ ->
+                tabletAudioCompatibility = !tabletAudioCompatibility
+                getSharedPreferences("audio_compatibility", MODE_PRIVATE)
+                    .edit().putBoolean("tablet_shared_output", tabletAudioCompatibility).apply()
+                NativeSynth.setTabletCompatibility(tabletAudioCompatibility)
+                if (ready) {
+                    val route = if (outputManuallySelected) selectedOutputDeviceId else -1
+                    requestOutputRoute(
+                        route,
+                        if (tabletAudioCompatibility)
+                            "Compatibilidade SHARED ativada · rota de fones do Android"
+                        else
+                            "Modo de menor latência reativado · rota Android"
+                    )
+                } else {
+                    status(
+                        if (tabletAudioCompatibility) "Compatibilidade tablet ativada"
+                        else "Compatibilidade tablet desativada",
+                        true
+                    )
+                }
+                Toast.makeText(
+                    this,
+                    if (tabletAudioCompatibility)
+                        "Compatibilidade de áudio ativada. Reabrindo a saída..."
+                    else
+                        "Modo de menor latência ativado. Reabrindo a saída...",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
             .show()
     }
 
