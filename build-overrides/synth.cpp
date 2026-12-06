@@ -74,6 +74,9 @@ static std::atomic<int32_t> g_testToneFrames{0};
 static std::atomic<int32_t> g_testToneTotalFrames{0};
 static float g_testTonePhase = 0.0f; // acessado somente pelo callback AAudio
 static std::atomic<uint64_t> g_audioCallbackCount{0};
+static std::atomic<uint64_t> g_lastMonitoredCallbackCount{0};
+static std::atomic<int> g_stalledCallbackPolls{0};
+static std::atomic<bool> g_recoveryPending{false};
 static std::atomic<int32_t> g_audioPeakPercent{0};
 // Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
 static std::atomic<float> g_masterGain{0.55f};
@@ -688,6 +691,9 @@ static void closeStream() {
     // Invalida primeiro qualquer callback de erro pendente. Uma desconexão antiga
     // nunca poderá fechar o stream novo aberto por uma troca manual de saída.
     g_routeGeneration.fetch_add(1, std::memory_order_acq_rel);
+    g_stalledCallbackPolls.store(0, std::memory_order_release);
+    g_lastMonitoredCallbackCount.store(g_audioCallbackCount.load(std::memory_order_acquire),
+                                       std::memory_order_release);
     AAudioStream* closingStream = g_stream;
     g_stream = nullptr;
     if (closingStream) {
@@ -810,49 +816,97 @@ static bool openStream() {
     return true;
 }
 
+static const char* audioStateName(aaudio_stream_state_t state) {
+    switch (state) {
+        case AAUDIO_STREAM_STATE_UNINITIALIZED: return "UNINIT";
+        case AAUDIO_STREAM_STATE_UNKNOWN: return "UNKNOWN";
+        case AAUDIO_STREAM_STATE_OPEN: return "OPEN";
+        case AAUDIO_STREAM_STATE_STARTING: return "STARTING";
+        case AAUDIO_STREAM_STATE_STARTED: return "STARTED";
+        case AAUDIO_STREAM_STATE_PAUSING: return "PAUSING";
+        case AAUDIO_STREAM_STATE_PAUSED: return "PAUSED";
+        case AAUDIO_STREAM_STATE_FLUSHING: return "FLUSHING";
+        case AAUDIO_STREAM_STATE_FLUSHED: return "FLUSHED";
+        case AAUDIO_STREAM_STATE_STOPPING: return "STOPPING";
+        case AAUDIO_STREAM_STATE_STOPPED: return "STOPPED";
+        case AAUDIO_STREAM_STATE_CLOSING: return "CLOSING";
+        case AAUDIO_STREAM_STATE_CLOSED: return "CLOSED";
+        case AAUDIO_STREAM_STATE_DISCONNECTED: return "DISCONNECTED";
+        default: return "STATE?";
+    }
+}
+
+static void scheduleAudioRecovery(uint64_t expectedGeneration, const char* reason) {
+    bool expected = false;
+    if (!g_recoveryPending.compare_exchange_strong(
+            expected, true, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+        return;
+    }
+
+    try {
+        std::thread([expectedGeneration, reasonText = std::string(reason ? reason : "monitor")] {
+            struct RecoveryPendingReset {
+                ~RecoveryPendingReset() {
+                    g_recoveryPending.store(false, std::memory_order_release);
+                }
+            } resetPending;
+
+            std::lock_guard<std::mutex> lock(g_mx);
+            if (expectedGeneration != g_routeGeneration.load(std::memory_order_acquire) ||
+                !g_syn) {
+                LOG("Ignorando recuperação antiga (%s)", reasonText.c_str());
+                return;
+            }
+
+            LOG("Recuperando motor de áudio: %s", reasonText.c_str());
+            g_outputMuted.store(true, std::memory_order_release);
+            closeStream();
+            if (!openStream()) {
+                g_activeDeviceId.store(0, std::memory_order_release);
+                g_outputMuted.store(true, std::memory_order_release);
+                g_routeFailed.store(true, std::memory_order_release);
+                LOGE("Não foi possível reabrir nenhuma saída de áudio");
+                return;
+            }
+
+            aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+            if (rc != AAUDIO_OK) {
+                LOGE("Falha ao reiniciar saída atual (%d); tentando rota automática", rc);
+                closeStream();
+                g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+                if (openStream()) rc = AAudioStream_requestStart(g_stream);
+            }
+            if (rc != AAUDIO_OK) {
+                closeStream();
+                g_activeDeviceId.store(0, std::memory_order_release);
+                g_outputMuted.store(true, std::memory_order_release);
+                g_routeFailed.store(true, std::memory_order_release);
+                LOGE("Falha também na saída automática: %d", rc);
+                return;
+            }
+
+            g_routeFailed.store(false, std::memory_order_release);
+            g_outputMuted.store(false, std::memory_order_release);
+            g_stalledCallbackPolls.store(0, std::memory_order_release);
+            g_lastMonitoredCallbackCount.store(
+                g_audioCallbackCount.load(std::memory_order_acquire),
+                std::memory_order_release);
+            LOG("Saída de áudio recuperada sem reiniciar os SoundFonts");
+        }).detach();
+    } catch (...) {
+        g_recoveryPending.store(false, std::memory_order_release);
+        LOGE("Não foi possível iniciar a thread de recuperação de áudio");
+    }
+}
+
 static void onError(AAudioStream*, void* userData, aaudio_result_t err) {
     LOGE("AAudio callback error: %d", err);
     if (err != AAUDIO_ERROR_DISCONNECTED || !userData) return;
 
-    // Copia a geração enquanto o contexto do stream ainda está válido. A thread
-    // só recupera o áudio se o erro ainda pertencer à rota atualmente ativa.
+    // O callback só agenda a recuperação; fechar/reabrir acontece fora da thread de áudio.
     const uint64_t failedGeneration =
         static_cast<StreamErrorContext*>(userData)->generation;
-    std::thread([failedGeneration] {
-        std::lock_guard<std::mutex> lock(g_mx);
-        if (failedGeneration != g_routeGeneration.load(std::memory_order_acquire) ||
-            !g_syn || !g_stream) {
-            LOG("Ignorando recuperação de uma rota de áudio antiga");
-            return;
-        }
-
-        g_outputMuted.store(true, std::memory_order_release);
-        closeStream();
-        if (!openStream()) {
-            g_activeDeviceId.store(0, std::memory_order_release);
-            g_routeFailed.store(true, std::memory_order_release);
-            LOGE("AAudio não conseguiu recuperar a saída após desconexão");
-            return;
-        }
-
-        aaudio_result_t rc = AAudioStream_requestStart(g_stream);
-        if (rc != AAUDIO_OK) {
-            LOGE("Falha ao reiniciar rota atual (%d); tentando saída automática", rc);
-            closeStream();
-            g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
-            if (openStream()) rc = AAudioStream_requestStart(g_stream);
-            if (rc != AAUDIO_OK) {
-                closeStream();
-                g_outputMuted.store(true, std::memory_order_release);
-                g_activeDeviceId.store(0, std::memory_order_release);
-                g_routeFailed.store(true, std::memory_order_release);
-                LOGE("Falha também na recuperação pela saída automática: %d", rc);
-                return;
-            }
-        }
-        g_routeFailed.store(false, std::memory_order_release);
-        LOG("Saída AAudio recuperada sem reiniciar o sintetizador");
-    }).detach();
+    scheduleAudioRecovery(failedGeneration, "AAudio DISCONNECTED");
 }
 
 extern "C" {
@@ -1126,11 +1180,18 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetBursts(JNIEnv*,
 }
 
 JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* env, jobject) {
-    char buffer[320] = "áudio parado";
-    if (!g_stream && g_routeFailed.load(std::memory_order_acquire)) {
-        snprintf(buffer, sizeof(buffer), "USB solicitado não abriu · sem rota alternativa · ID=%d",
+    // Serializa a leitura do stream com trocas de rota; esta consulta roda no monitor,
+    // nunca na thread de interface nem no callback de áudio.
+    std::lock_guard<std::mutex> lock(g_mx);
+    char buffer[512] = "áudio parado";
+    if (g_syn && !g_stream && g_routeFailed.load(std::memory_order_acquire)) {
+        snprintf(buffer, sizeof(buffer), "MOTOR SEM SAÍDA · recuperação pendente · pedido=%d",
                  g_outputDeviceId.load(std::memory_order_acquire));
+        scheduleAudioRecovery(g_routeGeneration.load(std::memory_order_acquire),
+                              "stream ausente detectado pelo monitor");
+        return env->NewStringUTF(buffer);
     }
+
     if (g_stream && g_rate > 0) {
         const int32_t xruns = AAudioStream_getXRunCount(g_stream);
         adaptBufferFromXruns(xruns);
@@ -1146,14 +1207,50 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
         const char* modeName = mode == 0 ? "AUTO" : "FIXO";
         const char* rec = g_recActive.load(std::memory_order_acquire) ? " REC" : "";
         const uint64_t dropped = g_eventDropped.load(std::memory_order_acquire);
+        const uint64_t callbacks = g_audioCallbackCount.load(std::memory_order_acquire);
+        const int peak = g_audioPeakPercent.load(std::memory_order_acquire);
+        aaudio_stream_state_t state = AAUDIO_STREAM_STATE_UNKNOWN;
+        AAudioStream_getState(g_stream, &state);
+
+        if (state == AAUDIO_STREAM_STATE_STARTED) {
+            const uint64_t previous = g_lastMonitoredCallbackCount.exchange(
+                callbacks, std::memory_order_acq_rel);
+            if (callbacks == previous) {
+                const int stalled = g_stalledCallbackPolls.fetch_add(1, std::memory_order_acq_rel) + 1;
+                if (stalled >= 3) {
+                    scheduleAudioRecovery(g_routeGeneration.load(std::memory_order_acquire),
+                                          "callbacks de áudio pararam");
+                }
+            } else {
+                g_stalledCallbackPolls.store(0, std::memory_order_release);
+            }
+        } else if (state == AAUDIO_STREAM_STATE_DISCONNECTED ||
+                   state == AAUDIO_STREAM_STATE_STOPPED ||
+                   state == AAUDIO_STREAM_STATE_CLOSED) {
+            scheduleAudioRecovery(g_routeGeneration.load(std::memory_order_acquire),
+                                  audioStateName(state));
+        }
+
         snprintf(buffer, sizeof(buffer),
-                 "%dkHz %s %s · %s %dx · buf:%df/%.1fms · XR:%d · MIDI drop:%llu · %d/%d%s",
+                 "%dkHz %s %s · %s %dx · buf:%df/%.1fms · XR:%d · PK:%d%% · CB:%llu · MIDI drop:%llu · dev:%d/%d · %s%s",
                  g_rate / 1000, format, route, modeName, burstLevel,
-                 size, bufferMs, std::max(0, xruns),
+                 size, bufferMs, std::max(0, xruns), peak,
+                 static_cast<unsigned long long>(callbacks),
                  static_cast<unsigned long long>(dropped),
-                 g_activeDeviceId.load(), g_outputDeviceId.load(), rec);
+                 g_activeDeviceId.load(), g_outputDeviceId.load(),
+                 audioStateName(state), rec);
     }
     return env->NewStringUTF(buffer);
+}
+
+JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeActiveOutputDeviceId(
+        JNIEnv*, jobject) {
+    return g_activeDeviceId.load(std::memory_order_acquire);
+}
+
+JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeRequestedOutputDeviceId(
+        JNIEnv*, jobject) {
+    return g_outputDeviceId.load(std::memory_order_acquire);
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobject) {
@@ -1174,6 +1271,10 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_autoBufferBursts.store(1, std::memory_order_release);
     g_lastXRunCount.store(-1, std::memory_order_release);
     g_stableXRunPolls.store(0, std::memory_order_release);
+    g_stalledCallbackPolls.store(0, std::memory_order_release);
+    g_lastMonitoredCallbackCount.store(g_audioCallbackCount.load(std::memory_order_acquire),
+                                       std::memory_order_release);
+    g_recoveryPending.store(false, std::memory_order_release);
     resetEventQueue();
     g_floatBuffer.clear();
     g_delayL.clear();
