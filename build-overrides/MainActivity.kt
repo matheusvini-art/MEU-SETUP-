@@ -1703,6 +1703,9 @@ class MainActivity : Activity() {
             status("Áudio ainda não está pronto", false)
             return
         }
+        // Tom senoidal independente do SoundFont: confirma se o fluxo AAudio
+        // está realmente entregando amostras à saída do Android.
+        NativeSynth.testTone()
         val channel = if (drumMode) 9 else 0
         val note = if (drumMode) 36 else 72
         val token = ++testToken
