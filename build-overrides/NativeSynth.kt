@@ -18,7 +18,6 @@ object NativeSynth {
     private external fun nativeSetOutputDevice(deviceId: Int): Boolean
     private external fun nativeActiveOutputDeviceId(): Int
     private external fun nativeRequestedOutputDeviceId(): Int
-    private external fun nativeSetTabletCompatibility(enabled: Boolean)
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
     private external fun nativeSetDrumVolume(volume: Float)
@@ -42,7 +41,6 @@ object NativeSynth {
     fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(deviceId)
     fun activeOutputDeviceId(): Int = nativeActiveOutputDeviceId()
     fun requestedOutputDeviceId(): Int = nativeRequestedOutputDeviceId()
-    fun setTabletCompatibility(enabled: Boolean) = nativeSetTabletCompatibility(enabled)
     fun setBursts(n: Int) = nativeSetBursts(n)
     fun setPad(enabled: Boolean, volume: Float) = nativeSetPad(enabled, volume.coerceIn(0f, 1f))
     fun setDrumVolume(volume: Float) {
