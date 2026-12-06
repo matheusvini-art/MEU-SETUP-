@@ -90,6 +90,7 @@ class MainActivity : Activity() {
     @Volatile private var padEnabled = false
     @Volatile private var padVolume = 0.45f
     @Volatile private var masterLevel = 0.55f
+    @Volatile private var drumLevel = 1.0f
     @Volatile private var reverbLevel = 0f
     @Volatile private var delayLevel = 0f
     @Volatile private var reverbEnabled = false
@@ -173,13 +174,16 @@ class MainActivity : Activity() {
     private val padPreferences by lazy { getSharedPreferences("custom_drum_pads", MODE_PRIVATE) }
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
     private val midiLedPreferences by lazy { getSharedPreferences("midi_rgb_lights", MODE_PRIVATE) }
+    // Mapeamento inicial dos oito encoders do SMK-37 Pro.
+    // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
     private val knobTargets = arrayOf(
         "MASTER", "DELAY", "REVERB", "PAD_VOLUME",
-        "REVERB_TOGGLE", "DELAY_TOGGLE", "PAD_TOGGLE", "NONE"
+        "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "DRUM_VOLUME"
     )
     private val knobTargetLabels = arrayOf(
-        "Volume master", "Nível do delay", "Nível do reverb", "Volume do pad",
-        "Liga/desliga reverb", "Liga/desliga delay", "Liga/desliga pad", "Sem função"
+        "Volume master", "Quantidade de delay", "Quantidade de reverb", "Ambiente · volume",
+        "Ambiente · ligar/desligar", "Delay · ligar/desligar",
+        "Reverb · ligar/desligar", "Bateria · volume"
     )
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
@@ -284,6 +288,7 @@ class MainActivity : Activity() {
                     ready = true
                     choose(selectedPreset)
                     NativeSynth.drumKit(drumKits[selectedDrumKit].program)
+                    NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
                     NativeSynth.gain(masterLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
@@ -1228,6 +1233,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setDrumVolume(level: Float) {
+        drumLevel = level.coerceIn(0f, 1f)
+        if (ready) NativeSynth.cc(9, 7, (drumLevel * 127f).toInt().coerceIn(0, 127))
+    }
+
     private fun setPadVolume(level: Float) {
         padVolume = level.coerceIn(0f, 1f)
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
@@ -1345,9 +1355,21 @@ class MainActivity : Activity() {
 
     private fun loadKnobSettings() {
         for (index in 0 until 8) {
-            val savedTarget = knobPreferences.getString("k${index + 1}_target", null)
-            if (savedTarget != null && knobTargets.contains(savedTarget))
-                knobTargets[index] = savedTarget
+            val key = "k${index + 1}_target"
+            val savedTarget = knobPreferences.getString(key, null)
+            if (savedTarget != null && knobTargets.contains(savedTarget)) {
+                // Atualiza os antigos alvos padrão para o novo mapa completo de fábrica,
+                // mas mantém qualquer função personalizada escolhida pelo usuário.
+                val migratedTarget = when {
+                    index == 4 && savedTarget == "REVERB_TOGGLE" -> "PAD_TOGGLE"
+                    index == 6 && savedTarget == "PAD_TOGGLE" -> "REVERB_TOGGLE"
+                    index == 7 && savedTarget == "NONE" -> "DRUM_VOLUME"
+                    else -> savedTarget
+                }
+                knobTargets[index] = migratedTarget
+                if (migratedTarget != savedTarget)
+                    knobPreferences.edit().putString(key, migratedTarget).apply()
+            }
             val cc = knobPreferences.getInt("k${index + 1}_cc", -1)
             val channel = knobPreferences.getInt("k${index + 1}_channel", -1)
             if (cc in 0..127 && channel in 0..15) {
@@ -1366,7 +1388,7 @@ class MainActivity : Activity() {
 
     private fun knobTargetsTargetChoices(): List<String> =
         listOf("MASTER", "DELAY", "REVERB", "PAD_VOLUME",
-            "REVERB_TOGGLE", "DELAY_TOGGLE", "PAD_TOGGLE", "NONE")
+            "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "DRUM_VOLUME")
 
     private fun showKnobMappingDialog() {
         val content = LinearLayout(this).apply {
@@ -1374,7 +1396,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
         content.addView(label(
-            "Escolha a função de cada knob. Depois toque em APRENDER e gire somente o knob indicado no controlador MIDI.",
+            "Mapa recomendado: K1 master, K2 delay, K3 reverb, K4 ambiente, K5 liga/desliga ambiente, K6 delay, K7 reverb e K8 volume da bateria. Toque em APRENDER uma vez para registrar o CC físico de cada knob; o vínculo fica salvo.",
             10, muted, false
         ).apply { setPadding(0, 0, 0, dp(10)) })
 
@@ -1493,6 +1515,7 @@ class MainActivity : Activity() {
             "REVERB_TOGGLE" -> setReverbEnabled(midiValue >= 64)
             "DELAY_TOGGLE" -> setDelayEnabled(midiValue >= 64)
             "PAD_TOGGLE" -> setPadEnabled(midiValue >= 64)
+            "DRUM_VOLUME" -> setDrumVolume(amount)
         }
     }
 
