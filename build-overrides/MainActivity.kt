@@ -189,6 +189,7 @@ class MainActivity : Activity() {
     @Volatile private var lastAudioTrackRecoveryAt = 0L
     @Volatile private var audioTrackRecoveryAttempts = 0
     @Volatile private var audioFocusScale = 1.0f
+    @Volatile private var uiCreated = false
     @Volatile private var activityDestroyed = false
     private var testToken = 0
     private var recordingActive = false
@@ -368,6 +369,7 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         setContentView(buildUi())
+        uiCreated = true
         loadKnobSettings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
@@ -486,7 +488,7 @@ class MainActivity : Activity() {
                     AudioManager.AUDIOFOCUS_GAIN -> {
                         audioFocusScale = 1.0f
                         if (ready) NativeSynth.gain(masterLevel)
-                        if (::status.isInitialized && !activityDestroyed) status("Foco de áudio recuperado", true)
+                        if (uiCreated && !activityDestroyed) status("Foco de áudio recuperado", true)
                     }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                         audioFocusScale = 0.20f
@@ -496,7 +498,7 @@ class MainActivity : Activity() {
                     AudioManager.AUDIOFOCUS_LOSS -> {
                         audioFocusScale = 0.0f
                         if (ready) NativeSynth.gain(0f)
-                        if (::status.isInitialized && !activityDestroyed) status("Áudio pausado temporariamente por outro aplicativo", false)
+                        if (uiCreated && !activityDestroyed) status("Áudio pausado temporariamente por outro aplicativo", false)
                     }
                 }
             }
