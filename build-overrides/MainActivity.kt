@@ -262,7 +262,9 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
-        selectedOutputDeviceId = -1
+        // Rota padrão: alto-falante interno, como na versão em que o áudio funcionava.
+        // Fones e saídas USB continuam disponíveis no seletor.
+        selectedOutputDeviceId = internalSpeakerDeviceId()
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -370,6 +372,13 @@ class MainActivity : Activity() {
         return listOf(OutputChoice(-1, "Saída padrão do Android · alto-falante/fone")) + found
     }
 
+    private fun internalSpeakerDeviceId(): Int {
+        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            ?.id ?: 0
+    }
+
     private fun preferredKeyboardOutputId(): Int? {
         // Prioridade principal: saída de áudio USB do teclado/interface.
         return outputChoices.firstOrNull {
@@ -381,7 +390,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectedOutputLabel(): String =
-        if (selectedOutputDeviceId < 0) "Saída padrão · alto-falante/fone"
+        if (selectedOutputDeviceId <= 0) "Saída padrão do Android · alto-falante/fone"
         else outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
             ?: "Saída externa"
 
@@ -394,9 +403,9 @@ class MainActivity : Activity() {
         val selectedStillAvailable = selectedOutputDeviceId < 0 ||
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
         if (!selectedStillAvailable) {
-            selectedOutputDeviceId = -1
-            if (ready) NativeSynth.setOutputDevice(-1)
-            status("Saída externa desconectada · usando saída padrão do Android", true)
+            selectedOutputDeviceId = internalSpeakerDeviceId()
+            if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId)
+            status("Saída anterior desconectada · voltando ao alto-falante do celular", true)
         }
         updateOutputButton()
     }
