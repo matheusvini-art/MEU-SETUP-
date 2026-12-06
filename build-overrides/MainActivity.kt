@@ -46,6 +46,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
@@ -152,6 +153,11 @@ class MainActivity : Activity() {
     @Volatile private var selectedOutputDeviceId = -1
     @Volatile private var outputManuallySelected = false
     private var outputChoices: List<OutputChoice> = emptyList()
+    private val outputRouteExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "KW-AudioRoute").apply { isDaemon = true }
+    }
+    private val outputRouteRequest = AtomicInteger(0)
+    @Volatile private var activityDestroyed = false
     private var testToken = 0
     private var recordingActive = false
     private var recordingUri: Uri? = null
@@ -337,14 +343,16 @@ class MainActivity : Activity() {
                         outputChoices = queryOutputChoices()
                         selectedOutputDeviceId = -1
                     }
-                    val startupRouteOk = NativeSynth.setOutputDevice(selectedOutputDeviceId)
-                    status(
-                        if (selectedOutputDeviceId <= 0)
-                            "Áudio preparado · rota automática Android (SMK/fone quando conectado)"
-                        else
-                            "Saída solicitada · ${selectedOutputLabel()}",
-                        startupRouteOk
-                    )
+                    if (outputManuallySelected && selectedOutputDeviceId > 0) {
+                        requestOutputRoute(
+                            selectedOutputDeviceId,
+                            "Saída solicitada · ${selectedOutputLabel()}"
+                        )
+                    } else {
+                        // nativeInit já abriu a rota automática. Não derruba e reabre
+                        // o stream aqui: isso evita um corte de áudio logo ao iniciar.
+                        status("Áudio preparado · rota automática Android (SMK/fone quando conectado)", true)
+                    }
                     startMidi()
                 } else {
                     status("Falha ao iniciar áudio · confira a saída", false)
@@ -451,32 +459,56 @@ class MainActivity : Activity() {
         if (::outputButton.isInitialized) outputButton.text = selectedOutputLabel()
     }
 
+    /**
+     * Troca a rota fora da thread de interface. O AAudio pode levar algum tempo para
+     * fechar/liberar o dispositivo anterior; a tela e o teclado continuam responsivos.
+     * A fila serializa as trocas e descarta pedidos antigos ainda não iniciados.
+     */
+    private fun requestOutputRoute(deviceId: Int, successMessage: String) {
+        val requestId = outputRouteRequest.incrementAndGet()
+        if (!ready) {
+            status("O áudio ainda está iniciando · a saída será aplicada em seguida", true)
+            return
+        }
+        status("Trocando saída de áudio...", true)
+        try {
+            outputRouteExecutor.execute routeTask@{
+                if (activityDestroyed || requestId != outputRouteRequest.get()) return@routeTask
+                val routeOk = try {
+                    NativeSynth.setOutputDevice(deviceId)
+                } catch (_: Exception) {
+                    false
+                }
+                ui.post {
+                    if (activityDestroyed || requestId != outputRouteRequest.get()) return@post
+                    if (routeOk) status(successMessage, true)
+                    else status("Falha ao trocar a saída de áudio · confira a conexão", false)
+                    info.text = NativeSynth.info()
+                    updateOutputButton()
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            status("Não foi possível iniciar a troca de saída de áudio", false)
+        }
+    }
+
     private fun onAudioDevicesChanged() {
         outputChoices = queryOutputChoices()
         val selectedStillAvailable = selectedOutputDeviceId <= 0 ||
             outputChoices.any { it.deviceId == selectedOutputDeviceId }
 
         if (!selectedStillAvailable) {
-            // A saída escolhida foi removida: volta para a rota automática do Android.
+            // A saída manual foi removida. Solicita a rota automática em background.
             selectedOutputDeviceId = -1
             outputManuallySelected = false
-            val routeOk = if (ready) NativeSynth.setOutputDevice(-1) else true
-            status(
-                if (routeOk) "Saída removida · rota automática Android reativada"
-                else "Não foi possível reabrir a rota automática",
-                routeOk
-            )
-        } else if (!outputManuallySelected) {
-            // Ao conectar/desconectar USB, reabre a rota automática para o Android
-            // encaminhar o áudio ao dispositivo de mídia preferido (SMK/fone, se disponível).
-            selectedOutputDeviceId = -1
-            val routeOk = if (ready) NativeSynth.setOutputDevice(-1) else true
-            status(
-                if (routeOk) "Rota automática atualizada · Android seleciona SMK/fone disponível"
-                else "Não foi possível atualizar a rota automática de áudio",
-                routeOk
-            )
+            if (ready) {
+                requestOutputRoute(-1, "Saída removida · rota automática Android reativada")
+            } else {
+                status("Saída removida · rota automática será usada", true)
+            }
         }
+        // Na rota automática, não reinicia o stream a cada notificação do Android.
+        // O AAudio acompanha a rota do sistema ou recupera o fluxo se houver disconnect.
         updateOutputButton()
     }
 
@@ -489,17 +521,15 @@ class MainActivity : Activity() {
                 val choice = outputChoices[which]
                 selectedOutputDeviceId = choice.deviceId
                 outputManuallySelected = choice.deviceId > 0
-                val routeOk = if (ready) NativeSynth.setOutputDevice(choice.deviceId) else true
                 updateOutputButton()
-                if (!routeOk) {
-                    status(
-                        "A rota solicitada não abriu. Confira os IDs ativo/pedido no diagnóstico.",
-                        false
-                    )
-                } else if (choice.deviceId <= 0) {
-                    status("Rota automática Android ativa · SMK/fone quando conectado", true)
+                val message = if (choice.deviceId <= 0)
+                    "Rota automática Android ativa · SMK/fone quando conectado"
+                else
+                    "Saída solicitada · ${choice.label}"
+                if (ready) {
+                    requestOutputRoute(choice.deviceId, message)
                 } else {
-                    status("Saída solicitada · ${choice.label}", true)
+                    status("Saída selecionada · será aplicada quando o áudio iniciar", true)
                 }
             }
             .setNegativeButton("Fechar", null)
@@ -3482,6 +3512,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        activityDestroyed = true
+        outputRouteRequest.incrementAndGet()
+        outputRouteExecutor.shutdownNow()
         if (recordingActive) stopRecording(false)
         synthPianoKeyboard?.releaseAll()
         sendTouchPitchBend(8192)
