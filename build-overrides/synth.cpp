@@ -570,9 +570,12 @@ static bool openStreamForDevice(int32_t deviceId) {
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    // Mantém a mesma categoria de saída da versão funcional: mídia/música.
+    // Uso e conteúdo de mídia são configuráveis pelo AAudio a partir da API 28.
+    // Em API 26/27, mantemos os padrões do AAudio (saída de mídia) para compatibilidade.
+#if __ANDROID_API__ >= 28
     AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
     AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+#endif
     if (deviceId > 0) AAudioStreamBuilder_setDeviceId(builder, deviceId);
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
