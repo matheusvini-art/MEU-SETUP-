@@ -1025,7 +1025,8 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
         return JNI_TRUE;
 
     g_outputMuted.store(true, std::memory_order_release);
-    if (g_stream) closeStream();
+    // Mesmo sem stream aberto, invalida qualquer recuperação atrasada da rota anterior.
+    closeStream();
 
     LOG("Abrindo rota de áudio: dispositivo anterior=%d solicitado=%d", previous, requestedDevice);
     if (!openStream()) {
