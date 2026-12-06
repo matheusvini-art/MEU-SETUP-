@@ -1532,19 +1532,21 @@ class MainActivity : Activity() {
     }
 
     private fun updateQuickEffectButtons() {
-        quickReverbButton?.apply {
-            text = if (reverbEnabled) "REVERB ON" else "REVERB OFF"
-            background = if (reverbEnabled)
-                gradientSurface(Color.parseColor("#7054C8"), Color.parseColor("#3E2D75"), Color.parseColor("#A98BFF"), 1, 10)
-            else
-                gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
-        }
-        quickDelayButton?.apply {
-            text = if (delayEnabled) "DELAY ON" else "DELAY OFF"
-            background = if (delayEnabled)
-                gradientSurface(Color.parseColor("#315F91"), Color.parseColor("#203F62"), Color.parseColor("#5D91C8"), 1, 10)
-            else
-                gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+        ui.post {
+            quickReverbButton?.apply {
+                text = if (reverbEnabled) "REVERB ON" else "REVERB OFF"
+                background = if (reverbEnabled)
+                    gradientSurface(Color.parseColor("#7054C8"), Color.parseColor("#3E2D75"), Color.parseColor("#A98BFF"), 1, 10)
+                else
+                    gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+            }
+            quickDelayButton?.apply {
+                text = if (delayEnabled) "DELAY ON" else "DELAY OFF"
+                background = if (delayEnabled)
+                    gradientSurface(Color.parseColor("#315F91"), Color.parseColor("#203F62"), Color.parseColor("#5D91C8"), 1, 10)
+                else
+                    gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+            }
         }
     }
 
