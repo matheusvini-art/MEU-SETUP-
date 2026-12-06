@@ -1499,7 +1499,7 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            addView(actionShortcuts, HorizontalScrollView.LayoutParams(-2, -1))
+            addView(actionShortcuts, android.view.ViewGroup.LayoutParams(-2, -1))
         }
         fun addShortcut(title: String, accent: Int, action: () -> Unit): TextView {
             val button = tile(title, 9).apply {
