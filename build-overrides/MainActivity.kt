@@ -263,8 +263,9 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
-        // Prioridade combinada: áudio USB do SMK (fone/P10); celular é apenas reserva.
-        selectedOutputDeviceId = preferredKeyboardOutputId() ?: internalSpeakerDeviceId()
+        // Prioridade USB quando disponível; sem USB, deixa a rota padrão com o Android.
+        // Isso evita forçar um ID de alto-falante que alguns tablets não aceitam no AAudio.
+        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
         outputManuallySelected = false
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
@@ -417,10 +418,10 @@ class MainActivity : Activity() {
         } else if (!selectedStillAvailable) {
             // A saída USB foi removida: usa o alto-falante interno como reserva,
             // sem deixar o motor de áudio silenciado.
-            selectedOutputDeviceId = internalSpeakerDeviceId()
+            selectedOutputDeviceId = -1
             outputManuallySelected = false
             if (ready) NativeSynth.setOutputDevice(selectedOutputDeviceId)
-            status("Áudio USB desconectado · reserva no alto-falante do celular", true)
+            status("Áudio USB desconectado · rota padrão do Android", true)
         }
         updateOutputButton()
     }
