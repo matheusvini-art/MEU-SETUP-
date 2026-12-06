@@ -16,6 +16,8 @@ object NativeSynth {
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeTestTone()
     private external fun nativeSetOutputDevice(deviceId: Int): Boolean
+    private external fun nativeActiveOutputDeviceId(): Int
+    private external fun nativeRequestedOutputDeviceId(): Int
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
     private external fun nativeSetDrumVolume(volume: Float)
@@ -37,6 +39,8 @@ object NativeSynth {
     fun gain(value: Float) = nativeEvent(GAIN, 0, (value * 1000).toInt(), 0)
     fun panic() = nativeEvent(PANIC, 0, 0, 0)
     fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(deviceId)
+    fun activeOutputDeviceId(): Int = nativeActiveOutputDeviceId()
+    fun requestedOutputDeviceId(): Int = nativeRequestedOutputDeviceId()
     fun setBursts(n: Int) = nativeSetBursts(n)
     fun setPad(enabled: Boolean, volume: Float) = nativeSetPad(enabled, volume.coerceIn(0f, 1f))
     fun setDrumVolume(volume: Float) {
