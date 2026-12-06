@@ -27,6 +27,7 @@ jobs:
           cp build-overrides/NativeSynth.kt KeysWorship2/app/src/main/java/com/keysworship/NativeSynth.kt
           cp build-overrides/SynthPianoKeyboard.kt KeysWorship2/app/src/main/java/com/keysworship/SynthPianoKeyboard.kt
           cp build-overrides/synth.cpp KeysWorship2/app/src/main/cpp/synth.cpp
+          cp build-overrides/VideoAudioMuxer.kt KeysWorship2/app/src/main/java/com/keysworship/VideoAudioMuxer.kt
           test -f KeysWorship2/app/build.gradle.kts
           test -f KeysWorship2/settings.gradle.kts
 
