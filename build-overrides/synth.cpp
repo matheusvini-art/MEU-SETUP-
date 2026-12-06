@@ -1283,6 +1283,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     if (g_set) { delete_fluid_settings(g_set); g_set = nullptr; }
     g_sf[0] = g_sf[1] = -1;
     g_activeDeviceId = 0;
+    g_activeSharedOutput.store(false, std::memory_order_release);
     g_routeFailed.store(false, std::memory_order_release);
     g_testToneFrames.store(0, std::memory_order_release);
     g_testToneTotalFrames.store(0, std::memory_order_release);
