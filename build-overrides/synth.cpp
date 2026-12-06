@@ -74,6 +74,7 @@ static std::atomic<uint64_t> g_audioCallbackCount{0};
 static std::atomic<int32_t> g_audioPeakPercent{0};
 // Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
 static std::atomic<float> g_masterGain{0.55f};
+static std::atomic<float> g_drumSampleGain{1.0f};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
 // 0 = AUTO (ajuste dinâmico); valores positivos representam múltiplos do burst AAudio.
 static std::atomic<int> g_bursts{0};
@@ -302,6 +303,7 @@ static void processCustomPads(float* samples, int32_t frames) {
     if (!samples || frames <= 0) return;
     g_customPadReaders.fetch_add(1, std::memory_order_seq_cst);
     const int outputRate = g_rate > 0 ? g_rate : 48000;
+    const float drumGain = g_drumSampleGain.load(std::memory_order_acquire);
     for (int pad = 0; pad < 16; ++pad) {
         if (!g_customPadPlaying[pad]) continue;
         CustomPadSample* sound = g_customPadSamples[pad].load(std::memory_order_acquire);
@@ -319,7 +321,7 @@ static void processCustomPads(float* samples, int32_t frames) {
                 position = 0.0;
                 break;
             }
-            const float value = sound->mono[sourceIndex] * 0.72f;
+            const float value = sound->mono[sourceIndex] * 0.72f * drumGain;
             samples[frame * 2] += value;
             samples[frame * 2 + 1] += value;
             position += step;
@@ -894,6 +896,12 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPad(
         static_cast<int>(std::max(0.0f, std::min(1.0f, volume)) * 1000.0f), 0});
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetDrumVolume(
+        JNIEnv*, jobject, jfloat volume) {
+    g_drumSampleGain.store(std::max(0.0f, std::min(1.0f, volume)),
+                           std::memory_order_release);
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
         JNIEnv*, jobject, jfloat reverb, jfloat delay,
         jboolean reverbEnabled, jboolean delayEnabled) {
@@ -1096,6 +1104,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_testToneTotalFrames.store(0, std::memory_order_release);
     g_audioPeakPercent.store(0, std::memory_order_release);
     g_masterGain.store(0.55f, std::memory_order_release);
+    g_drumSampleGain.store(1.0f, std::memory_order_release);
     g_bursts.store(0, std::memory_order_release);
     g_autoBufferBursts.store(1, std::memory_order_release);
     g_lastXRunCount.store(-1, std::memory_order_release);
