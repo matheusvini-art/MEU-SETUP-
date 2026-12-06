@@ -289,8 +289,12 @@ class MainActivity : Activity() {
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     restoreSavedPadSamples()
 
-                    // Tenta a USB somente depois que o sintetizador já está pronto.
-                    // Só informa que o SMK está ativo quando o AAudio confirma a rota.
+                    // Se o SMK já estava conectado antes de abrir o app, atualiza a lista
+                    // novamente e tenta sua saída USB depois que o sintetizador está pronto.
+                    if (!outputManuallySelected) {
+                        outputChoices = queryOutputChoices()
+                        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
+                    }
                     val startupRouteOk = NativeSynth.setOutputDevice(selectedOutputDeviceId)
                     if (selectedOutputDeviceId > 0) {
                         status(
