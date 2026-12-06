@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
+    private var tightLandscape = false
     private var useAudioTrackBackend = false
     @Volatile private var tabletAudioTrack: AudioTrack? = null
     @Volatile private var tabletTrackRunning = false
@@ -1260,14 +1261,15 @@ class MainActivity : Activity() {
 
     private fun buildUi(): View {
         compactLayout = resources.configuration.screenWidthDp < 720
+        tightLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && resources.configuration.screenHeightDp < 560
         val root = LinearLayout(this).apply {
             orientation = if (compactLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             background = gradientSurface(
                 Color.parseColor("#172A40"), Color.parseColor("#080F18"),
                 Color.parseColor("#1C2A3B"), 1, 0
             )
-            setPadding(dp(if (compactLayout) 8 else 14), dp(if (compactLayout) 8 else 12),
-                dp(if (compactLayout) 8 else 14), dp(if (compactLayout) 8 else 12))
+            setPadding(dp(if (compactLayout || tightLandscape) 8 else 14), dp(if (compactLayout || tightLandscape) 8 else 12),
+                dp(if (compactLayout || tightLandscape) 8 else 14), dp(if (compactLayout || tightLandscape) 8 else 12))
         }
 
         // Painel lateral: conexão, áudio e controles.
@@ -1278,8 +1280,8 @@ class MainActivity : Activity() {
                 Color.parseColor("#2C3D52"), 1, 22
             )
             elevation = dp(7).toFloat()
-            setPadding(dp(if (compactLayout) 10 else 17), dp(if (compactLayout) 10 else 17),
-                dp(if (compactLayout) 10 else 17), dp(if (compactLayout) 10 else 16))
+            setPadding(dp(if (compactLayout) 10 else if (tightLandscape) 12 else 17), dp(if (compactLayout || tightLandscape) 10 else 17),
+                dp(if (compactLayout) 10 else if (tightLandscape) 12 else 17), dp(if (compactLayout || tightLandscape) 10 else 16))
         }
         val sidebarScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -1290,7 +1292,7 @@ class MainActivity : Activity() {
         root.addView(
             sidebarScroll,
             if (compactLayout) LinearLayout.LayoutParams(-1, dp(166))
-            else LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.MATCH_PARENT)
+            else LinearLayout.LayoutParams(dp(if (tightLandscape) 218 else 252), LinearLayout.LayoutParams.MATCH_PARENT)
         )
 
         val brandRow = LinearLayout(this).apply {
@@ -1602,7 +1604,7 @@ class MainActivity : Activity() {
                 Color.parseColor("#34485F"), 1, 22
             )
             elevation = dp(8).toFloat()
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setPadding(dp(if (tightLandscape) 12 else 18), dp(if (tightLandscape) 10 else 16), dp(if (tightLandscape) 12 else 18), dp(if (tightLandscape) 10 else 16))
         }
         root.addView(
             mainPanel,
@@ -1777,7 +1779,7 @@ class MainActivity : Activity() {
             octaveCount = if (compactLayout) 2 else 3
         )
         synthPianoKeyboard = virtualKeyboard
-        pianoSection.addView(virtualKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 112 else 132)))
+        pianoSection.addView(virtualKeyboard, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 112 else if (tightLandscape) 94 else 132)))
         mainPanel.addView(pianoSection, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(6)
         })
@@ -1826,7 +1828,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(3), 0, 0)
             })
             cardView.addView(wheel, LinearLayout.LayoutParams(
-                dp(if (compactLayout) 40 else 48), dp(if (compactLayout) 66 else 104)
+                dp(if (compactLayout) 40 else if (tightLandscape) 42 else 48), dp(if (compactLayout) 66 else if (tightLandscape) 58 else 104)
             ))
             cardView.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
             touchControls.addView(cardView, LinearLayout.LayoutParams(0, -1, 1f).apply {
@@ -1861,8 +1863,8 @@ class MainActivity : Activity() {
         modValueLabel = modText
 
         touchControlPanel = touchControls
-        mainPanel.addView(touchControls, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 78 else 116)).apply {
-            topMargin = dp(8)
+        mainPanel.addView(touchControls, LinearLayout.LayoutParams(-1, dp(if (compactLayout) 78 else if (tightLandscape) 72 else 116)).apply {
+            topMargin = dp(if (tightLandscape) 4 else 8)
         })
         renderGrid()
         setMode(drumMode, persistProfile = false)
