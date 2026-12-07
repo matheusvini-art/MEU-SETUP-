@@ -798,6 +798,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun stopAudioSession() {
+        releasePhysicalMidiState()
+        synthPianoKeyboard?.releaseAll()
+        closeMidi()
+        stopTabletAudioTrack()
+        if (ready) NativeSynth.panic()
+        NativeSynth.stop()
+        ready = false
+        stopService(Intent(this, AudioEngineService::class.java))
+        status("Sessão de áudio encerrada", false)
+        finish()
+    }
+
     private fun requestMusicAudioFocus() {
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         if (audioFocusHeld && audioFocusRequest != null) return
@@ -1807,7 +1820,8 @@ class MainActivity : Activity() {
                     "Perfil Igreja / ao vivo", "Perfil Casa / estudo",
                     "Biblioteca de SoundFonts", "Meus presets",
                     "Resposta e latência", "Controles físicos SMK-37",
-                    "Iluminação do SMK", "Diagnóstico", "Ajuda"
+                    "Iluminação do SMK", "Diagnóstico", "Ajuda",
+                    "Encerrar sessão de áudio"
                 )
                 AlertDialog.Builder(this@MainActivity).setTitle("CONFIGURAÇÕES")
                     .setItems(entries) { _, which ->
@@ -1821,6 +1835,7 @@ class MainActivity : Activity() {
                             6 -> showSmkPhysicalColorsDialog()
                             7 -> showDiagnosticsDialog()
                             8 -> showHelpDialog(false)
+                            9 -> stopAudioSession()
                         }
                     }.show()
             }
@@ -5636,7 +5651,8 @@ class MainActivity : Activity() {
         setTextColor(color)
         includeFontPadding = false
         letterSpacing = if (bold) 0.012f else 0.002f
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            else Typeface.create("sans-serif", Typeface.NORMAL)
         setLineSpacing(dp(1).toFloat(), 1.02f)
     }
 
