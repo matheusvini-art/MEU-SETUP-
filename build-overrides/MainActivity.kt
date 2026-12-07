@@ -2773,7 +2773,7 @@ class MainActivity : Activity() {
         }
         val field = EditText(this).apply {
             hint = "Nome da música"
-            singleLine = true
+            setSingleLine(true)
             setText(activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name })
             setSelection(text.length)
         }
