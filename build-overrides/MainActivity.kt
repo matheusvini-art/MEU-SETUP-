@@ -368,6 +368,7 @@ class MainActivity : Activity() {
     @Volatile private var lastAudioTrackRecoveryAt = 0L
     @Volatile private var audioTrackRecoveryAttempts = 0
     @Volatile private var audioFocusScale = 1.0f
+    @Volatile private var audioFocusHeld = false
     @Volatile private var gmSoundFontPath = ""
     @Volatile private var kawaiSoundFontPath = ""
     @Volatile private var lastBackendCallbackCount = 0L
@@ -779,6 +780,10 @@ class MainActivity : Activity() {
 
     private fun requestMusicAudioFocus() {
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        if (audioFocusHeld && audioFocusRequest != null) return
+        audioFocusRequest?.let { previous ->
+            try { audioManager?.abandonAudioFocusRequest(previous) } catch (_: Exception) { }
+        }
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -789,16 +794,19 @@ class MainActivity : Activity() {
             .setOnAudioFocusChangeListener { change ->
                 when (change) {
                     AudioManager.AUDIOFOCUS_GAIN -> {
+                        audioFocusHeld = true
                         audioFocusScale = 1.0f
                         if (ready) NativeSynth.gain(masterLevel)
                         if (uiCreated && !activityDestroyed) status("Foco de áudio recuperado", true)
                     }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        audioFocusHeld = true
                         audioFocusScale = 0.20f
                         if (ready) NativeSynth.gain(masterLevel * audioFocusScale)
                     }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
                     AudioManager.AUDIOFOCUS_LOSS -> {
+                        audioFocusHeld = false
                         audioFocusScale = 0.0f
                         if (ready) NativeSynth.gain(0f)
                         if (uiCreated && !activityDestroyed) status("Áudio pausado temporariamente por outro aplicativo", false)
@@ -809,8 +817,10 @@ class MainActivity : Activity() {
         audioFocusRequest = request
         val result = audioManager?.requestAudioFocus(request)
         if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            audioFocusHeld = false
             audioFocusScale = 0.0f
         } else {
+            audioFocusHeld = true
             audioFocusScale = 1.0f
         }
     }
@@ -3831,6 +3841,7 @@ class MainActivity : Activity() {
 
     private fun armWheelLearn(which: Int) {
         pendingKnobLearn = -1
+        pendingFaderLearn = -1
         pendingWheelLearn = which
         val message = if (which == 1) "Mova apenas a roda PITCH do SMK-37." else
             "Mova apenas a roda MOD do SMK-37."
@@ -4603,6 +4614,7 @@ class MainActivity : Activity() {
                 setPadding(dp(5), dp(4), dp(5), dp(4))
                 setOnClickListener {
                     pendingWheelLearn = 0
+                    pendingFaderLearn = -1
                     pendingKnobLearn = index
                     knobTargetStatus[index]?.text = "Gire K${index + 1} agora..."
                     Toast.makeText(this@MainActivity,
@@ -4754,7 +4766,8 @@ class MainActivity : Activity() {
         var knobsChanged = false
         for (index in 0 until 4) {
             val binding = faderBindings[index]
-            if (index != keepFader && binding?.channel == channel && binding.controller == controller) {
+            if (index != keepFader && binding != null &&
+                binding.channel == channel && binding.controller == controller) {
                 faderBindings[index] = null
                 faderEdit.remove("f${index + 1}_cc").remove("f${index + 1}_channel")
                 faderTargetStatus[index]?.text = "MIDI não aprendido"
@@ -4763,7 +4776,8 @@ class MainActivity : Activity() {
         }
         for (index in 0 until 8) {
             val binding = knobBindings[index]
-            if (index != keepKnob && binding?.channel == channel && binding.controller == controller) {
+            if (index != keepKnob && binding != null &&
+                binding.channel == channel && binding.controller == controller) {
                 knobBindings[index] = null
                 knobEdit.remove("k${index + 1}_cc").remove("k${index + 1}_channel")
                 knobTargetStatus[index]?.text = "MIDI não aprendido"
@@ -8150,6 +8164,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(tabletRouteRefreshTask)
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+        audioFocusHeld = false
         stopTabletAudioTrack()
         NativeSynth.stop()
         super.onDestroy()
