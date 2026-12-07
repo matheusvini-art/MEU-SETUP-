@@ -1345,7 +1345,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     }
     fluid_settings_setnum(g_set, "synth.sample-rate", g_rate);
     fluid_settings_setint(g_set, "synth.threadsafe-api", 0);
-    fluid_settings_setint(g_set, "synth.polyphony", 64);
+    fluid_settings_setint(g_set, "synth.polyphony", 128); // Mais margem para sustain, camadas e acordes.
     fluid_settings_setint(g_set, "synth.cpu-cores", 1);
     fluid_settings_setint(g_set, "synth.chorus.active", 0);
     fluid_settings_setint(g_set, "synth.reverb.active", 0);
