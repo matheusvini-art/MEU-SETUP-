@@ -368,6 +368,7 @@ class MainActivity : Activity() {
     )
 
     private var midi: MidiManager? = null
+    @Volatile private var midiStarted = false
     private var openDev: MidiDevice? = null
     private var openPort: MidiOutputPort? = null
     private var midiLedInputPort: MidiInputPort? = null
@@ -985,6 +986,9 @@ class MainActivity : Activity() {
         validatePhysicalControlBindings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
+        // MIDI e motor de áudio são serviços independentes. Descobrir o SMK
+        // aqui evita mostrar "Conecte o SMK" quando o áudio ainda está inicializando.
+        startMidi()
 
         Thread {
             var startupError: String? = null
@@ -1099,7 +1103,6 @@ class MainActivity : Activity() {
                             true
                         )
                     }
-                    startMidi()
                     if (!getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
                             .getBoolean("first_run_guide_seen", false)) {
                         ui.postDelayed({
@@ -1249,13 +1252,17 @@ class MainActivity : Activity() {
                 manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                     .firstOrNull { it.id == selectedOutputDeviceId }
             } else null
-            if (selectedOutputDeviceId > 0 && preferred == null) {
-                try { track.release() } catch (_: Exception) { }
-                return false
-            }
-            if (preferred != null && !track.setPreferredDevice(preferred)) {
-                try { track.release() } catch (_: Exception) { }
-                return false
+            // A rota preferida é uma solicitação ao Android, não um requisito
+            // para criar o motor. Alguns firmwares recusam setPreferredDevice()
+            // mesmo com o USB conectado; nesse caso o AudioTrack continua vivo
+            // e o sistema mantém/seleciona a rota de mídia disponível.
+            if (preferred != null) {
+                val accepted = try { track.setPreferredDevice(preferred) } catch (_: Exception) {
+                    false
+                }
+                if (!accepted) {
+                    try { track.setPreferredDevice(null) } catch (_: Exception) { }
+                }
             }
             track.play()
         } catch (_: Exception) {
@@ -1324,7 +1331,15 @@ class MainActivity : Activity() {
             manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 .firstOrNull { it.id == deviceId } ?: return false
         } else null
-        return try { track.setPreferredDevice(preferred) } catch (_: Exception) { false }
+        return try {
+            val accepted = track.setPreferredDevice(preferred)
+            val alreadyRouted = deviceId > 0 &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                track.routedDevice?.id == deviceId
+            accepted || alreadyRouted
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun stopTabletAudioTrack() {
@@ -3809,7 +3824,13 @@ class MainActivity : Activity() {
                 openId >= 0 -> "ÁUDIO PRONTO · MIDI CONECTADO"
                 else -> "ÁUDIO PRONTO · MIDI AGUARDANDO"
             }
-            statusDetail.text = (if (openId >= 0) openName else "Conecte o SMK-37") +
+            val smkUsbAudioDetected = preferredKeyboardOutputId() != null
+            val keyboardStatus = when {
+                openId >= 0 -> openName
+                smkUsbAudioDetected -> "SMK-37 detectado · MIDI conectando"
+                else -> "Conecte o SMK-37"
+            }
+            statusDetail.text = keyboardStatus +
                 "  ·  " + (if (useAudioTrackBackend) "AudioTrack" else "AAudio") +
                 "  ·  " + outputButton.text
             stageSongStatusLabel?.text = "MÚSICA: " + currentStageSong.ifBlank { "NÃO SELECIONADA" }
@@ -8212,9 +8233,16 @@ class MainActivity : Activity() {
     private fun status(text: String, ok: Boolean) {
         if (::statusLabel.isInitialized) statusLabel.text = text
         physicalKeyboardStatusLabel?.let { view ->
-            view.text = if (openId >= 0) "$openName conectado · pronto para tocar" else
-                "Aguardando conexão USB / MIDI"
-            view.setTextColor(if (openId >= 0) Color.WHITE else Color.parseColor("#FFB86B"))
+            val smkAudioDetected = preferredKeyboardOutputId() != null
+            view.text = when {
+                openId >= 0 -> "$openName conectado · pronto para tocar"
+                smkAudioDetected -> "SMK-37 detectado · aguardando conexão MIDI"
+                else -> "Aguardando conexão USB / MIDI"
+            }
+            view.setTextColor(
+                if (openId >= 0 || smkAudioDetected) Color.WHITE
+                else Color.parseColor("#FFB86B")
+            )
         }
         if (::dot.isInitialized) dot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -9511,11 +9539,13 @@ class MainActivity : Activity() {
     }
 
     private fun startMidi() {
+        if (midiStarted) return
         val manager = getSystemService(MIDI_SERVICE) as? MidiManager
         if (manager == null) {
             status("Áudio pronto · conecte o SMK-37 via USB / MIDI", true)
             return
         }
+        midiStarted = true
         midi = manager
         manager.registerDeviceCallback(midiCallback, ui)
         connectAvailableMidi()
