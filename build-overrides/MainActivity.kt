@@ -8447,12 +8447,14 @@ class MainActivity : Activity() {
 
     private fun showPadColorPicker(index: Int) {
         lateinit var dialog: AlertDialog
+        val syncEnabled = midiLedPreferences.getBoolean("sync_virtual_pad_colors", false)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(12))
         }
         panel.addView(label(
-            "Cor de identificação somente dentro do Keys Worship. Para alterar as luzes do controlador, use ILUMINAÇÃO DOS PADS FÍSICOS · SMK-37.",
+            if (syncEnabled) "Escolha a cor do pad. A sincronização também atualiza o LED físico correspondente."
+            else "Escolha a cor do pad no app. Para espelhar no SMK-37, ative a sincronização em ILUMINAÇÃO DO SMK.",
             11, muted, false
         ).apply { setPadding(dp(2), 0, dp(2), dp(10)) })
 
@@ -8464,7 +8466,7 @@ class MainActivity : Activity() {
             for ((name, color) in rowItems) {
                 val selected = padColor(index) == color
                 val chip = TextView(this).apply {
-                    text = "●\n$name"
+                    text = "●\n" + name
                     textSize = 10f
                     typeface = Typeface.DEFAULT_BOLD
                     gravity = Gravity.CENTER
@@ -8480,7 +8482,8 @@ class MainActivity : Activity() {
                     }
                     setOnClickListener {
                         customPadColors[index] = color
-                        padPreferences.edit().putInt("pad_${index}_color", color).apply()
+                        padPreferences.edit().putInt("pad_" + index + "_color", color).apply()
+                        syncVirtualPadColorToSmk(index, color)
                         renderGrid()
                         dialog.dismiss()
                     }
@@ -8497,7 +8500,8 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener {
                 customPadColors.remove(index)
-                padPreferences.edit().remove("pad_${index}_color").apply()
+                padPreferences.edit().remove("pad_" + index + "_color").apply()
+                syncVirtualPadColorToSmk(index, drumPads[index].color)
                 renderGrid()
                 dialog.dismiss()
             }
@@ -8507,7 +8511,7 @@ class MainActivity : Activity() {
         })
 
         dialog = AlertDialog.Builder(this)
-            .setTitle("COR DO PAD ${index + 1}")
+            .setTitle("COR DO PAD " + (index + 1))
             .setView(panel)
             .setNegativeButton("FECHAR", null)
             .create()
