@@ -441,7 +441,10 @@ class MainActivity : Activity() {
         val performanceChordQuality: Int = 0,
         val performanceChordExtension: Int = 0,
         val toneCutoff: Float = 1f,
-        val toneDrive: Float = 0f
+        val toneDrive: Float = 0f,
+        val toneEqLow: Float = 0.5f,
+        val toneEqMid: Float = 0.5f,
+        val toneEqHigh: Float = 0.5f
     )
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
@@ -5972,7 +5975,10 @@ class MainActivity : Activity() {
                         performanceChordQuality = item.optInt("performanceChordQuality", 0).coerceIn(0, 5),
                         performanceChordExtension = item.optInt("performanceChordExtension", 0).coerceIn(0, 4),
                         toneCutoff = item.optDouble("toneCutoff", 1.0).toFloat().coerceIn(0f, 1f),
-                        toneDrive = item.optDouble("toneDrive", 0.0).toFloat().coerceIn(0f, 1f)
+                        toneDrive = item.optDouble("toneDrive", 0.0).toFloat().coerceIn(0f, 1f),
+                        toneEqLow = item.optDouble("toneEqLow", 0.5).toFloat().coerceIn(0f, 1f),
+                        toneEqMid = item.optDouble("toneEqMid", 0.5).toFloat().coerceIn(0f, 1f),
+                        toneEqHigh = item.optDouble("toneEqHigh", 0.5).toFloat().coerceIn(0f, 1f)
                     )
                 )
             }
@@ -6021,6 +6027,9 @@ class MainActivity : Activity() {
                     .put("performanceChordExtension", preset.performanceChordExtension)
                     .put("toneCutoff", preset.toneCutoff.toDouble())
                     .put("toneDrive", preset.toneDrive.toDouble())
+                    .put("toneEqLow", preset.toneEqLow.toDouble())
+                    .put("toneEqMid", preset.toneEqMid.toDouble())
+                    .put("toneEqHigh", preset.toneEqHigh.toDouble())
             )
         }
         userTonePreferences.edit().putString(toneLibraryKey(), array.toString()).apply()
@@ -6490,7 +6499,10 @@ class MainActivity : Activity() {
                         performanceChordQuality = performanceChordQuality,
                         performanceChordExtension = performanceChordExtension,
                         toneCutoff = toneCutoff,
-                        toneDrive = toneDrive
+                        toneDrive = toneDrive,
+                        toneEqLow = toneEqLow,
+                        toneEqMid = toneEqMid,
+                        toneEqHigh = toneEqHigh
                     )
                 )
                 persistUserTonePresets()
@@ -6606,7 +6618,11 @@ class MainActivity : Activity() {
         performanceChordExtension = preset.performanceChordExtension.coerceIn(0, 4)
         toneCutoff = preset.toneCutoff.coerceIn(0f, 1f)
         toneDrive = preset.toneDrive.coerceIn(0f, 1f)
+        toneEqLow = preset.toneEqLow.coerceIn(0f, 1f)
+        toneEqMid = preset.toneEqMid.coerceIn(0f, 1f)
+        toneEqHigh = preset.toneEqHigh.coerceIn(0f, 1f)
         NativeSynth.setToneShaping(toneCutoff, toneDrive)
+        NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
         savePerformanceControlSettings()
         saveProfileEffects()
         saveProfilePerformance()
