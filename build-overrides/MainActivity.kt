@@ -2500,6 +2500,7 @@ class MainActivity : Activity() {
             refreshProfileEffectsUi()
             updatePadMeter()
         }
+        updateMasterUi()
     }
     private fun sendTouchPitchBend(value14: Int) {
         if (!ready) return
@@ -3989,6 +3990,7 @@ class MainActivity : Activity() {
         activeToneCustom = false
         if (ready) NativeSynth.program(activeToneSf, activeToneProgram)
         saveProfilePerformance()
+        toneNameLabel?.text = activeToneName
         updateDrumLibraryHeader()
         renderGrid()
     }
@@ -4822,6 +4824,9 @@ class MainActivity : Activity() {
                         if (!activityDestroyed && ready) {
                             lastAudioDiagnostics = snapshot
                             info.text = snapshot + " · MIDI: " + midiNotes.get() + " notas"
+                            vuMeter?.progress = Regex("PK:(\\d+)%").find(snapshot)
+                                ?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 100) ?: 0
+                            updateMasterUi()
                             updateLivePerformanceInfo()
                         }
                     }
@@ -4976,34 +4981,36 @@ class MainActivity : Activity() {
         if (statusByte !in 0x80..0xEF) return
         val inputChannel = statusByte and 0x0F
         val channel = if (drumMode) 9 else inputChannel
+        val note = if (drumMode) a else transformPhysicalNote(a)
         when (statusByte and 0xF0) {
             0x80 -> {
-                if (a in 0..127) physicalHeldNotes[channel][a] = false
+                if (note in 0..127) physicalHeldNotes[channel][note] = false
                 if (drumMode) {
                     flashMidiPadForNote(a, false)
                 } else {
-                    ui.post { synthPianoKeyboard?.setExternalNotePressed(a, inputChannel, false) }
+                    ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
                 }
-                NativeSynth.noteOff(channel, a)
+                NativeSynth.noteOff(channel, note)
             }
             0x90 -> {
                 if (!drumMode) activeMidiChannel = inputChannel
                 if (b == 0) {
-                    if (a in 0..127) physicalHeldNotes[channel][a] = false
+                    if (note in 0..127) physicalHeldNotes[channel][note] = false
                     if (drumMode) {
                         flashMidiPadForNote(a, false)
                     } else {
-                        ui.post { synthPianoKeyboard?.setExternalNotePressed(a, inputChannel, false) }
+                        ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
                     }
-                    NativeSynth.noteOff(channel, a)
+                    NativeSynth.noteOff(channel, note)
                 } else {
-                    if (a in 0..127) physicalHeldNotes[channel][a] = true
+                    if (note in 0..127) physicalHeldNotes[channel][note] = true
                     if (drumMode) {
                         flashMidiPadForNote(a, true)
                     } else {
-                        ui.post { synthPianoKeyboard?.setExternalNotePressed(a, inputChannel, true) }
+                        ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, true) }
                     }
-                    NativeSynth.noteOn(channel, a, shapeVelocity(b))
+                    val velocity = if (drumMode) shapePadVelocity(b) else shapeVelocity(b)
+                    NativeSynth.noteOn(channel, note, velocity)
                     midiNotes.incrementAndGet()
                     if (firstMidiNote.compareAndSet(false, true)) {
                         ui.post { if (openId >= 0) status(openName + " · recebendo notas", true) }
@@ -5024,7 +5031,7 @@ class MainActivity : Activity() {
                         .putInt("pitch_cc", -1).apply()
                     pendingWheelLearn = 0
                     ui.post {
-                        pitchWheelLearnStatus?.text = "Pitch Bend MIDI · canal ${inputChannel + 1} · aprendido"
+                        pitchWheelLearnStatus?.text = "Pitch Bend MIDI · canal " + (inputChannel + 1) + " · aprendido"
                         Toast.makeText(this, "PITCH aprendido", Toast.LENGTH_SHORT).show()
                     }
                 }
