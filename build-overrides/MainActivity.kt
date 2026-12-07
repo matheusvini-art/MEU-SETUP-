@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.SharedPreferences
 import android.media.AudioAttributes
-import android.media.AudioRouting
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -139,7 +138,7 @@ class MainActivity : Activity() {
     @Volatile private var tabletTrackRunning = false
     @Volatile private var lastTabletRouteRequestStatus = "Ainda não solicitada"
     @Volatile private var lastTabletActualRouteId = -1
-    private var tabletAudioRoutingListener: AudioRouting.OnRoutingChangedListener? = null
+    private var tabletAudioRoutingListener: AudioTrack.OnRoutingChangedListener? = null
     private var tabletTrackThread: Thread? = null
     private val tabletRouteRefreshTask = Runnable { refreshTabletAudioRouteNow() }
     private var liveProfile = false
@@ -1261,13 +1260,13 @@ class MainActivity : Activity() {
     }
 
     private fun actualTabletRouteId(track: AudioTrack): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return -1
         return try { track.routedDevice?.id ?: -1 } catch (_: Exception) { -1 }
     }
 
     /** A preferência do AudioTrack não garante a rota física efetiva. */
     private fun updateTabletRouteSnapshot(track: AudioTrack, requestedDeviceId: Int) {
-        val actual = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) try { track.routedDevice } catch (_: Exception) { null } else null
+        val actual = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) try { track.routedDevice } catch (_: Exception) { null } else null
         val preferred = try { track.preferredDevice } catch (_: Exception) { null }
         lastTabletActualRouteId = actual?.id ?: -1
         val actualText = actual?.let { "${it.productName} (ID ${it.id})" } ?: "rota não informada pelo Android"
@@ -1280,7 +1279,7 @@ class MainActivity : Activity() {
 
     private fun waitForTabletRoute(track: AudioTrack, requestedDeviceId: Int, timeoutMs: Long = 650L): Int {
         var actual = actualTabletRouteId(track)
-        if (requestedDeviceId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        if (requestedDeviceId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val start = android.os.SystemClock.elapsedRealtime()
             while (actual != requestedDeviceId && android.os.SystemClock.elapsedRealtime() - start < timeoutMs) {
                 android.os.SystemClock.sleep(50L)
@@ -1291,10 +1290,13 @@ class MainActivity : Activity() {
         return actual
     }
 
+    @Suppress("DEPRECATION")
     private fun installTabletRoutingListener(track: AudioTrack) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-        val listener = AudioRouting.OnRoutingChangedListener { _ ->
-            if (tabletAudioTrack === track) {
+        // AudioTrack.OnRoutingChangedListener existe desde API 23; a interface
+        // AudioRouting mais nova chegou na API 24. Mantém compatibilidade com M.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val listener = AudioTrack.OnRoutingChangedListener { changedTrack ->
+            if (tabletAudioTrack === track && changedTrack === track) {
                 val preferredId = try { track.preferredDevice?.id ?: -1 } catch (_: Exception) { -1 }
                 updateTabletRouteSnapshot(track, preferredId)
                 ui.post { if (tabletAudioTrack === track && !activityDestroyed) { updateOutputButton(); updateLivePerformanceInfo() } }
@@ -1466,7 +1468,7 @@ class MainActivity : Activity() {
     private fun stopTabletAudioTrack() {
         tabletTrackRunning = false
         val track = tabletAudioTrack
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) tabletAudioRoutingListener?.let { try { track?.removeOnRoutingChangedListener(it) } catch (_: Exception) { } }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) tabletAudioRoutingListener?.let { try { track?.removeOnRoutingChangedListener(it) } catch (_: Exception) { } }
         tabletAudioRoutingListener = null
         lastTabletActualRouteId = -1
         try { track?.pause(); track?.flush(); track?.stop() } catch (_: Exception) { }
