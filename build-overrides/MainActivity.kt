@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     private var padsScreen: View? = null
     private var mixerScreen: View? = null
     private var keyboardScreen: View? = null
+    private var performanceScreen: View? = null
     private var masterFader: VerticalFader? = null
     private var masterValueLabel: TextView? = null
     private var masterMuteButton: TextView? = null
@@ -1701,11 +1702,12 @@ class MainActivity : Activity() {
             setOnClickListener { setMainScreen(index) }
         }
         val tabPads = tab("PADS", 0)
-        val tabMixer = tab("MIXER E EFEITOS", 1)
-        val tabKeyboard = tab("TECLADO E TIMBRES", 2)
+        val tabMixer = tab("MIXER", 1)
+        val tabKeyboard = tab("TECLADO", 2)
+        val tabPerformance = tab("PERFORMANCE", 3)
         mainScreenTabs.clear()
-        mainScreenTabs.addAll(listOf(tabPads, tabMixer, tabKeyboard))
-        listOf(tabPads, tabMixer, tabKeyboard).forEach { header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+        mainScreenTabs.addAll(listOf(tabPads, tabMixer, tabKeyboard, tabPerformance))
+        listOf(tabPads, tabMixer, tabKeyboard, tabPerformance).forEach { header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
             setMargins(dp(3), 0, dp(3), 0)
         }) }
 
@@ -1783,9 +1785,11 @@ class MainActivity : Activity() {
         padsScreen = buildPadsScreen(ink, secondary, amber, panel, raised, edge)
         mixerScreen = buildMixerScreen(ink, secondary, amber, panel, raised, edge)
         keyboardScreen = buildKeyboardScreen(ink, secondary, amber, panel, raised, edge)
+        performanceScreen = buildPerformanceScreen(ink, secondary, amber, panel, raised, edge)
         host.addView(padsScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(mixerScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(keyboardScreen, FrameLayout.LayoutParams(-1, -1))
+        host.addView(performanceScreen, FrameLayout.LayoutParams(-1, -1))
         root.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
 
         keyboardModeButton = TextView(this)
@@ -2165,6 +2169,201 @@ class MainActivity : Activity() {
 
     private var ambienceButton: TextView? = null
 
+    private fun buildPerformanceScreen(
+        ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
+    ): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(8))
+        }
+        scroll.addView(content, android.view.ViewGroup.LayoutParams(-1, -2))
+
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val headingText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        headingText.addView(label("CENTRAL DE PERFORMANCE", 16, ink, true))
+        headingText.addView(label("Execução, harmonia e controles do timbre", 9, secondary, false))
+        heading.addView(headingText, LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(tile("AJUSTES AVANÇADOS  ⚙", 9).apply {
+            background = rounded(Color.parseColor("#25394D"), Color.parseColor("#3D6C91"), 1, 9)
+            minHeight = dp(42)
+            setOnClickListener { showAdvancedPerformanceControls() }
+        })
+        content.addView(heading, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
+
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#151E29"), Color.parseColor("#2D4155"), 1, 11)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val connectionStatus = label("", 10, Color.WHITE, true)
+        val modeStatus = label("", 9, secondary, false)
+        statusCard.addView(connectionStatus)
+        statusCard.addView(modeStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        content.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val toggleCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 11)
+            setPadding(dp(10), dp(9), dp(10), dp(10))
+        }
+        toggleCard.addView(label("EXECUÇÃO E HARMONIA", 11, amber, true))
+        val rowA = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val rowB = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var arpButton: TextView
+        lateinit var repeatButton: TextView
+        lateinit var scaleButton: TextView
+        lateinit var chordButton: TextView
+        fun styleToggle(button: TextView, title: String, active: Boolean, accent: Int) {
+            button.text = title + if (active) "  ·  ON" else "  ·  OFF"
+            button.setTextColor(if (active) Color.parseColor("#10151B") else ink)
+            button.background = rounded(
+                if (active) accent else raised,
+                if (active) accent else edge, 1, 9
+            )
+        }
+        fun refresh() {
+            styleToggle(arpButton, "ARPEGIADOR", softwareArpEnabled, Color.parseColor("#39B9E8"))
+            styleToggle(repeatButton, "NOTE REPEAT", softwareRepeatEnabled, Color.parseColor("#39B9E8"))
+            styleToggle(scaleButton, "SCALE", softwareScaleEnabled, Color.parseColor("#A78BFA"))
+            styleToggle(chordButton, "CHORD", softwareChordEnabled, Color.parseColor("#A78BFA"))
+            connectionStatus.text = if (ready) {
+                "ÁUDIO PRONTO  ·  " + if (openId >= 0) "MIDI conectado" else "MIDI aguardando"
+            } else "ÁUDIO INICIALIZANDO / INDISPONÍVEL"
+            modeStatus.text = "Perfil: " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO") +
+                "  ·  BPM " + performanceTempo + "  ·  divisão 1/" + performanceRate +
+                "  ·  " + if (softwareLatchEnabled) "Latch ligado" else "Latch desligado"
+        }
+        fun toggleButton(title: String, accent: Int, action: () -> Unit): TextView =
+            tile(title, 11).apply {
+                minHeight = dp(52)
+                setOnClickListener {
+                    action()
+                    refresh()
+                }
+                setTextColor(ink)
+                background = rounded(raised, edge, 1, 9)
+            }
+        arpButton = toggleButton("ARPEGIADOR", Color.WHITE) { setSoftwareArp(!softwareArpEnabled) }
+        repeatButton = toggleButton("NOTE REPEAT", Color.WHITE) { setSoftwareRepeat(!softwareRepeatEnabled) }
+        scaleButton = toggleButton("SCALE", Color.WHITE) {
+            softwareScaleEnabled = !softwareScaleEnabled
+            savePerformanceControlSettings()
+        }
+        chordButton = toggleButton("CHORD", Color.WHITE) {
+            softwareChordEnabled = !softwareChordEnabled
+            savePerformanceControlSettings()
+        }
+        listOf(arpButton, repeatButton).forEach {
+            rowA.addView(it, LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
+        }
+        listOf(scaleButton, chordButton).forEach {
+            rowB.addView(it, LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
+        }
+        toggleCard.addView(rowA, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(8) })
+        toggleCard.addView(rowB, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(4) })
+        content.addView(toggleCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val rhythmCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 11)
+            setPadding(dp(12), dp(9), dp(12), dp(10))
+        }
+        rhythmCard.addView(label("CONTROLE RÍTMICO", 11, amber, true))
+        fun addPerformanceSlider(title: String, initial: Int, maxValue: Int, suffix: String, onChange: (Int) -> Unit) {
+            val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val value = label(initial.toString() + suffix, 10, ink, true)
+            header.addView(label(title, 10, ink, true), LinearLayout.LayoutParams(0, dp(24), 1f))
+            header.addView(value)
+            rhythmCard.addView(header, LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(5) })
+            rhythmCard.addView(SeekBar(this).apply {
+                max = maxValue
+                progress = initial.coerceIn(0, maxValue)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        value.text = progress.toString() + suffix
+                        if (fromUser) {
+                            onChange(progress)
+                            refresh()
+                        }
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            }, LinearLayout.LayoutParams(-1, dp(38)))
+        }
+        addPerformanceSlider("ANDAMENTO", performanceTempo, 240, " BPM") {
+            performanceTempo = it.coerceAtLeast(30)
+            savePerformanceControlSettings()
+        }
+        addPerformanceSlider("GATE / DURAÇÃO", performanceGate, 100, "%") {
+            performanceGate = it.coerceAtLeast(10)
+            savePerformanceControlSettings()
+        }
+        content.addView(rhythmCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val mixerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 11)
+            setPadding(dp(12), dp(9), dp(12), dp(10))
+        }
+        mixerCard.addView(label("FADERS VIRTUAIS", 11, amber, true))
+        fun addMixerSlider(title: String, initial: Int, onChange: (Int) -> Unit) {
+            val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val value = label(initial.toString() + "%", 10, ink, true)
+            header.addView(label(title, 10, ink, true), LinearLayout.LayoutParams(0, dp(24), 1f))
+            header.addView(value)
+            mixerCard.addView(header, LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(4) })
+            mixerCard.addView(SeekBar(this).apply {
+                max = 100
+                progress = initial.coerceIn(0, 100)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        value.text = progress.toString() + "%"
+                        if (fromUser) onChange(progress)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            }, LinearLayout.LayoutParams(-1, dp(36)))
+        }
+        addMixerSlider("FADER 1 · MASTER", (masterLevel / 1.5f * 100).toInt()) {
+            setMasterLevel(it / 100f * 1.5f)
+        }
+        addMixerSlider("FADER 2 · AMBIENTE", (padVolume * 100).toInt()) {
+            setPadVolume(it / 100f)
+            if (it > 0 && !padEnabled) setPadEnabled(true)
+        }
+        addMixerSlider("FADER 3 · REVERB", (reverbLevel * 100).toInt()) {
+            setReverbLevel(it / 100f)
+            if (it > 0 && !reverbEnabled) setReverbEnabled(true)
+        }
+        addMixerSlider("FADER 4 · DELAY", (delayLevel * 100).toInt()) {
+            setDelayLevel(it / 100f)
+            if (it > 0 && !delayEnabled) setDelayEnabled(true)
+        }
+        content.addView(mixerCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        content.addView(tile("ABRIR AJUSTES COMPLETOS DE ARP, ESCALA, ACORDES E FX  →", 10).apply {
+            background = rounded(Color.parseColor("#243448"), Color.parseColor("#3D5A78"), 1, 10)
+            minHeight = dp(48)
+            setOnClickListener { showAdvancedPerformanceControls() }
+        }, LinearLayout.LayoutParams(-1, dp(50)))
+        refresh()
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        return page
+    }
+
     private fun buildKeyboardScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
@@ -2191,7 +2390,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(68), dp(38)).apply { rightMargin = dp(4) })
         titleRow.addView(smkAction("CONTROLES", Color.parseColor("#16B8C8")).apply {
             textSize = 8f
-            setOnClickListener { showPerformanceControlCenter() }
+            setOnClickListener { setMainScreen(3) }
         }, LinearLayout.LayoutParams(dp(92), dp(38)))
         page.addView(titleRow, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
 
@@ -2302,10 +2501,11 @@ class MainActivity : Activity() {
     }
 
     private fun setMainScreen(index: Int, updateMode: Boolean = true) {
-        mainScreen = index.coerceIn(0, 2)
+        mainScreen = index.coerceIn(0, 3)
         padsScreen?.visibility = if (mainScreen == 0) View.VISIBLE else View.GONE
         mixerScreen?.visibility = if (mainScreen == 1) View.VISIBLE else View.GONE
         keyboardScreen?.visibility = if (mainScreen == 2) View.VISIBLE else View.GONE
+        performanceScreen?.visibility = if (mainScreen == 3) View.VISIBLE else View.GONE
         mainScreenTabs.forEachIndexed { i, tab ->
             val selected = i == mainScreen
             tab.background = if (selected) rounded(Color.parseColor("#FFB020"), Color.parseColor("#FFB020"), 1, 9)
@@ -4712,7 +4912,7 @@ class MainActivity : Activity() {
         if (ready) NativeSynth.setToneShaping(toneCutoff, toneDrive)
     }
 
-    private fun showPerformanceControlCenter() {
+    private fun showAdvancedPerformanceControls() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -4735,7 +4935,7 @@ class MainActivity : Activity() {
                     if (selected) color else Color.parseColor("#202630"),
                     if (selected) color else Color.parseColor("#3A4656"), 1, 9
                 )
-                setOnClickListener { dialog.dismiss(); action(); showPerformanceControlCenter() }
+                setOnClickListener { dialog.dismiss(); action(); showAdvancedPerformanceControls() }
             }
 
         section("PERFORMANCE", "Ative os recursos no aplicativo; não é necessário apertar o botão físico para usá-los.")
@@ -4801,7 +5001,7 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity).setTitle("DIVISÃO RÍTMICA")
                     .setSingleChoiceItems(rateChoices, rateChoices.indexOf("1/${performanceRate}")) { d, which ->
                         performanceRate = intArrayOf(4, 8, 16, 32)[which]
-                        savePerformanceControlSettings(); d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
+                        savePerformanceControlSettings(); d.dismiss(); dialog.dismiss(); showAdvancedPerformanceControls()
                     }.setNegativeButton("FECHAR", null).show()
             }
         }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
@@ -4905,6 +5105,10 @@ class MainActivity : Activity() {
             (resources.displayMetrics.widthPixels * 0.84f).toInt(),
             (resources.displayMetrics.heightPixels * 0.86f).toInt()
         )
+    }
+
+    private fun showPerformanceControlCenter() {
+        setMainScreen(3)
     }
 
     private fun label(text: String, sp: Int, color: Int, bold: Boolean) = TextView(this).apply {
