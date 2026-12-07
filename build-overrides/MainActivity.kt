@@ -2937,6 +2937,33 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun renameStageSetlistEntry(entry: StageSetlistEntry) {
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            setText(entry.songName)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this).setTitle("RENOMEAR MÚSICA").setView(field)
+            .setPositiveButton("SALVAR") { _, _ ->
+                val name = field.text.toString().trim().take(48)
+                if (name.isBlank()) {
+                    Toast.makeText(this, "O nome não pode ficar vazio", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val index = stageSetlist.indexOf(entry)
+                if (index >= 0) {
+                    val duplicate = stageSetlist.indexOfFirst { it.songName.equals(name, true) }
+                    if (duplicate >= 0 && duplicate != index) {
+                        Toast.makeText(this, "Já existe uma música com esse nome", Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
+                    stageSetlist[index] = entry.copy(songName = name)
+                    saveStageSetlist()
+                    showStageSetlist()
+                }
+            }.setNegativeButton("CANCELAR", null).show()
+    }
+
     private fun showStageSetlist() {
         loadStageSetlist()
         val panel = LinearLayout(this).apply {
@@ -2987,13 +3014,16 @@ class MainActivity : Activity() {
                     }
                 }, LinearLayout.LayoutParams(dp(92), dp(38)))
                 row.setOnLongClickListener {
-                    AlertDialog.Builder(this@MainActivity).setTitle("REMOVER MÚSICA?")
-                        .setMessage(entry.songName)
-                        .setPositiveButton("REMOVER") { _, _ ->
-                            val currentIndex = stageSetlist.indexOf(entry)
-                            if (currentIndex >= 0) stageSetlist.removeAt(currentIndex)
-                            saveStageSetlist()
-                            showStageSetlist()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(entry.songName)
+                        .setItems(arrayOf("RENOMEAR MÚSICA", "REMOVER DA SETLIST")) { _, action ->
+                            if (action == 0) renameStageSetlistEntry(entry)
+                            else {
+                                val currentIndex = stageSetlist.indexOf(entry)
+                                if (currentIndex >= 0) stageSetlist.removeAt(currentIndex)
+                                saveStageSetlist()
+                                showStageSetlist()
+                            }
                         }.setNegativeButton("CANCELAR", null).show()
                     true
                 }
