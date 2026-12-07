@@ -2104,7 +2104,7 @@ class MainActivity : Activity() {
                     val kitIndex = filteredKitIndices[idx]
                     val kit = drumKits[kitIndex]
                     val selected = kitIndex == selectedDrumKit
-                    t = tile("\${kit.name}\n\${kit.description}", 10).apply {
+                    t = tile("${kit.name}\n${kit.description}", 10).apply {
                         val kitColor = drumPads[(kitIndex * 2) % drumPads.size].color
                         background = colorButtonSurface(kitColor, selected, 12)
                         setTextColor(Color.parseColor("#F1F5FA"))
@@ -2125,7 +2125,7 @@ class MainActivity : Activity() {
                         drumPresetLibraryVisible = false
                         updateDrumLibraryHeader()
                         renderGrid()
-                        Toast.makeText(this, "Preset \${kit.name} carregado", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Preset ${kit.name} carregado", Toast.LENGTH_SHORT).show()
                     }
                 } else if (drumMode) {
                     val padSource = if (customPadSamples.containsKey(idx)) "SAMPLE" else "KIT GM"
@@ -2184,7 +2184,7 @@ class MainActivity : Activity() {
                         letterSpacing = 0.012f
                         setLineSpacing(dp(3).toFloat(), 1.02f)
                         elevation = dp(2).toFloat()
-                        contentDescription = "Pad \${idx + 1}: \${drumPadTitle(idx)}"
+                        contentDescription = "Pad ${idx + 1}: ${drumPadTitle(idx)}"
                     }
                     t.setOnClickListener {
                         if (!ready) return@setOnClickListener
@@ -3158,7 +3158,7 @@ class MainActivity : Activity() {
             for (index in 0 until minOf(array.length(), maxPacks)) {
                 val item = array.optJSONObject(index) ?: break
                 val path = item.optString("path", "")
-                val name = item.optString("name", "SoundFont \${index + 1}")
+                val name = item.optString("name", "SoundFont ${index + 1}")
                 val file = File(path)
                 if (!file.isFile || file.length() <= 0L) break
                 val slot = NativeSynth.loadExtraSoundFont(file.absolutePath)
@@ -3173,7 +3173,7 @@ class MainActivity : Activity() {
 
     private fun showSoundFontManager() {
         val options = mutableListOf("IMPORTAR SOUNDFONT · SF2 / SF3")
-        options.addAll(soundFontPacks.sortedBy { it.slot }.map { "\${it.name} · PACK \${it.slot - 1}" })
+        options.addAll(soundFontPacks.sortedBy { it.slot }.map { "${it.name} · PACK ${it.slot - 1}" })
         AlertDialog.Builder(this)
             .setTitle("BIBLIOTECA DE SOUNDFONTS")
             .setItems(options.toTypedArray()) { _, selected ->
@@ -3250,7 +3250,7 @@ class MainActivity : Activity() {
                     .trim()
                     .take(36)
                     .ifBlank { "SoundFont" }
-                copiedFile = File(folder, "\${System.currentTimeMillis()}_\${safeName}.$extension")
+                copiedFile = File(folder, "${System.currentTimeMillis()}_${safeName}.$extension")
 
                 contentResolver.openInputStream(uri)?.use { input ->
                     copiedFile!!.outputStream().buffered().use { output ->
@@ -3301,8 +3301,8 @@ class MainActivity : Activity() {
                 soundFontPacks.add(loadedPack)
                 soundFontPacks.sortBy { it.slot }
                 persistSoundFontPacks()
-                status("SoundFont \${loadedPack.name} carregado", true)
-                Toast.makeText(this, "\${loadedPack.name} adicionado à biblioteca.", Toast.LENGTH_LONG).show()
+                status("SoundFont ${loadedPack.name} carregado", true)
+                Toast.makeText(this, "${loadedPack.name} adicionado à biblioteca.", Toast.LENGTH_LONG).show()
                 showSoundFontFamilyPicker(loadedPack)
             }
         }.start()
@@ -3322,7 +3322,7 @@ class MainActivity : Activity() {
     private fun showSoundFontFamilyPicker(pack: SoundFontPack) {
         val families = soundFontFamilies.map { it.name }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("\${pack.name} · ESCOLHA UMA FAMÍLIA")
+            .setTitle("${pack.name} · ESCOLHA UMA FAMÍLIA")
             .setItems(families) { _, selected ->
                 soundFontFamilies.getOrNull(selected)?.let {
                     showSoundFontProgramPicker(pack, it)
@@ -3335,10 +3335,10 @@ class MainActivity : Activity() {
     private fun showSoundFontProgramPicker(pack: SoundFontPack, family: GmFamily) {
         val programs = gmProgramsForFamily(family)
         val names = programs.map { program ->
-            "\${(program + 1).toString().padStart(3, '0')} · \${gmInstrumentNames[program]}"
+            "${(program + 1).toString().padStart(3, '0')} · ${gmInstrumentNames[program]}"
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("\${pack.name} · \${family.name}")
+            .setTitle("${pack.name} · ${family.name}")
             .setItems(names) { _, selected ->
                 val program = programs.getOrNull(selected) ?: return@setItems
                 applyImportedSoundFont(pack, program)
@@ -3348,7 +3348,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyImportedSoundFont(pack: SoundFontPack, program: Int) {
-        activeToneName = "\${pack.name} · \${gmInstrumentNames[program]}"
+        activeToneName = "${pack.name} · ${gmInstrumentNames[program]}"
         activeToneSf = pack.slot
         activeToneProgram = program.coerceIn(0, 127)
         activeToneCustom = true
@@ -3357,7 +3357,7 @@ class MainActivity : Activity() {
         saveProfilePerformance()
         updateDrumLibraryHeader()
         renderGrid()
-        Toast.makeText(this, "Timbre \${gmInstrumentNames[program]} carregado.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Timbre ${gmInstrumentNames[program]} carregado.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showTonePresetManager() {
