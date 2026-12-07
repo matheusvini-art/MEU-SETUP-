@@ -2293,6 +2293,7 @@ class MainActivity : Activity() {
                 val sorted = tempoTapIntervals.sorted()
                 val median = sorted[sorted.size / 2]
                 performanceTempo = (60000L / median).toInt().coerceIn(30, 240)
+                performanceNextFrame = 0L
                 savePerformanceControlSettings()
                 applyDelayTime()
                 performanceScreenRefresh?.invoke()
@@ -2446,6 +2447,7 @@ class MainActivity : Activity() {
         }
         addPerformanceSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
             performanceTempo = it
+            performanceNextFrame = 0L
             savePerformanceControlSettings()
             applyDelayTime()
         }
@@ -6384,7 +6386,7 @@ class MainActivity : Activity() {
 
         section("ARPEGIADOR E REPETIÇÃO", "Os parâmetros são salvos e compartilhados pelos dois modos.")
         addSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
-            performanceTempo = it; savePerformanceControlSettings(); applyDelayTime()
+            performanceTempo = it; performanceNextFrame = 0L; savePerformanceControlSettings(); applyDelayTime()
         }
         panel.addView(smkAction("TAP TEMPO", Color.parseColor("#39B9E8")).apply {
             setOnClickListener { tapTempo() }
