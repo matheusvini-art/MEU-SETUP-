@@ -7231,8 +7231,15 @@ class MainActivity : Activity() {
                     return@setPositiveButton
                 }
                 if (index in userTonePresets.indices) {
+                    val oldName = userTonePresets[index].name
                     userTonePresets[index] = userTonePresets[index].copy(name = name)
+                    stageSetlist.indices.forEach { setIndex ->
+                        val entry = stageSetlist[setIndex]
+                        if (entry.custom && entry.toneName == oldName)
+                            stageSetlist[setIndex] = entry.copy(toneName = name)
+                    }
                     persistUserTonePresets()
+                    saveStageSetlist()
                     Toast.makeText(this, "Timbre renomeado", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -7242,6 +7249,10 @@ class MainActivity : Activity() {
 
     private fun confirmDeleteUserTonePreset(index: Int) {
         val preset = userTonePresets.getOrNull(index) ?: return
+        if (stageSetlist.any { it.custom && it.toneName == preset.name }) {
+            Toast.makeText(this, "Este timbre está associado à setlist. Remova a música antes de excluir.", Toast.LENGTH_LONG).show()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("EXCLUIR TIMBRE?")
             .setMessage("O timbre \"${preset.name}\" será removido da biblioteca deste perfil.")
