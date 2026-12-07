@@ -7279,7 +7279,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("SALVAR TIMBRE ATUAL")
-            .setMessage("O timbre salva o instrumento, mixer, ambiente, resposta das teclas, ARP/Repeat, Scale/Chord e ajustes de timbre.")
+            .setMessage("O timbre salva instrumento, mixer, kit e pack de pads, efeitos, resposta das teclas, ARP/Repeat, Scale/Chord e ajustes de timbre.")
             .setView(field)
             .setPositiveButton("SALVAR") { _, _ ->
                 val name = field.text.toString().trim().take(28)
