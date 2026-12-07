@@ -65,18 +65,22 @@ class MainActivity : Activity() {
     private val drumPadFlashTokens = IntArray(16)
     private var touchControlPanel: View? = null
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
+    private var virtualKeyboardTouchEnabled = false
+    private val virtualOutputNotes = mutableMapOf<Int, Int>()
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
     private var tightLandscape = false
     private var mainScreen = 0
-    private var mainScreenTabs = mutableListOf<TextView>()
+    private var mainScreenTabs = mutableListOf<Pair<Int, TextView>>()
     private var mainScreenContainer: FrameLayout? = null
     private var padsScreen: View? = null
     private var mixerScreen: View? = null
     private var keyboardScreen: View? = null
     private var performanceScreen: View? = null
     private var libraryScreen: View? = null
+    private var stageScreen: View? = null
     private var performanceScreenRefresh: (() -> Unit)? = null
+    private var stageScreenRefresh: (() -> Unit)? = null
     private var masterFader: VerticalFader? = null
     private var masterValueLabel: TextView? = null
     private var masterMuteButton: TextView? = null
@@ -348,6 +352,8 @@ class MainActivity : Activity() {
     private val midiNotes = AtomicInteger(0)
     private val firstMidiNote = AtomicBoolean(false)
     private val physicalHeldNotes = Array(16) { BooleanArray(128) }
+    // Mantém a nota exata associada a cada Note-On, mesmo quando oitava/transposição mudam.
+    private val physicalOutputNotes = Array(16) { IntArray(128) { -1 } }
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile private var selectedOutputDeviceId = -1
@@ -1721,16 +1727,23 @@ class MainActivity : Activity() {
             textSize = 10f
             setOnClickListener { setMainScreen(index) }
         }
-        val tabPads = tab("PADS", 0)
-        val tabMixer = tab("MIXER", 1)
+        val tabStage = tab("PALCO", 5)
         val tabKeyboard = tab("SMK", 2)
+        val tabMixer = tab("MIXER", 1)
+        val tabPads = tab("PADS", 0)
         val tabPerformance = tab("PERF.", 3)
         val tabLibrary = tab("BIBLIOTECA", 4)
         mainScreenTabs.clear()
-        mainScreenTabs.addAll(listOf(tabPads, tabMixer, tabKeyboard, tabPerformance, tabLibrary))
-        listOf(tabPads, tabMixer, tabKeyboard, tabPerformance, tabLibrary).forEach { header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-            setMargins(dp(3), 0, dp(3), 0)
-        }) }
+        // A ordem visual prioriza a execução ao vivo; os índices internos permanecem estáveis.
+        mainScreenTabs.addAll(listOf(
+            5 to tabStage, 2 to tabKeyboard, 1 to tabMixer,
+            0 to tabPads, 3 to tabPerformance, 4 to tabLibrary
+        ))
+        listOf(tabStage, tabKeyboard, tabMixer, tabPads, tabPerformance, tabLibrary).forEach {
+            header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            })
+        }
 
         val connection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1808,6 +1821,8 @@ class MainActivity : Activity() {
         keyboardScreen = buildKeyboardScreen(ink, secondary, amber, panel, raised, edge)
         performanceScreen = buildPerformanceScreen(ink, secondary, amber, panel, raised, edge)
         libraryScreen = buildLibraryScreen(ink, secondary, amber, panel, raised, edge)
+        stageScreen = buildStageScreen(ink, secondary, amber, panel, raised, edge)
+        host.addView(stageScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(padsScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(mixerScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(keyboardScreen, FrameLayout.LayoutParams(-1, -1))
@@ -1821,7 +1836,7 @@ class MainActivity : Activity() {
         returnTimbresButton.visibility = View.GONE
         effectsButton = action("EFEITOS")
         knobsButton = action("KNOBS")
-        setMainScreen(2, true)
+        setMainScreen(5, true)
         updateQuickEffectButtons()
         updateMasterUi()
         updatePadMeter()
@@ -1860,7 +1875,7 @@ class MainActivity : Activity() {
         val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         gridTitle = label("DRUM PADS", 15, ink, true)
-        gridSubtitle = label("12 pads · toque para disparar", 9, secondary, false).apply { setPadding(0, dp(3), 0, 0) }
+        gridSubtitle = label("16 pads · toque para disparar", 9, secondary, false).apply { setPadding(0, dp(3), 0, 0) }
         titleColumn.addView(gridTitle)
         titleColumn.addView(gridSubtitle)
         heading.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
@@ -1932,7 +1947,7 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(seek: SeekBar?) {}
             })
         }
-        side.addView(volume, LinearLayout.LayoutParams(-1, dp(34)))
+        side.addView(volume, LinearLayout.LayoutParams(-1, dp(48)))
 
         side.addView(label("SENSIBILIDADE", 9, secondary, true).apply { setPadding(0, dp(8), 0, dp(2)) })
         val padSensitivityLabel = label((padSensitivity * 100f).toInt().toString() + "%", 11, amber, true)
@@ -1951,7 +1966,7 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(seek: SeekBar?) {}
             })
         }
-        side.addView(sensitivity, LinearLayout.LayoutParams(-1, dp(34)))
+        side.addView(sensitivity, LinearLayout.LayoutParams(-1, dp(48)))
         side.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
         editPadsButton = smkAction("✎  EDITAR PAD", amber).apply {
             textSize = 9f
@@ -2110,7 +2125,7 @@ class MainActivity : Activity() {
                     override fun onStopTrackingTouch(bar: SeekBar?) {}
                 })
             }
-            cardView.addView(slider, LinearLayout.LayoutParams(-1, dp(44)))
+            cardView.addView(slider, LinearLayout.LayoutParams(-1, dp(48)).apply { slider.contentDescription = "$title, controle de nível" })
             cardView.addView(View(this), LinearLayout.LayoutParams(-1, dp(1)).apply {
                 topMargin = dp(8)
                 bottomMargin = dp(8)
@@ -2327,7 +2342,7 @@ class MainActivity : Activity() {
                     override fun onStartTrackingTouch(bar: SeekBar?) {}
                     override fun onStopTrackingTouch(bar: SeekBar?) {}
                 })
-            }, LinearLayout.LayoutParams(-1, dp(38)))
+            }, LinearLayout.LayoutParams(-1, dp(48)))
         }
         addPerformanceSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
             performanceTempo = it
@@ -2348,7 +2363,7 @@ class MainActivity : Activity() {
             background = rounded(panel, edge, 1, 11)
             setPadding(dp(12), dp(9), dp(12), dp(10))
         }
-        mixerCard.addView(label("FADERS VIRTUAIS", 11, amber, true))
+        mixerCard.addView(label("CONTROLES NA TELA · ALTERNATIVOS", 11, amber, true))
         fun addMixerSlider(title: String, initial: Int, onChange: (Int) -> Unit) {
             val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val value = label(initial.toString() + "%", 10, ink, true)
@@ -2366,20 +2381,20 @@ class MainActivity : Activity() {
                     override fun onStartTrackingTouch(bar: SeekBar?) {}
                     override fun onStopTrackingTouch(bar: SeekBar?) {}
                 })
-            }, LinearLayout.LayoutParams(-1, dp(36)))
+            }, LinearLayout.LayoutParams(-1, dp(48)))
         }
-        addMixerSlider("FADER 1 · MASTER", (masterLevel / 1.5f * 100).toInt()) {
+        addMixerSlider("MASTER · NA TELA", (masterLevel / 1.5f * 100).toInt()) {
             setMasterLevel(it / 100f * 1.5f)
         }
-        addMixerSlider("FADER 2 · AMBIENTE", (padVolume * 100).toInt()) {
+        addMixerSlider("AMBIENTE · NA TELA", (padVolume * 100).toInt()) {
             setPadVolume(it / 100f)
             if (it > 0 && !padEnabled) setPadEnabled(true)
         }
-        addMixerSlider("FADER 3 · REVERB", (reverbLevel * 100).toInt()) {
+        addMixerSlider("REVERB · NA TELA", (reverbLevel * 100).toInt()) {
             setReverbLevel(it / 100f)
             if (it > 0 && !reverbEnabled) setReverbEnabled(true)
         }
-        addMixerSlider("FADER 4 · DELAY", (delayLevel * 100).toInt()) {
+        addMixerSlider("DELAY · NA TELA", (delayLevel * 100).toInt()) {
             setDelayLevel(it / 100f)
             if (it > 0 && !delayEnabled) setDelayEnabled(true)
         }
@@ -2622,14 +2637,15 @@ class MainActivity : Activity() {
     }
 
     private fun setMainScreen(index: Int, updateMode: Boolean = true) {
-        mainScreen = index.coerceIn(0, 4)
+        mainScreen = index.coerceIn(0, 5)
         padsScreen?.visibility = if (mainScreen == 0) View.VISIBLE else View.GONE
         mixerScreen?.visibility = if (mainScreen == 1) View.VISIBLE else View.GONE
         keyboardScreen?.visibility = if (mainScreen == 2) View.VISIBLE else View.GONE
         performanceScreen?.visibility = if (mainScreen == 3) View.VISIBLE else View.GONE
         libraryScreen?.visibility = if (mainScreen == 4) View.VISIBLE else View.GONE
-        mainScreenTabs.forEachIndexed { i, tab ->
-            val selected = i == mainScreen
+        stageScreen?.visibility = if (mainScreen == 5) View.VISIBLE else View.GONE
+        mainScreenTabs.forEach { (screenIndex, tab) ->
+            val selected = screenIndex == mainScreen
             tab.background = if (selected) rounded(Color.parseColor("#FFB020"), Color.parseColor("#FFB020"), 1, 9)
                 else rounded(Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
             tab.setTextColor(if (selected) Color.parseColor("#17130A") else Color.parseColor("#E8EBF0"))
@@ -2645,6 +2661,7 @@ class MainActivity : Activity() {
         }
         if (mainScreen == 2) toneNameLabel?.text = activeToneName.ifBlank { Presets.list[selectedPreset].name }
         if (mainScreen == 3) performanceScreenRefresh?.invoke()
+        if (mainScreen == 5) stageScreenRefresh?.invoke()
     }
 
     private fun setPadSensitivity(value: Float) {
@@ -5392,19 +5409,19 @@ class MainActivity : Activity() {
 
     private fun label(text: String, sp: Int, color: Int, bold: Boolean) = TextView(this).apply {
         this.text = text
-        textSize = sp.toFloat()
+        textSize = (sp.toFloat() + if (sp <= 10) 1.1f else 0.4f).coerceAtMost(24f)
         setTextColor(color)
         includeFontPadding = false
-        letterSpacing = if (bold) 0.018f else 0.006f
-        typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.BOLD)
-            else Typeface.create("sans-serif", Typeface.NORMAL)
+        letterSpacing = if (bold) 0.012f else 0.002f
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        setLineSpacing(dp(1).toFloat(), 1.02f)
     }
 
     private fun tile(text: String, sp: Int) = TextView(this).apply {
         this.text = text
-        textSize = sp.toFloat()
+        textSize = (sp.toFloat() + if (sp <= 9) 1f else 0.3f).coerceAtMost(22f)
         setTextColor(Color.parseColor("#EAF0F8"))
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         gravity = Gravity.CENTER
         includeFontPadding = false
         letterSpacing = 0.012f
