@@ -111,6 +111,7 @@ static std::atomic<float> g_chorusAmount{0.0f};
 static std::vector<float> g_chorusL, g_chorusR;
 static size_t g_chorusPos = 0;
 static float g_chorusPhase = 0.0f;
+static float g_lastChorusAmount = 0.0f;
 static float g_compressorEnvelope = 0.0f;
 static float g_filterStateLeft = 0.0f;
 static float g_filterStateRight = 0.0f;
@@ -511,6 +512,13 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     const float eqMid = padBus ? 0.5f : g_toneEqMid.load(std::memory_order_acquire);
     const float eqHigh = padBus ? 0.5f : g_toneEqHigh.load(std::memory_order_acquire);
     const float chorusMix = padBus ? 0.0f : g_chorusAmount.load(std::memory_order_acquire);
+    if (!padBus && chorusMix > 0.001f && g_lastChorusAmount <= 0.001f) {
+        std::fill(g_chorusL.begin(), g_chorusL.end(), 0.0f);
+        std::fill(g_chorusR.begin(), g_chorusR.end(), 0.0f);
+        g_chorusPos = 0;
+        g_chorusPhase = 0.0f;
+    }
+    if (!padBus) g_lastChorusAmount = chorusMix;
     const float lowGain = powf(10.0f, (eqLow - 0.5f) * 18.0f / 20.0f);
     const float midGain = powf(10.0f, (eqMid - 0.5f) * 18.0f / 20.0f);
     const float highGain = powf(10.0f, (eqHigh - 0.5f) * 18.0f / 20.0f);
@@ -1987,6 +1995,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_chorusR.clear();
     g_chorusPos = 0;
     g_chorusPhase = 0.0f;
+    g_lastChorusAmount = 0.0f;
     g_compressorEnvelope = 0.0f;
     g_eqLowStateLeft = g_eqLowStateRight = 0.0f;
     g_eqMidStateLeft = g_eqMidStateRight = 0.0f;
