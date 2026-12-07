@@ -456,6 +456,7 @@ class MainActivity : Activity() {
     private val padPreferences: SharedPreferences
         get() = getSharedPreferences(padBankPreferenceName(liveProfile), MODE_PRIVATE)
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
+    private val faderPreferences by lazy { getSharedPreferences("midi_fader_mapping", MODE_PRIVATE) }
     private val performanceControlPreferences by lazy { getSharedPreferences("kw_performance_controls", MODE_PRIVATE) }
     private val wheelPreferences by lazy { getSharedPreferences("midi_wheel_mapping", MODE_PRIVATE) }
     private val responsePreferences by lazy { getSharedPreferences("synth_response", MODE_PRIVATE) }
@@ -466,14 +467,19 @@ class MainActivity : Activity() {
     // Mapeamento inicial dos oito encoders do SMK-37 Pro.
     // Cada função é aplicada ao motor de áudio do Keys Worship, não ao volume do Android.
     private val knobTargets = arrayOf(
-        "MASTER", "DELAY", "REVERB", "PAD_VOLUME",
+        "CUTOFF", "DELAY", "REVERB", "PAD_VOLUME",
         "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "EXPRESSION"
     )
     private val knobTargetLabels = arrayOf(
-        "Volume master", "Quantidade de delay", "Quantidade de reverb", "Ambiente · volume",
+        "Filtro / brilho do timbre", "Quantidade de delay", "Quantidade de reverb", "Ambiente · volume",
         "Ambiente · ligar/desligar", "Delay · ligar/desligar",
         "Reverb · ligar/desligar", "Expressão · volume do timbre"
     )
+    private val faderTargets = arrayOf("MASTER", "PAD_VOLUME", "REVERB", "DELAY")
+    private val faderTargetLabels = arrayOf("Volume master", "Camada ambiente", "Reverb", "Delay")
+    private val faderBindings = arrayOfNulls<KnobBinding>(4)
+    private val faderTargetStatus = arrayOfNulls<TextView>(4)
+    @Volatile private var pendingFaderLearn = -1
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
     @Volatile private var pendingKnobLearn = -1
@@ -641,6 +647,7 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         uiCreated = true
         loadKnobSettings()
+        loadFaderSettings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
 
@@ -4405,23 +4412,49 @@ class MainActivity : Activity() {
         for (index in 0 until 8) {
             val key = "k${index + 1}_target"
             val savedTarget = knobPreferences.getString(key, null)
-            if (savedTarget != null && knobTargets.contains(savedTarget)) {
-                // Atualiza os antigos alvos padrão para o novo mapa completo de fábrica,
-                // mas mantém qualquer função personalizada escolhida pelo usuário.
+            if (savedTarget != null) {
+                // Master agora pertence somente ao Fader 1.
                 val migratedTarget = when {
+                    savedTarget == "MASTER" -> "CUTOFF"
                     index == 4 && savedTarget == "REVERB_TOGGLE" -> "PAD_TOGGLE"
                     index == 6 && savedTarget == "PAD_TOGGLE" -> "REVERB_TOGGLE"
                     index == 7 && savedTarget == "NONE" -> "EXPRESSION"
                     else -> savedTarget
                 }
-                knobTargets[index] = migratedTarget
-                if (migratedTarget != savedTarget)
-                    knobPreferences.edit().putString(key, migratedTarget).apply()
+                if (migratedTarget in knobTargetsTargetChoices()) {
+                    knobTargets[index] = migratedTarget
+                    if (migratedTarget != savedTarget)
+                        knobPreferences.edit().putString(key, migratedTarget).apply()
+                }
             }
             val cc = knobPreferences.getInt("k${index + 1}_cc", -1)
             val channel = knobPreferences.getInt("k${index + 1}_channel", -1)
-            if (cc in 0..127 && channel in 0..15) {
-                knobBindings[index] = KnobBinding(channel, cc)
+            if (cc in 0..127 && channel in 0..15) knobBindings[index] = KnobBinding(channel, cc)
+        }
+    }
+
+    private fun loadFaderSettings() {
+        for (index in 0 until 4) {
+            val cc = faderPreferences.getInt("f${index + 1}_cc", -1)
+            val channel = faderPreferences.getInt("f${index + 1}_channel", -1)
+            if (cc in 0..127 && channel in 0..15) faderBindings[index] = KnobBinding(channel, cc)
+        }
+        // Um mesmo CC físico nunca controla dois destinos.
+        for (faderIndex in 0 until 4) {
+            val binding = faderBindings[faderIndex] ?: continue
+            for (other in faderIndex + 1 until 4) {
+                if (faderBindings[other] == binding) {
+                    faderBindings[other] = null
+                    faderPreferences.edit().remove("f${other + 1}_cc")
+                        .remove("f${other + 1}_channel").apply()
+                }
+            }
+            for (knobIndex in 0 until 8) {
+                if (knobBindings[knobIndex] == binding) {
+                    knobBindings[knobIndex] = null
+                    knobPreferences.edit().remove("k${knobIndex + 1}_cc")
+                        .remove("k${knobIndex + 1}_channel").apply()
+                }
             }
         }
     }
@@ -4435,14 +4468,54 @@ class MainActivity : Activity() {
     }
 
     private fun knobTargetsTargetChoices(): List<String> =
-        listOf("MASTER", "DELAY", "REVERB", "PAD_VOLUME",
+        listOf("CUTOFF", "DELAY", "REVERB", "PAD_VOLUME",
             "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "EXPRESSION")
+
+    private fun armFaderLearn(index: Int) {
+        if (index !in 0 until 4) return
+        pendingKnobLearn = -1
+        pendingWheelLearn = 0
+        pendingFaderLearn = index
+        faderTargetStatus[index]?.text = "Movimente somente F${index + 1}..."
+        Toast.makeText(this, "Mova apenas o Fader ${index + 1} físico do SMK-37.", Toast.LENGTH_LONG).show()
+    }
 
     private fun showKnobMappingDialog() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
+        content.addView(label("FADERS FÍSICOS DO SMK-37", 11, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(5))
+        })
+        content.addView(label(
+            "F1 Master · F2 Ambiente · F3 Reverb · F4 Delay. Mova somente o fader indicado em APRENDER. Cada CC fica vinculado a uma única função.",
+            9, muted, false
+        ).apply { setPadding(0, 0, 0, dp(6)) })
+        for (index in 0 until 4) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val infoColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            infoColumn.addView(label("F${index + 1} · ${faderTargetLabels[index]}", 10, Color.WHITE, true))
+            val binding = faderBindings[index]
+            val statusView = label(
+                if (binding == null) "MIDI não aprendido" else
+                    "Canal ${binding.channel + 1} · CC ${binding.controller}",
+                9, muted, false
+            ).apply { setPadding(0, dp(2), 0, 0) }
+            faderTargetStatus[index] = statusView
+            infoColumn.addView(statusView)
+            row.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(tile("APRENDER", 9).apply {
+                background = rounded(Color.parseColor("#1D3544"), Color.parseColor("#36C9A5"), 1, 9)
+                setOnClickListener { armFaderLearn(index) }
+            }, LinearLayout.LayoutParams(dp(88), dp(36)).apply { leftMargin = dp(6) })
+            content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        }
+        content.addView(View(this).apply { setBackgroundColor(Color.parseColor("#28313D")) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(7) })
         content.addView(label("RODAS FÍSICAS · PITCH E MOD", 10, Color.WHITE, true).apply {
             setPadding(0, dp(4), 0, dp(5))
         })
@@ -4479,8 +4552,8 @@ class MainActivity : Activity() {
         addWheelLearnRow("PITCH BEND", pitchStatus, { armWheelLearn(1) }, true)
         addWheelLearnRow("MODULATION", modStatus, { armWheelLearn(2) }, false)
         content.addView(label(
-            "Mapa sugerido: K1 volume master, K2 delay, K3 reverb, K4 volume da camada ambiente, K5 liga/desliga ambiente, K6 delay on/off, K7 reverb on/off e K8 expressão do timbre. Use APRENDER para registrar o CC físico de cada knob; o vínculo fica salvo.",
-            10, muted, false
+            "Knobs: K1 filtro/brilho do timbre, K2 delay, K3 reverb, K4 volume da camada ambiente, K5 liga/desliga ambiente, K6 delay on/off, K7 reverb on/off e K8 expressão. O Master fica exclusivamente no Fader 1.",
+            9, muted, false
         ).apply { setPadding(0, dp(6), 0, dp(10)) })
 
         for (index in 0 until 8) {
@@ -4540,7 +4613,7 @@ class MainActivity : Activity() {
             addView(content)
         }
         AlertDialog.Builder(this)
-            .setTitle("CONTROLES MIDI · K1–K8")
+            .setTitle("CONTROLES FÍSICOS · SMK-37")
             .setView(scroll)
             .setPositiveButton("FECHAR", null)
             .show()
@@ -4591,10 +4664,32 @@ class MainActivity : Activity() {
             return true
         }
 
+        val faderLearning = pendingFaderLearn
+        if (faderLearning in 0 until 4) {
+            pendingWheelLearn = 0
+            pendingKnobLearn = -1
+            val binding = KnobBinding(channel, controller)
+            removeDuplicatePhysicalBinding(channel, controller, keepFader = faderLearning)
+            faderBindings[faderLearning] = binding
+            faderPreferences.edit()
+                .putInt("f${faderLearning + 1}_cc", controller)
+                .putInt("f${faderLearning + 1}_channel", channel).apply()
+            pendingFaderLearn = -1
+            applyFaderValue(faderLearning, value)
+            ui.post {
+                faderTargetStatus[faderLearning]?.text =
+                    "Aprendido · Canal ${channel + 1} · CC $controller"
+                Toast.makeText(this, "Fader ${faderLearning + 1} aprendido", Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
+
         val learning = pendingKnobLearn
         if (learning in 0 until 8) {
             pendingWheelLearn = 0
+            pendingFaderLearn = -1
             val binding = KnobBinding(channel, controller)
+            removeDuplicatePhysicalBinding(channel, controller, keepKnob = learning)
             knobBindings[learning] = binding
             knobPreferences.edit()
                 .putInt("k${learning + 1}_cc", controller)
@@ -4611,6 +4706,13 @@ class MainActivity : Activity() {
             return true
         }
 
+        val mappedFader = faderBindings.indexOfFirst {
+            it != null && it.channel == channel && it.controller == controller
+        }
+        if (mappedFader >= 0) {
+            applyFaderValue(mappedFader, value)
+            return true
+        }
         val mappedIndex = knobBindings.indexOfFirst {
             it != null && it.channel == channel && it.controller == controller
         }
@@ -4619,11 +4721,60 @@ class MainActivity : Activity() {
         return true
     }
 
+    private fun removeDuplicatePhysicalBinding(
+        channel: Int, controller: Int, keepFader: Int = -1, keepKnob: Int = -1
+    ) {
+        val faderEdit = faderPreferences.edit()
+        val knobEdit = knobPreferences.edit()
+        var fadersChanged = false
+        var knobsChanged = false
+        for (index in 0 until 4) {
+            val binding = faderBindings[index]
+            if (index != keepFader && binding?.channel == channel && binding.controller == controller) {
+                faderBindings[index] = null
+                faderEdit.remove("f${index + 1}_cc").remove("f${index + 1}_channel")
+                faderTargetStatus[index]?.text = "MIDI não aprendido"
+                fadersChanged = true
+            }
+        }
+        for (index in 0 until 8) {
+            val binding = knobBindings[index]
+            if (index != keepKnob && binding?.channel == channel && binding.controller == controller) {
+                knobBindings[index] = null
+                knobEdit.remove("k${index + 1}_cc").remove("k${index + 1}_channel")
+                knobTargetStatus[index]?.text = "MIDI não aprendido"
+                knobsChanged = true
+            }
+        }
+        if (fadersChanged) faderEdit.apply()
+        if (knobsChanged) knobEdit.apply()
+    }
+
+    private fun applyFaderValue(index: Int, midiValue: Int) {
+        if (index !in 0 until 4) return
+        val amount = midiValue.coerceIn(0, 127) / 127f
+        when (faderTargets[index]) {
+            "MASTER" -> setMasterLevel(amount * 1.5f)
+            "PAD_VOLUME" -> {
+                setPadVolume(amount)
+                setPadEnabled(amount > 0f)
+            }
+            "REVERB" -> {
+                setReverbLevel(amount)
+                setReverbEnabled(amount > 0f)
+            }
+            "DELAY" -> {
+                setDelayLevel(amount)
+                setDelayEnabled(amount > 0f)
+            }
+        }
+    }
+
     private fun applyKnobValue(index: Int, midiValue: Int) {
         if (index !in 0 until 8) return
         val amount = midiValue.coerceIn(0, 127) / 127f
         when (knobTargets[index]) {
-            "MASTER" -> setMasterLevel(amount * 1.5f)
+            "CUTOFF" -> setToneCutoff(amount)
             // Os knobs de nível também ativam o efeito ao sair do zero.
             // Assim o usuário não precisa mapear outro knob apenas para ligar delay/reverb/pad.
             "DELAY" -> {
@@ -5166,7 +5317,7 @@ class MainActivity : Activity() {
             setDelayLevel(it / 100f); if (it > 0 && !delayEnabled) setDelayEnabled(true)
         }
 
-        section("FADERS VIRTUAIS · MAPA PADRÃO", "Use no aplicativo sem precisar configurar os controles físicos.")
+        section("FADERS DO APP · MAPA DO SMK", "F1 Master · F2 Ambiente · F3 Reverb · F4 Delay. Vincule os controles físicos em Configurações → Controles físicos.")
         addSlider("FADER 1 · MASTER", (masterLevel / 1.5f * 100).toInt(), 100) {
             setMasterLevel(it / 100f * 1.5f)
         }
