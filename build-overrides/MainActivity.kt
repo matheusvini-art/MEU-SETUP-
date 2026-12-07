@@ -1798,8 +1798,15 @@ class MainActivity : Activity() {
         if (ready && !useAudioTrackBackend) {
             val usbNow = try { usbAudioOutputPresent() } catch (_: Exception) { false }
             if (usbNow) {
-                try { NativeSynth.setSafeRouting(true) } catch (_: Exception) { }
-                android.util.Log.i("KeysWorship", "USB audio detectado; modo seguro solicitado")
+                // JNI pode aguardar o fechamento do stream; não execute isso no callback/UI.
+                try {
+                    outputRouteExecutor.execute {
+                        if (!activityDestroyed && ready) {
+                            try { NativeSynth.setSafeRouting(true) } catch (_: Exception) { }
+                            android.util.Log.i("KeysWorship", "USB audio detectado; modo seguro solicitado")
+                        }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) { }
             }
         }
         outputChoices = queryOutputChoices()
