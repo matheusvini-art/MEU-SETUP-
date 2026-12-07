@@ -2218,30 +2218,7 @@ class MainActivity : Activity() {
         val settings = action("⚙", amber).apply {
             textSize = 17f
             contentDescription = "Configurações"
-            setOnClickListener {
-                val entries = arrayOf(
-                    "Perfil Igreja / ao vivo", "Perfil Casa / estudo",
-                    "Biblioteca de SoundFonts", "Meus presets",
-                    "Resposta e latência", "Controles físicos SMK-37",
-                    "Iluminação do SMK", "Diagnóstico", "Ajuda",
-                    "Encerrar sessão de áudio"
-                )
-                AlertDialog.Builder(this@MainActivity).setTitle("CONFIGURAÇÕES")
-                    .setItems(entries) { _, which ->
-                        when (which) {
-                            0 -> setUiProfile(true)
-                            1 -> setUiProfile(false)
-                            2 -> showSoundFontManager()
-                            3 -> showTonePresetManager()
-                            4 -> showPerformanceSettings()
-                            5 -> showKnobMappingDialog()
-                            6 -> showSmkPhysicalColorsDialog()
-                            7 -> showDiagnosticsDialog()
-                            8 -> showHelpDialog(false)
-                            9 -> stopAudioSession()
-                        }
-                    }.show()
-            }
+            setOnClickListener { showSettingsCenter() }
         }
         header.addView(settings, LinearLayout.LayoutParams(dp(42), dp(40)))
         root.addView(header, LinearLayout.LayoutParams(-1, dp(58)).apply {
@@ -4690,6 +4667,116 @@ class MainActivity : Activity() {
         dialog.window?.setLayout(
             (resources.displayMetrics.widthPixels * 0.92f).toInt(),
             (resources.displayMetrics.heightPixels * 0.80f).toInt()
+        )
+    }
+
+    private fun showSettingsCenter() {
+        lateinit var dialog: AlertDialog
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        body.addView(label("PERSONALIZE SUA EXPERIÊNCIA", 9, Color.parseColor("#65D4F1"), true))
+        body.addView(label(
+            "Ajuste o Keys Worship para tocar ao vivo, estudar e controlar seu SMK-37.",
+            10, Color.parseColor("#A7B6C8"), false
+        ).apply { setPadding(0, dp(4), 0, dp(10)) })
+
+        val profileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun profileCard(title: String, subtitle: String, glyph: String, live: Boolean): View {
+            val selected = liveProfile == live
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = if (selected)
+                    rounded(Color.parseColor("#173D55"), Color.parseColor("#49C5E8"), 2, 13)
+                else rounded(Color.parseColor("#1B2837"), Color.parseColor("#35485E"), 1, 13)
+                setPadding(dp(11), dp(9), dp(9), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    setUiProfile(live)
+                    showSettingsCenter()
+                }
+            }
+            card.addView(label(glyph, 24, if (selected) Color.parseColor("#75E0F8") else Color.parseColor("#B8C8D9"), true))
+            card.addView(label(title, 11, Color.WHITE, true).apply { setPadding(0, dp(4), 0, dp(2)) })
+            card.addView(label(subtitle, 8, Color.parseColor("#A6B6C8"), false))
+            card.addView(label(if (selected) "✓ ATIVO" else "SELECIONAR", 8,
+                if (selected) Color.parseColor("#70E2A9") else Color.parseColor("#86B8D2"), true
+            ).apply { setPadding(0, dp(7), 0, 0) })
+            return card
+        }
+        profileRow.addView(profileCard("Igreja / ao vivo", "Apresentações e culto", "♫", true),
+            LinearLayout.LayoutParams(0, dp(116), 1f).apply { rightMargin = dp(5) })
+        profileRow.addView(profileCard("Casa / estudo", "Prática e aprendizado", "⌂", false),
+            LinearLayout.LayoutParams(0, dp(116), 1f).apply { leftMargin = dp(5) })
+        body.addView(profileRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        fun section(title: String) {
+            body.addView(label(title, 9, Color.parseColor("#69D5EF"), true).apply {
+                setPadding(dp(2), dp(4), 0, dp(6))
+            })
+        }
+        fun entry(glyph: String, title: String, subtitle: String, tint: Int = Color.parseColor("#65CBEA"), run: () -> Unit) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = gradientSurface(
+                    Color.parseColor("#1C2A3A"), Color.parseColor("#152130"),
+                    Color.parseColor("#344A60"), 1, 12
+                )
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { dialog.dismiss(); run() }
+            }
+            val icon = label(glyph, 21, tint, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(Color.parseColor("#27394D"), Color.parseColor("#3B5870"), 1, 10)
+            }
+            card.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(10) })
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(label(title, 11, Color.WHITE, true))
+            texts.addView(label(subtitle, 8, Color.parseColor("#9EAFBF"), false).apply {
+                setPadding(0, dp(3), 0, 0)
+            })
+            card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(label("›", 22, Color.parseColor("#8198AD"), true))
+            body.addView(card, LinearLayout.LayoutParams(-1, dp(59)).apply { bottomMargin = dp(6) })
+        }
+
+        section("ÁUDIO E RESPOSTA")
+        entry("♫", "Saída de áudio", "Alto-falante, fone, USB e rota AUTO") { showOutputPicker() }
+        entry("◉", "Desempenho e latência", "Buffer de áudio e resposta das teclas") { showPerformanceSettings() }
+        section("CONTROLADOR E ILUMINAÇÃO")
+        entry("⌘", "Controles físicos SMK-37", "Knobs, faders, rodas e comandos MIDI") { showKnobMappingDialog() }
+        entry("✦", "Iluminação do SMK-37", "Cores dos pads e sincronização RGB") { showSmkPhysicalColorsDialog() }
+        section("BIBLIOTECA E SUPORTE")
+        entry("▦", "Biblioteca de teclados", "SoundFonts e bancos de instrumentos") { showSoundFontManager() }
+        entry("♫", "Meus timbres", "Presets personalizados por perfil") { showTonePresetManager() }
+        entry("◎", "Diagnóstico", "Estado do áudio, USB e MIDI", Color.parseColor("#70DDA8")) { showDiagnosticsDialog() }
+        entry("?", "Ajuda rápida", "Como conectar, tocar e configurar") { showHelpDialog(false) }
+        body.addView(tile("ENCERRAR SESSÃO DE ÁUDIO", 9).apply {
+            background = rounded(Color.parseColor("#462B35"), Color.parseColor("#A85C69"), 1, 10)
+            setTextColor(Color.parseColor("#FFDCE2"))
+            minHeight = dp(42)
+            setOnClickListener { dialog.dismiss(); stopAudioSession() }
+        }, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(5) })
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(body, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("CENTRAL DE CONFIGURAÇÕES")
+            .setView(scroll)
+            .setNegativeButton("FECHAR", null)
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.90f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88f).toInt()
         )
     }
 
