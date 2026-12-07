@@ -2276,6 +2276,37 @@ class MainActivity : Activity() {
         vuMeter?.progress = Regex("PK:(\\d+)%").find(lastAudioDiagnostics)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 100) ?: 0
     }
 
+    private fun showBassLibrary() {
+        val packs = listOf(SoundFontPack(0, "GM INTERNO", gmSoundFontPath)) +
+            soundFontPacks.sortedBy { it.slot }
+        val names = packs.map { pack ->
+            if (pack.slot == 0) "GENERAL MIDI · BANCO INTERNO"
+            else pack.name + " · " + detectSoundFontBrand(pack.name)
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("BIBLIOTECA DE BAIXOS")
+            .setItems(names) { _, selected ->
+                packs.getOrNull(selected)?.let { showBassFamilyPicker(it) }
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    private fun showBassFamilyPicker(pack: SoundFontPack) {
+        val families = soundFontFamilies.filter {
+            it.name == "BAIXOS ELÉTRICOS" ||
+                it.name == "SLAP / FRETLESS" ||
+                it.name == "SYNTH BASS"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(pack.name + " · ESCOLHA O BAIXO")
+            .setItems(families.map { it.name }.toTypedArray()) { _, selected ->
+                families.getOrNull(selected)?.let { showSoundFontProgramPicker(pack, it) }
+            }
+            .setNegativeButton("VOLTAR") { _, _ -> showBassLibrary() }
+            .show()
+    }
+
     private fun showToneCategoryPicker() {
         val indices = Presets.list.indices.filter { toneMatchesCategory(Presets.list[it].prog) }
         if (indices.isEmpty()) {
@@ -2409,7 +2440,7 @@ class MainActivity : Activity() {
                     } else {
                         selectedToneCategory = category
                         updateCategoryStrip()
-                        showToneCategoryPicker()
+                        if (category == "BAIXOS") showBassLibrary() else showToneCategoryPicker()
                     }
                 }
             }
@@ -5558,7 +5589,7 @@ class MainActivity : Activity() {
                 }
 
                 val mappedIndex = mappedPhysicalPadIndex(inputChannel, a)
-                    ?: if (drumMode) (0 until 16).firstOrNull { drumPadNote(it) == a } else null
+                    ?: if (drumMode) (0 until 16).firstOrNull { drumPads[it].note == a } else null
                 val drumInput = inputChannel == 9 || mappedIndex != null || drumMode
                 if (drumInput) {
                     val outputNote = mappedIndex?.let { drumPadNote(it) } ?: a
@@ -5593,19 +5624,19 @@ class MainActivity : Activity() {
                         Toast.LENGTH_LONG
                     ).show()
                     renderGrid()
-                    if (drumEditMode) configureDrumPad(capturedIndex)
+                    configureDrumPad(capturedIndex)
                 }
             }
 
             val mappedIndex = learnedIndex
                 ?: mappedPhysicalPadIndex(inputChannel, a)
-                ?: if (drumMode) (0 until 16).firstOrNull { drumPadNote(it) == a } else null
+                ?: if (drumMode) (0 until 16).firstOrNull { drumPads[it].note == a } else null
             val drumInput = inputChannel == 9 || mappedIndex != null || drumMode
 
             if (drumInput) {
                 val padIndex = mappedIndex ?: -1
                 val outputNote = if (padIndex >= 0) drumPadNote(padIndex) else a
-                val velocity = shapePadVelocity(b)
+                val velocity = if (padIndex >= 0) shapePadVelocityForIndex(padIndex, b) else shapePadVelocity(b)
                 if (padIndex >= 0) {
                     ui.post {
                         if (drumMode) animateDrumPad(padIndex, true, 520L)
