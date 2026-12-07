@@ -136,6 +136,7 @@ static bool g_padEnabled = false;
 // Efeitos do teclado: jamais recebem áudio de bateria ou pads.
 static std::atomic<int> g_reverbAmount{0}, g_delayAmount{0};
 static std::atomic<bool> g_reverbEnabled{false}, g_delayEnabled{false};
+static std::atomic<int> g_keyboardDelayFrames{16320};
 static std::vector<float> g_delayL, g_delayR;
 static size_t g_delayPos = 0;
 static std::vector<float> g_reverbBuffers[8];
@@ -397,11 +398,13 @@ static void apply(const Ev& e) {
 static bool prepareEffects() {
     try {
         const int rate = g_rate > 0 ? g_rate : 48000;
-        const int delayFrames = std::max(1, static_cast<int>(rate * 0.34));
-        g_delayL.assign(static_cast<size_t>(delayFrames), 0.0f);
-        g_delayR.assign(static_cast<size_t>(delayFrames), 0.0f);
-        g_padDelayL.assign(static_cast<size_t>(delayFrames), 0.0f);
-        g_padDelayR.assign(static_cast<size_t>(delayFrames), 0.0f);
+        const int padDelayFrames = std::max(1, static_cast<int>(rate * 0.34));
+        const int keyboardDelayCapacity = std::max(1, static_cast<int>(rate * 1.55f));
+        g_delayL.assign(static_cast<size_t>(keyboardDelayCapacity), 0.0f);
+        g_delayR.assign(static_cast<size_t>(keyboardDelayCapacity), 0.0f);
+        g_padDelayL.assign(static_cast<size_t>(padDelayFrames), 0.0f);
+        g_padDelayR.assign(static_cast<size_t>(padDelayFrames), 0.0f);
+        g_keyboardDelayFrames.store(padDelayFrames, std::memory_order_release);
         const int chorusFrames = std::max(1, static_cast<int>(rate * 0.055f));
         g_chorusL.assign(static_cast<size_t>(chorusFrames), 0.0f);
         g_chorusR.assign(static_cast<size_t>(chorusFrames), 0.0f);
@@ -620,11 +623,16 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
         float outL = dryL + wetL * reverbMix * 0.85f;
         float outR = dryR + wetR * reverbMix * 0.85f;
         if (delaySetting > 0 && !delayL.empty() && !delayR.empty()) {
+            const size_t activeDelayFrames = padBus ? delayL.size() :
+                static_cast<size_t>(std::max(1, std::min(
+                    g_keyboardDelayFrames.load(std::memory_order_acquire),
+                    static_cast<int>(delayL.size()))));
+            if (delayPos >= activeDelayFrames) delayPos = 0;
             const float delayedL = delayL[delayPos];
             const float delayedR = delayR[delayPos];
             delayL[delayPos] = outL + delayedR * 0.30f;
             delayR[delayPos] = outR + delayedL * 0.30f;
-            if (++delayPos >= delayL.size()) delayPos = 0;
+            if (++delayPos >= activeDelayFrames) delayPos = 0;
             outL += delayedL * delayMix * 0.55f;
             outR += delayedR * delayMix * 0.55f;
         }
@@ -1647,6 +1655,14 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetCustomPadVolume
     );
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetDelayTimeMs(
+        JNIEnv*, jobject, jint milliseconds) {
+    const int rate = std::max(8000, g_rate > 0 ? g_rate : 48000);
+    const int safeMs = std::max(20, std::min(1550, milliseconds));
+    const int frames = std::max(1, rate * safeMs / 1000);
+    g_keyboardDelayFrames.store(frames, std::memory_order_release);
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
         JNIEnv*, jobject, jfloat reverb, jfloat delay,
         jboolean reverbEnabled, jboolean delayEnabled) {
@@ -2024,6 +2040,8 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     for (int i = 0; i < 16; ++i) g_customPadVolume[i].store(1.0f, std::memory_order_release);
     g_reverbAmount.store(0, std::memory_order_release);
     g_delayAmount.store(0, std::memory_order_release);
+    g_keyboardDelayFrames.store(std::max(1, (g_rate > 0 ? g_rate : 48000) * 340 / 1000),
+                                std::memory_order_release);
     g_reverbEnabled.store(false, std::memory_order_release);
     g_delayEnabled.store(false, std::memory_order_release);
     g_padReverbAmount.store(0, std::memory_order_release);
