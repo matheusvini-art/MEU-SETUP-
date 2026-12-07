@@ -101,6 +101,7 @@ class MainActivity : Activity() {
     private var transposeValueLabel: TextView? = null
     private var octaveValueLabel: TextView? = null
     private var toneNameLabel: TextView? = null
+    private var physicalKeyboardStatusLabel: TextView? = null
     @Volatile private var padSensitivity = 1.0f
     @Volatile private var masterMuted = false
     @Volatile private var octaveShift = 0
@@ -1712,7 +1713,7 @@ class MainActivity : Activity() {
         }
         val tabPads = tab("PADS", 0)
         val tabMixer = tab("MIXER", 1)
-        val tabKeyboard = tab("TECLADO", 2)
+        val tabKeyboard = tab("SMK", 2)
         val tabPerformance = tab("PERF.", 3)
         val tabLibrary = tab("BIBLIOTECA", 4)
         mainScreenTabs.clear()
@@ -1810,7 +1811,7 @@ class MainActivity : Activity() {
         returnTimbresButton.visibility = View.GONE
         effectsButton = action("EFEITOS")
         knobsButton = action("KNOBS")
-        setMainScreen(0, true)
+        setMainScreen(2, true)
         updateQuickEffectButtons()
         updateMasterUi()
         updatePadMeter()
@@ -2464,7 +2465,7 @@ class MainActivity : Activity() {
         }
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(label("TECLADO E TIMBRES", 13, ink, true))
+        titles.addView(label("SMK-37 · INSTRUMENTO", 13, ink, true))
         toneNameLabel = label(activeToneName.ifBlank { "Piano acústico" }, 9, secondary, false).apply {
             setPadding(0, dp(3), 0, 0)
         }
@@ -2561,32 +2562,52 @@ class MainActivity : Activity() {
         group("DIVISÃO", splitButton!!, 0.85f)
         page.addView(controls, LinearLayout.LayoutParams(-1, dp(55)).apply { bottomMargin = dp(7) })
 
-        val piano = LinearLayout(this).apply {
+        // A tela é voltada ao instrumento físico, não à execução por teclas na tela.
+        val physicalDeck = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#131820"), edge, 1, 10)
-            setPadding(dp(7), dp(4), dp(7), dp(6))
+            gravity = Gravity.CENTER
+            background = rounded(Color.parseColor("#131C27"), Color.parseColor("#34465B"), 1, 12)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
-        val pianoHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        pianoHead.addView(label("TECLADO VIRTUAL", 9, secondary, true), LinearLayout.LayoutParams(0, dp(22), 1f))
-        val pianoRange = label("C3 – C6", 8, amber, true).apply { gravity = Gravity.CENTER }
-        pianoRangeLabel = pianoRange
-        pianoHead.addView(pianoRange)
-        piano.addView(pianoHead)
-        val keyboardView = SynthPianoKeyboard(
-            this,
-            { note, velocity ->
-                if (ready) performanceNoteOn(
-                    activeMidiChannel, note, transformVirtualNote(note), shapeVelocity(velocity)
-                )
-            },
-            { note ->
-                if (ready) performanceNoteOff(activeMidiChannel, note)
-            },
-            octaveCount = if (compactLayout) 2 else 3
-        )
-        synthPianoKeyboard = keyboardView
-        piano.addView(keyboardView, LinearLayout.LayoutParams(-1, 0, 1f))
-        page.addView(piano, LinearLayout.LayoutParams(-1, 0, 1f))
+        physicalDeck.addView(label("EXECUÇÃO PELO TECLADO FÍSICO", 13, amber, true).apply {
+            gravity = Gravity.CENTER
+        })
+        physicalKeyboardStatusLabel = label(
+            if (openId >= 0) "$openName conectado · pronto para tocar" else "Aguardando conexão USB / MIDI",
+            16, Color.WHITE, true
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
+        }
+        physicalDeck.addView(physicalKeyboardStatusLabel)
+        physicalDeck.addView(label(
+            "Toque nas teclas do SMK-37 Pro. O Keys Worship recebe o MIDI, aplica o timbre e os efeitos e envia o áudio pela saída selecionada.",
+            10, secondary, false
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(4), dp(6), dp(14))
+        })
+        val hardwareActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        hardwareActions.addView(smkAction("MAPEAR CONTROLES", Color.parseColor("#39B9E8")).apply {
+            textSize = 9f
+            setOnClickListener { showKnobMappingDialog() }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(5) })
+        hardwareActions.addView(smkAction("MIXER / FADERS", Color.parseColor("#36C9A5")).apply {
+            textSize = 9f
+            setOnClickListener { setMainScreen(1) }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(5) })
+        physicalDeck.addView(hardwareActions, LinearLayout.LayoutParams(-1, dp(46)))
+        physicalDeck.addView(label(
+            "DICA: conecte o SMK-37 por USB. Escolha o timbre nesta tela e toque no teclado físico; os controles aprendidos continuam funcionando nas outras telas.",
+            9, secondary, false
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(12), dp(6), 0)
+        })
+        page.addView(physicalDeck, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
 
@@ -6344,6 +6365,11 @@ class MainActivity : Activity() {
 
     private fun status(text: String, ok: Boolean) {
         if (::statusLabel.isInitialized) statusLabel.text = text
+        physicalKeyboardStatusLabel?.let { view ->
+            view.text = if (openId >= 0) "$openName conectado · pronto para tocar" else
+                "Aguardando conexão USB / MIDI"
+            view.setTextColor(if (openId >= 0) Color.WHITE else Color.parseColor("#FFB86B"))
+        }
         if (::dot.isInitialized) dot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (ok) Color.parseColor("#3DDC84") else Color.parseColor("#FF5555"))
@@ -7564,7 +7590,7 @@ class MainActivity : Activity() {
     private fun startMidi() {
         val manager = getSystemService(MIDI_SERVICE) as? MidiManager
         if (manager == null) {
-            status("Áudio pronto · MIDI não disponível; use o teclado virtual", true)
+            status("Áudio pronto · conecte o SMK-37 via USB / MIDI", true)
             return
         }
         midi = manager
