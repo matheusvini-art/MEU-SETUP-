@@ -1196,7 +1196,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeRenderPcm(
 
     {
         std::lock_guard<std::mutex> lock(g_mx);
-        if (!g_syn || !g_trackFallbackActive.load(std::memory_order_acquire)) {
+        if (!g_syn || !g_padSyn || !g_trackFallbackActive.load(std::memory_order_acquire)) {
             memset(destination, 0, static_cast<size_t>(length) * sizeof(jshort));
         } else {
             const int32_t frames = static_cast<int32_t>(length / 2);
@@ -1221,7 +1221,7 @@ JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeSampleRate(
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeTestTone(
         JNIEnv*, jobject) {
-    if (!g_syn || (!g_stream && !g_trackFallbackActive.load(std::memory_order_acquire))) {
+    if (!g_syn || !g_padSyn || (!g_stream && !g_trackFallbackActive.load(std::memory_order_acquire))) {
         LOGE("Teste de áudio solicitado sem sintetizador/saída ativa");
         return;
     }
@@ -1424,7 +1424,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
     std::lock_guard<std::mutex> lock(g_mx);
     const int32_t previous = g_outputDeviceId.exchange(requestedDevice, std::memory_order_acq_rel);
 
-    if (!g_syn) return JNI_FALSE;
+    if (!g_syn || !g_padSyn) return JNI_FALSE;
 
     // Não interrompe o áudio quando a seleção já corresponde à rota ativa.
     // Isso também evita reinicializações repetidas por notificações do Android.
@@ -1629,9 +1629,13 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     stopRecordingInternal();
     std::lock_guard<std::mutex> lock(g_mx);
     closeStream();
+    if (g_padSyn) { delete_fluid_synth(g_padSyn); g_padSyn = nullptr; }
     if (g_syn) { delete_fluid_synth(g_syn); g_syn = nullptr; }
     if (g_set) { delete_fluid_settings(g_set); g_set = nullptr; }
-    for (int i = 0; i < MAX_SOUND_FONTS; ++i) g_sf[i] = -1;
+    for (int i = 0; i < MAX_SOUND_FONTS; ++i) {
+        g_sf[i] = -1;
+        g_padSf[i] = -1;
+    }
     g_activeDeviceId = 0;
     g_activeSharedOutput.store(false, std::memory_order_release);
     g_trackBackendRequested.store(false, std::memory_order_release);
@@ -1652,15 +1656,25 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_recoveryPending.store(false, std::memory_order_release);
     resetEventQueue();
     g_floatBuffer.clear();
+    g_padRenderBuffer.clear();
     g_delayL.clear();
     g_delayR.clear();
-    for (int i = 0; i < 8; ++i) g_reverbBuffers[i].clear();
+    g_padDelayL.clear();
+    g_padDelayR.clear();
+    for (int i = 0; i < 8; ++i) {
+        g_reverbBuffers[i].clear();
+        g_padReverbBuffers[i].clear();
+    }
     g_recRing.clear();
     g_padEnabled = false;
     g_reverbAmount.store(0, std::memory_order_release);
     g_delayAmount.store(0, std::memory_order_release);
     g_reverbEnabled.store(false, std::memory_order_release);
     g_delayEnabled.store(false, std::memory_order_release);
+    g_padReverbAmount.store(0, std::memory_order_release);
+    g_padDelayAmount.store(0, std::memory_order_release);
+    g_padReverbEnabled.store(false, std::memory_order_release);
+    g_padDelayEnabled.store(false, std::memory_order_release);
     for (int i = 0; i < 16; ++i) {
         g_customPadSamples[i].store(nullptr, std::memory_order_release);
         g_customPadPlaying[i] = false;
