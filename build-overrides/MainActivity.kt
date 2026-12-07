@@ -2960,6 +2960,26 @@ class MainActivity : Activity() {
                 info.addView(label((index + 1).toString() + ". " + entry.songName, 12, Color.WHITE, true))
                 info.addView(label("Timbre: " + entry.toneName, 9, muted, false))
                 row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(smkAction("↑", Color.parseColor("#39B9E8")).apply {
+                    setOnClickListener {
+                        val currentIndex = stageSetlist.indexOf(entry)
+                        if (currentIndex > 0) {
+                            java.util.Collections.swap(stageSetlist, currentIndex, currentIndex - 1)
+                            saveStageSetlist()
+                            showStageSetlist()
+                        }
+                    }
+                }, LinearLayout.LayoutParams(dp(32), dp(38)).apply { rightMargin = dp(3) })
+                row.addView(smkAction("↓", Color.parseColor("#39B9E8")).apply {
+                    setOnClickListener {
+                        val currentIndex = stageSetlist.indexOf(entry)
+                        if (currentIndex >= 0 && currentIndex < stageSetlist.lastIndex) {
+                            java.util.Collections.swap(stageSetlist, currentIndex, currentIndex + 1)
+                            saveStageSetlist()
+                            showStageSetlist()
+                        }
+                    }
+                }, LinearLayout.LayoutParams(dp(32), dp(38)).apply { rightMargin = dp(3) })
                 row.addView(smkAction("CARREGAR", Color.parseColor("#36C9A5")).apply {
                     setOnClickListener {
                         recallStageSetlistEntry(entry)
