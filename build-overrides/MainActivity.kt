@@ -749,6 +749,7 @@ class MainActivity : Activity() {
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
                     NativeSynth.setToneShaping(toneCutoff, toneDrive)
+                    NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
                     restoreSavedPadSamples()
 
                     if (!outputManuallySelected) {
