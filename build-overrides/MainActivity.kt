@@ -82,6 +82,8 @@ class MainActivity : Activity() {
     private var performanceScreenRefresh: (() -> Unit)? = null
     private var stageScreenRefresh: (() -> Unit)? = null
     private var stageSongStatusLabel: TextView? = null
+    private val stageQuickSliders = arrayOfNulls<SeekBar>(4)
+    private val stageQuickValues = arrayOfNulls<TextView>(4)
     @Volatile private var currentStageSong = ""
     private var masterFader: VerticalFader? = null
     private var masterValueLabel: TextView? = null
@@ -3339,17 +3341,18 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(9), dp(12), dp(8))
         }
         levelsCard.addView(label("CONTROLES RÁPIDOS", 11, amber, true))
-        fun quickSlider(title: String, initial: Int, maxValue: Int = 100, suffix: String = "%",
+        fun quickSlider(index: Int, title: String, initial: Int, maxValue: Int = 100, suffix: String = "%",
                         onChange: (Int) -> Unit) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             val valueLabel = label("$initial$suffix", 11, Color.WHITE, true)
+            stageQuickValues[index] = valueLabel
             row.addView(label(title, 10, ink, true), LinearLayout.LayoutParams(0, dp(26), 1f))
             row.addView(valueLabel)
             levelsCard.addView(row, LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(3) })
-            levelsCard.addView(SeekBar(this).apply {
+            val stageSlider = SeekBar(this).apply {
                 max = maxValue
                 progress = initial.coerceIn(0, maxValue)
                 minHeight = dp(42)
@@ -3365,20 +3368,22 @@ class MainActivity : Activity() {
                     override fun onStartTrackingTouch(seek: SeekBar?) {}
                     override fun onStopTrackingTouch(seek: SeekBar?) {}
                 })
-            }, LinearLayout.LayoutParams(-1, dp(48)))
+            }
+            stageQuickSliders[index] = stageSlider
+            levelsCard.addView(stageSlider, LinearLayout.LayoutParams(-1, dp(48)))
         }
-        quickSlider("MASTER · AJUSTE NA TELA", (masterLevel / 1.5f * 100f).toInt(), 100) {
+        quickSlider(0, "MASTER · AJUSTE NA TELA", (masterLevel / 1.5f * 100f).toInt(), 100) {
             setMasterLevel(it / 100f * 1.5f)
         }
-        quickSlider("AMBIENTE · AJUSTE NA TELA", (padVolume * 100f).toInt()) {
+        quickSlider(1, "AMBIENTE · AJUSTE NA TELA", (padVolume * 100f).toInt()) {
             setPadVolume(it / 100f)
             setPadEnabled(it > 0)
         }
-        quickSlider("REVERB · AJUSTE NA TELA", (reverbLevel * 100f).toInt()) {
+        quickSlider(2, "REVERB · AJUSTE NA TELA", (reverbLevel * 100f).toInt()) {
             setReverbLevel(it / 100f)
             setReverbEnabled(it > 0)
         }
-        quickSlider("DELAY · AJUSTE NA TELA", (delayLevel * 100f).toInt()) {
+        quickSlider(3, "DELAY · AJUSTE NA TELA", (delayLevel * 100f).toInt()) {
             setDelayLevel(it / 100f)
             setDelayEnabled(it > 0)
         }
