@@ -62,7 +62,22 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
     private val drumPadViews = mutableMapOf<Int, TextView>()
+    private val drumPadGradients = mutableMapOf<Int, GradientDrawable>()
     private val drumPadFlashTokens = IntArray(16)
+    private var padAnimationMode = 2
+    private var padAnimationLoopActive = false
+    private var padAnimationEpochMs = 0L
+    private var activityVisible = false
+    private val padAnimationTick = object : Runnable {
+        override fun run() {
+            if (!canAnimatePadColors()) {
+                stopPadAnimationLoop()
+                return
+            }
+            applyPadAnimationFrame()
+            ui.postDelayed(this, 60L)
+        }
+    }
     private var touchControlPanel: View? = null
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var virtualKeyboardTouchEnabled = false
@@ -653,6 +668,261 @@ class MainActivity : Activity() {
             addState(intArrayOf(android.R.attr.state_focused), face(true))
             addState(intArrayOf(), face(false))
         }
+    }
+
+    private fun padAnimationGradient(color: Int, editing: Boolean): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(shadeColor(color, 1.12f), shadeColor(color, 0.78f))
+        ).apply {
+            cornerRadius = dp(13).toFloat()
+            setStroke(
+                dp(if (editing) 2 else 1),
+                if (editing) Color.WHITE else mixColor(color, Color.WHITE, 0.72f)
+            )
+        }
+
+    private data class PadAnimationOption(
+        val mode: Int,
+        val title: String,
+        val description: String
+    )
+
+    private val padAnimationOptions = listOf(
+        PadAnimationOption(0, "Estático", "Mantém as cores originais sem movimento."),
+        PadAnimationOption(1, "Respiração", "Todos os pads brilham suavemente ao mesmo tempo."),
+        PadAnimationOption(2, "Onda horizontal", "O brilho percorre os pads da esquerda para a direita."),
+        PadAnimationOption(3, "Pulso sequencial", "Um pad por vez recebe um destaque luminoso."),
+        PadAnimationOption(4, "Contratempo", "Grupos alternados acendem em um ritmo suave."),
+        PadAnimationOption(5, "Cascata", "O brilho desce pelas colunas em sequência.")
+    )
+
+    private fun padAnimationIntensity(mode: Int, phase: Float, index: Int, columns: Int): Float {
+        if (mode == 0) return 0f
+        val safeColumns = columns.coerceAtLeast(1)
+        val total = if (safeColumns == 4) 16 else 4
+        val row = index / safeColumns
+        val column = index % safeColumns
+        val wave = { value: Double ->
+            ((sin(value).toFloat() + 1f) * 0.5f).coerceIn(0f, 1f)
+        }
+        return when (mode) {
+            1 -> 0.035f + wave(phase.toDouble()) * 0.10f
+            2 -> 0.025f + wave(phase * 1.15f - index * 0.62f) * 0.22f
+            3 -> {
+                val cycle = ((phase / (Math.PI.toFloat() * 2f)) * total.toFloat() * 0.72f) % total
+                val rawDistance = kotlin.math.abs(index.toFloat() - cycle)
+                val distance = minOf(rawDistance, total.toFloat() - rawDistance)
+                (1f - distance / 1.65f).coerceIn(0f, 1f) * 0.25f
+            }
+            4 -> {
+                val group = (row + column) % 2
+                0.02f + wave(phase * 1.65f + group * Math.PI.toFloat()) * 0.18f
+            }
+            5 -> 0.025f + wave(phase * 1.10f - column * 0.90f - row * 0.22f) * 0.21f
+            else -> 0f
+        }
+    }
+
+    private inner class PadAnimationPreviewView(context: Context) : View(context) {
+        var mode: Int = padAnimationMode
+            set(value) { field = value.coerceIn(0, 5); invalidate() }
+        private var phase = 0f
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val animator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
+            duration = 2600L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        init {
+            minimumHeight = dp(112)
+            background = rounded(Color.parseColor("#0C1521"), Color.parseColor("#30445B"), 1, 13)
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (!animator.isStarted) animator.start()
+        }
+
+        override fun onDetachedFromWindow() {
+            animator.cancel()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val gap = dp(8).toFloat()
+            val outer = dp(9).toFloat()
+            val cellWidth = ((width.toFloat() - outer * 2f - gap) / 2f).coerceAtLeast(1f)
+            val cellHeight = ((height.toFloat() - outer * 2f - gap) / 2f).coerceAtLeast(1f)
+            val colors = intArrayOf(
+                drumPads[0].color, drumPads[2].color,
+                drumPads[4].color, drumPads[7].color
+            )
+            for (index in 0 until 4) {
+                val x = outer + (index % 2) * (cellWidth + gap)
+                val y = outer + (index / 2) * (cellHeight + gap)
+                val intensity = padAnimationIntensity(mode, phase, index, 2)
+                val color = mixColor(colors[index], Color.WHITE, intensity)
+                paint.color = color
+                paint.style = Paint.Style.FILL
+                val rect = RectF(x, y, x + cellWidth, y + cellHeight)
+                canvas.drawRoundRect(rect, dp(10).toFloat(), dp(10).toFloat(), paint)
+                paint.color = mixColor(color, Color.WHITE, 0.58f)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1).toFloat()
+                canvas.drawRoundRect(rect, dp(10).toFloat(), dp(10).toFloat(), paint)
+            }
+        }
+    }
+
+    private fun loadPadAnimationMode() {
+        padAnimationMode = padPreferences.getInt("pad_animation_mode", 2).coerceIn(0, 5)
+    }
+
+    private fun canAnimatePadColors(): Boolean =
+        activityVisible && !activityDestroyed && ready && mainScreen == 0 &&
+            drumMode && !drumPresetLibraryVisible && padAnimationMode != 0 &&
+            drumPadGradients.isNotEmpty()
+
+    private fun updatePadAnimationLoop() {
+        if (canAnimatePadColors()) {
+            if (!padAnimationLoopActive) {
+                padAnimationLoopActive = true
+                padAnimationEpochMs = android.os.SystemClock.uptimeMillis()
+                ui.removeCallbacks(padAnimationTick)
+                ui.post(padAnimationTick)
+            }
+        } else {
+            stopPadAnimationLoop()
+        }
+    }
+
+    private fun stopPadAnimationLoop() {
+        ui.removeCallbacks(padAnimationTick)
+        padAnimationLoopActive = false
+        drumPadGradients.forEach { (index, gradient) ->
+            val base = padColor(index)
+            gradient.setColors(intArrayOf(shadeColor(base, 1.12f), shadeColor(base, 0.78f)))
+            gradient.invalidateSelf()
+        }
+        drumPadViews.values.forEach { pad ->
+            pad.scaleX = 1f
+            pad.scaleY = 1f
+        }
+    }
+
+    private fun applyPadAnimationFrame() {
+        val elapsed = (android.os.SystemClock.uptimeMillis() - padAnimationEpochMs).coerceAtLeast(0L)
+        val phase = elapsed / 1000f * 2.35f
+        drumPadGradients.forEach { (index, gradient) ->
+            val base = padColor(index)
+            val intensity = padAnimationIntensity(padAnimationMode, phase, index, 4)
+            val lit = mixColor(base, Color.WHITE, intensity)
+            gradient.setColors(intArrayOf(shadeColor(lit, 1.12f), shadeColor(lit, 0.78f)))
+            gradient.invalidateSelf()
+        }
+    }
+
+    private fun showPadAnimationGallery() {
+        var selectedMode = padAnimationMode
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(10))
+        }
+        content.addView(label(
+            "Escolha um movimento e veja a prévia antes de aplicar. As cores personalizadas de cada pad são preservadas.",
+            10, muted, false
+        ).apply { setPadding(dp(2), 0, dp(2), dp(9)) })
+
+        val previewCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#142235"), Color.parseColor("#36516D"), 1, 14)
+            setPadding(dp(10), dp(9), dp(10), dp(10))
+        }
+        previewCard.addView(label("PRÉVIA AO VIVO", 9, Color.parseColor("#67D7F0"), true))
+        val preview = PadAnimationPreviewView(this)
+        preview.mode = selectedMode
+        previewCard.addView(preview, LinearLayout.LayoutParams(-1, dp(112)).apply {
+            topMargin = dp(7)
+        })
+        val selectedDescription = label("", 9, muted, false).apply {
+            setPadding(dp(2), dp(7), dp(2), 0)
+        }
+        previewCard.addView(selectedDescription)
+        content.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(9)
+        })
+
+        val optionRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val optionViews = mutableListOf<Pair<Int, TextView>>()
+        fun refreshOptions() {
+            val selected = padAnimationOptions.first { it.mode == selectedMode }
+            selectedDescription.text = selected.title.uppercase(Locale.ROOT) + " · " + selected.description
+            optionViews.forEach { (mode, view) ->
+                val active = mode == selectedMode
+                view.background = if (active)
+                    rounded(Color.parseColor("#24465C"), Color.parseColor("#59CBEA"), 2, 11)
+                else rounded(Color.parseColor("#182637"), Color.parseColor("#30445B"), 1, 11)
+                view.setTextColor(if (active) Color.WHITE else Color.parseColor("#D8E3F0"))
+                view.text = (if (active) "✓  " else "") +
+                    padAnimationOptions.first { it.mode == mode }.title.uppercase(Locale.ROOT)
+            }
+            preview.mode = selectedMode
+        }
+
+        for (chunk in padAnimationOptions.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chunk.forEach { option ->
+                val optionView = tile(option.title.uppercase(Locale.ROOT), 9).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(43)
+                    setOnClickListener {
+                        selectedMode = option.mode
+                        refreshOptions()
+                    }
+                }
+                optionViews.add(option.mode to optionView)
+                row.addView(optionView, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
+            if (chunk.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, dp(46), 1f))
+            optionRows.addView(row)
+        }
+        content.addView(optionRows)
+        refreshOptions()
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(content, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("DRUM PADS · ANIMAÇÕES")
+            .setView(scroll)
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("APLICAR", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                padAnimationMode = selectedMode
+                padPreferences.edit().putInt("pad_animation_mode", padAnimationMode).apply()
+                updatePadAnimationLoop()
+                Toast.makeText(
+                    this,
+                    "Animação aplicada: " + padAnimationOptions.first { it.mode == selectedMode }.title,
+                    Toast.LENGTH_SHORT
+                ).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     override fun onCreate(s: Bundle?) {
@@ -2033,6 +2303,10 @@ class MainActivity : Activity() {
         }
         padPackButton = padPackControl
         side.addView(padPackControl, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
+        side.addView(smkAction("✦  ANIMAÇÕES", Color.parseColor("#55C9E8")).apply {
+            textSize = 9f
+            setOnClickListener { showPadAnimationGallery() }
+        }, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
 
         side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
         val padVolumeLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
@@ -3497,6 +3771,7 @@ class MainActivity : Activity() {
             updateCategoryStrip()
         }
         if (mainScreen == 2) toneNameLabel?.text = activeToneName.ifBlank { Presets.list[selectedPreset].name }
+        updatePadAnimationLoop()
         if (mainScreen == 3) performanceScreenRefresh?.invoke()
         if (mainScreen == 5) stageScreenRefresh?.invoke()
     }
@@ -4389,6 +4664,7 @@ class MainActivity : Activity() {
         if (!::grid.isInitialized) return
         grid.removeAllViews()
         drumPadViews.clear()
+        drumPadGradients.clear()
 
         val presetLibrary = drumMode && drumPresetLibraryVisible
         val filteredToneIndices = if (!drumMode) {
@@ -4477,8 +4753,9 @@ class MainActivity : Activity() {
                         drumPadTitle(idx) + "\nTOQUE"
                     val padInk = contrastingTextColor(padColor(idx))
                     val accent = padColor(idx)
+                    val padGradient = padAnimationGradient(accent, drumEditMode)
                     tileView = tile(labelText, 11).apply {
-                        background = padBackground(accent, drumEditMode)
+                        background = padGradient
                         setTextColor(padInk)
                         setPadding(dp(5), dp(5), dp(5), dp(5))
                         gravity = Gravity.CENTER
@@ -4497,7 +4774,7 @@ class MainActivity : Activity() {
                         configureDrumPad(idx)
                         true
                     }
-                    if (idx == 0) tileView.background = padBackground(Color.parseColor("#EF5350"), drumEditMode)
+                    drumPadGradients[idx] = padGradient
                 } else {
                     val presetIndex = filteredToneIndices[idx]
                     val preset = Presets.list[presetIndex]
@@ -4518,6 +4795,7 @@ class MainActivity : Activity() {
                 })
             }
         }
+        updatePadAnimationLoop()
     }
     private fun updateDrumLibraryHeader() {
         if (!::gridTitle.isInitialized) return
@@ -4790,6 +5068,7 @@ class MainActivity : Activity() {
         selectedPadPackName = profilePerformancePreferences.getString(
             profilePerformanceKey("pad_pack", live), "WORSHIP GERAL"
         ) ?: "WORSHIP GERAL"
+        loadPadAnimationMode()
         loadPhysicalPadBindings(live)
         loadUserPadPackNames(live)
         drumLevel = profilePerformancePreferences.getFloat(
@@ -4882,6 +5161,7 @@ class MainActivity : Activity() {
         val clean = name.trim().take(36)
         if (clean.isBlank() || clean == selectedPadPackName) return
         selectedPadPackName = clean
+        loadPadAnimationMode()
         profilePerformancePreferences.edit()
             .putString(profilePerformanceKey("pad_pack"), selectedPadPackName)
             .apply()
@@ -9639,6 +9919,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (activityDestroyed) return
+        activityVisible = true
+        updatePadAnimationLoop()
         // Ao voltar do alternador de apps, solicita novamente foco de áudio e consulta
         // o backend; nativeInfo também aciona a recuperação caso o stream tenha parado.
         requestMusicAudioFocus()
@@ -9650,6 +9932,8 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        activityVisible = false
+        stopPadAnimationLoop()
         clearPerformanceState()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
@@ -9660,6 +9944,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         activityDestroyed = true
+        activityVisible = false
+        stopPadAnimationLoop()
         clearPerformanceState()
         synchronized(performanceClockLock) {
             performanceClockHandler?.removeCallbacksAndMessages(null)
