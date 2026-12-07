@@ -13,6 +13,7 @@ object NativeSynth {
     private const val PAD_PLAY = 9
 
     private external fun nativeInit(gmPath: String, kawaiPath: String, outputDeviceId: Int): Boolean
+    private external fun nativeLoadExtraSoundFont(path: String): Int
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeTestTone()
     private external fun nativeActivateAudioTrackOutput(): Boolean
@@ -33,6 +34,8 @@ object NativeSynth {
     private external fun nativeStop()
 
     fun start(gm: String, kawai: String, outputDeviceId: Int) = nativeInit(gm, kawai, outputDeviceId)
+    /** Loads an additional SF2/SF3 pack outside the audio-render callback and returns its slot. */
+    fun loadExtraSoundFont(path: String): Int = nativeLoadExtraSoundFont(path)
     fun stop() = nativeStop()
     fun noteOn(ch: Int, key: Int, vel: Int) = nativeEvent(ON, ch, key, vel)
     fun testTone() = nativeTestTone()
