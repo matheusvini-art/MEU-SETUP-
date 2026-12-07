@@ -5998,9 +5998,15 @@ class MainActivity : Activity() {
             setToneDrive(it / 100f)
         }
         section("EQ · TIMBRE", "Centro = neutro. Ajuste cada faixa gradualmente.")
-        addSlider("GRAVES", (toneEqLow * 100).toInt(), 100) { setToneEq(low = it / 100f) }
-        addSlider("MÉDIOS", (toneEqMid * 100).toInt(), 100) { setToneEq(mid = it / 100f) }
-        addSlider("AGUDOS", (toneEqHigh * 100).toInt(), 100) { setToneEq(high = it / 100f) }
+        addSlider("GRAVES", (toneEqLow * 18f - 9f).toInt(), 9, " dB", -9) {
+            setToneEq(low = (it + 9) / 18f)
+        }
+        addSlider("MÉDIOS", (toneEqMid * 18f - 9f).toInt(), 9, " dB", -9) {
+            setToneEq(mid = (it + 9) / 18f)
+        }
+        addSlider("AGUDOS", (toneEqHigh * 18f - 9f).toInt(), 9, " dB", -9) {
+            setToneEq(high = (it + 9) / 18f)
+        }
         addSlider("COMPRESSOR · MASTER", (masterCompressor * 100).toInt(), 100) {
             setMasterCompressor(it / 100f)
         }
