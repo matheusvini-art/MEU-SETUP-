@@ -15,6 +15,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -52,6 +53,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -61,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -82,6 +86,7 @@ import com.keysworship.instruments.InstrumentCatalog
 import com.keysworship.midi.MidiDeviceItem
 import com.keysworship.midi.SmkMidiController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -93,6 +98,44 @@ private data class AudioOutput(
     val id: Int,
     val label: String,
     val type: Int
+)
+
+private data class RackEffects(
+    val reverb: Float = 0.30f,
+    val chorus: Float = 0.12f,
+    val delayMix: Float = 0.0f,
+    val delayMs: Float = 360f,
+    val feedback: Float = 0.25f,
+    val master: Float = 0.80f,
+    val reverbOn: Boolean = true,
+    val chorusOn: Boolean = true,
+    val delayOn: Boolean = false
+)
+
+private data class MidiLearnBinding(val command: Int, val number: Int) {
+    fun label(): String = when (command) {
+        0xB0 -> "CC " + number
+        0x90 -> "Nota " + number
+        0xC0 -> "Programa " + number
+        else -> "MIDI " + number
+    }
+}
+
+private val LearnTargets = listOf(
+    "MASTER" to "Volume Master",
+    "REVERB" to "Reverb",
+    "CHORUS" to "Chorus",
+    "DELAY" to "Delay Mix",
+    "NEXT" to "Próximo timbre",
+    "PREV" to "Timbre anterior",
+    "PANIC" to "Panic"
+)
+
+private val DefaultPadColors = listOf(
+    0xFF5F69D9.toInt(), 0xFF7354C5.toInt(), 0xFF9A4DAB.toInt(), 0xFFBC5C86.toInt(),
+    0xFF3C83B8.toInt(), 0xFF3B9D9A.toInt(), 0xFF4D9C69.toInt(), 0xFF8AA344.toInt(),
+    0xFFB28B3D.toInt(), 0xFFC47A42.toInt(), 0xFFB95D5D.toInt(), 0xFF8F678B.toInt(),
+    0xFF3E6F9F.toInt(), 0xFF5867A8.toInt(), 0xFF667C89.toInt(), 0xFF7D8797.toInt()
 )
 
 class MainActivity : ComponentActivity() {
@@ -110,6 +153,14 @@ class MainActivity : ComponentActivity() {
     private val soundFontNameState = mutableStateOf<String?>(null)
     private val operationState = mutableStateOf("Preparando motor de áudio…")
     private val diagnosticState = mutableStateOf<List<String>>(emptyList())
+    private val selectedProgramState = mutableIntStateOf(0)
+    private val rackEffectsState = mutableStateOf(RackEffects())
+    private val midiLearningTargetState = mutableStateOf<String?>(null)
+    private val midiBindingsState = mutableStateOf<Map<String, MidiLearnBinding>>(emptyMap())
+    private val lastLearnedValues = mutableMapOf<String, Int>()
+    private val rgbSelectedColorState = mutableIntStateOf(0xFF43D9C4.toInt())
+    private val rgbModeState = mutableStateOf("ESTÁTICO")
+    private val rgbPadColorsState = mutableStateOf(DefaultPadColors)
     private var automaticRouting = true
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
@@ -127,6 +178,7 @@ class MainActivity : ComponentActivity() {
 
         audioEngine = NativeAudioEngine()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        restoreCompanionSettings()
 
         outputExecutor.execute {
             val started = runCatching { audioEngine.nativeStart(-1) }.getOrDefault(false)
@@ -209,16 +261,37 @@ class MainActivity : ComponentActivity() {
                     soundFontName = soundFontNameState.value,
                     operationStatus = operationState.value,
                     diagnostics = diagnosticState.value,
+                    selectedProgram = selectedProgramState.intValue,
+                    rackEffects = rackEffectsState.value,
+                    midiLearningTarget = midiLearningTargetState.value,
+                    midiBindings = midiBindingsState.value,
+                    rgbSelectedColor = rgbSelectedColorState.intValue,
+                    rgbMode = rgbModeState.value,
+                    rgbPadColors = rgbPadColorsState.value,
                     onConnectMidi = { midiController.connect(it) },
                     onRefreshMidi = { refreshMidiDevices() },
                     onChooseOutput = { selectAudioOutput(it) },
                     onImportSoundFont = { soundFontPicker.launch(arrayOf("*/*")) },
-                    onSelectProgram = { program -> audioEngine.selectProgram(program) },
+                    onSelectProgram = { program -> selectInstrument(program) },
                     onNoteOn = { note, velocity, channel -> audioEngine.noteOn(note, velocity, channel) },
                     onNoteOff = { note, channel -> audioEngine.noteOff(note, channel) },
                     onEffectsChanged = { reverb, chorus, delayMix, delayMs, feedback, master ->
                         audioEngine.nativeSetEffects(reverb, chorus, delayMix, delayMs, feedback, master)
                     },
+                    onRackEffectsChanged = { updateRackEffects(it) },
+                    onStartMidiLearn = { midiLearningTargetState.value = it; log("MIDI Learn: mova o controle físico associado a " + it) },
+                    onCancelMidiLearn = { midiLearningTargetState.value = null },
+                    onClearMidiBinding = { clearMidiBinding(it) },
+                    onRgbModeChanged = { mode ->
+                        rgbModeState.value = mode
+                        getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit().putString("rgb_mode", mode).apply()
+                    },
+                    onRgbColorChanged = { color ->
+                        rgbSelectedColorState.intValue = color
+                        getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit().putInt("rgb_selected_color", color).apply()
+                    },
+                    onRgbPadColorsChanged = { savePadColors(it) },
+                    onSendPadColor = { pad, color -> midiController.sendPadColor(pad, color) },
                     onPanic = { audioEngine.panic(); log("PANIC: notas liberadas em todos os canais.") },
                     onRefreshDiagnostics = { refreshDiagnostics() }
                 )
@@ -327,16 +400,118 @@ class MainActivity : ComponentActivity() {
 
     private fun handleMidiMessage(status: Int, data1: Int, data2: Int) {
         val channel = status and 0x0F
-        when (status and 0xF0) {
+        val command = status and 0xF0
+
+        val learning = midiLearningTargetState.value
+        if (learning != null && command in setOf(0xB0, 0x90, 0xC0)) {
+            val binding = MidiLearnBinding(command, data1)
+            midiBindingsState.value = midiBindingsState.value + (learning to binding)
+            getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit()
+                .putString("midi_binding_" + learning, command.toString() + ":" + data1).apply()
+            midiLearningTargetState.value = null
+            log("MIDI Learn associado: " + learning + " ← " + binding.label())
+            return
+        }
+
+        val learned = midiBindingsState.value.entries.firstOrNull { (_, binding) ->
+            binding.number == data1 && (binding.command == command || (binding.command == 0x90 && command == 0x80))
+        }
+        if (learned != null) {
+            val value = when (command) {
+                0x80 -> 0
+                0x90 -> data2
+                0xC0 -> 127
+                else -> data2
+            }
+            applyLearnedControl(learned.key, value, command)
+            if (command == 0x80 || command == 0x90 || command == 0xC0) return
+        }
+
+        // No modo reativo, Note-On de pad físico do canal 10 acende o LED correspondente.
+        if (command == 0x90 && data2 > 0 && channel == 9 && data1 in 36..51 && rgbModeState.value == "REATIVO") {
+            val pad = data1 - 36
+            midiController.sendPadColor(pad, rgbSelectedColorState.intValue)
+            mainHandler.postDelayed({ midiController.sendPadColor(pad, rgbPadColorsState.value[pad]) }, 650L)
+        }
+
+        when (command) {
             0x80 -> audioEngine.noteOff(data1, channel)
-            0x90 -> if (data2 == 0) audioEngine.noteOff(data1, channel)
-                    else audioEngine.noteOn(data1, data2, channel)
+            0x90 -> if (data2 == 0) audioEngine.noteOff(data1, channel) else audioEngine.noteOn(data1, data2, channel)
             0xA0 -> audioEngine.nativeKeyPressure(channel, data1, data2)
             0xB0 -> audioEngine.nativeControlChange(channel, data1, data2)
-            0xC0 -> if (data1 in 0..126) audioEngine.nativeSelectProgram(channel, 0, data1)
+            0xC0 -> if (data1 in 0..126) {
+                selectedProgramState.intValue = data1
+                getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit().putInt("selected_program", data1).apply()
+                audioEngine.nativeSelectProgram(channel, 0, data1)
+            }
             0xD0 -> audioEngine.nativeChannelPressure(channel, data1)
             0xE0 -> audioEngine.nativePitchBend(channel, data1 or (data2 shl 7))
         }
+    }
+
+    private fun restoreCompanionSettings() {
+        val prefs = getSharedPreferences("smk37pro_settings", MODE_PRIVATE)
+        selectedProgramState.intValue = prefs.getInt("selected_program", 0).coerceIn(0, 126)
+        rgbSelectedColorState.intValue = prefs.getInt("rgb_selected_color", 0xFF43D9C4.toInt())
+        rgbModeState.value = prefs.getString("rgb_mode", "ESTÁTICO") ?: "ESTÁTICO"
+        rgbPadColorsState.value = List(16) { index -> prefs.getInt("rgb_pad_color_" + index, DefaultPadColors[index]) }
+        midiBindingsState.value = LearnTargets.mapNotNull { pair ->
+            val raw = prefs.getString("midi_binding_" + pair.first, null) ?: return@mapNotNull null
+            val pieces = raw.split(":")
+            val command = pieces.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+            val number = pieces.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+            pair.first to MidiLearnBinding(command, number)
+        }.toMap()
+    }
+
+    private fun selectInstrument(program: Int) {
+        val safe = program.coerceIn(0, 126)
+        selectedProgramState.intValue = safe
+        audioEngine.selectProgram(safe)
+        getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit().putInt("selected_program", safe).apply()
+    }
+
+    private fun updateRackEffects(settings: RackEffects) {
+        rackEffectsState.value = settings
+        audioEngine.nativeSetEffects(
+            if (settings.reverbOn) settings.reverb else 0f,
+            if (settings.chorusOn) settings.chorus else 0f,
+            if (settings.delayOn) settings.delayMix else 0f,
+            settings.delayMs,
+            settings.feedback,
+            settings.master
+        )
+    }
+
+    private fun applyLearnedControl(target: String, value: Int, command: Int) {
+        val safe = value.coerceIn(0, 127)
+        val normalized = safe / 127f
+        val previous = lastLearnedValues[target] ?: 0
+        lastLearnedValues[target] = safe
+        val pressed = if (command == 0x90 || command == 0xC0) safe > 0 else safe >= 64 && previous < 64
+        when (target) {
+            "MASTER" -> updateRackEffects(rackEffectsState.value.copy(master = normalized))
+            "REVERB" -> updateRackEffects(rackEffectsState.value.copy(reverb = normalized, reverbOn = safe > 0))
+            "CHORUS" -> updateRackEffects(rackEffectsState.value.copy(chorus = normalized, chorusOn = safe > 0))
+            "DELAY" -> updateRackEffects(rackEffectsState.value.copy(delayMix = normalized, delayOn = safe > 0))
+            "NEXT" -> if (pressed) selectInstrument((selectedProgramState.intValue + 1) % 127)
+            "PREV" -> if (pressed) selectInstrument((selectedProgramState.intValue + 126) % 127)
+            "PANIC" -> if (pressed) audioEngine.panic()
+        }
+    }
+
+    private fun clearMidiBinding(target: String) {
+        midiBindingsState.value = midiBindingsState.value - target
+        getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit().remove("midi_binding_" + target).apply()
+    }
+
+    private fun savePadColors(colors: List<Int>) {
+        val safe = colors.take(16).toMutableList()
+        while (safe.size < 16) safe.add(DefaultPadColors[safe.size])
+        rgbPadColorsState.value = safe
+        val editor = getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit()
+        safe.forEachIndexed { index, color -> editor.putInt("rgb_pad_color_" + index, color) }
+        editor.apply()
     }
 
     private fun importSoundFont(uri: Uri) {
@@ -406,6 +581,13 @@ private fun SMK37ProApp(
     soundFontName: String?,
     operationStatus: String,
     diagnostics: List<String>,
+    selectedProgram: Int,
+    rackEffects: RackEffects,
+    midiLearningTarget: String?,
+    midiBindings: Map<String, MidiLearnBinding>,
+    rgbSelectedColor: Int,
+    rgbMode: String,
+    rgbPadColors: List<Int>,
     onConnectMidi: (Int) -> Unit,
     onRefreshMidi: () -> Unit,
     onChooseOutput: (Int) -> Unit,
@@ -414,6 +596,14 @@ private fun SMK37ProApp(
     onNoteOn: (Int, Int, Int) -> Unit,
     onNoteOff: (Int, Int) -> Unit,
     onEffectsChanged: (Float, Float, Float, Float, Float, Float) -> Unit,
+    onRackEffectsChanged: (RackEffects) -> Unit,
+    onStartMidiLearn: (String) -> Unit,
+    onCancelMidiLearn: () -> Unit,
+    onClearMidiBinding: (String) -> Unit,
+    onRgbModeChanged: (String) -> Unit,
+    onRgbColorChanged: (Int) -> Unit,
+    onRgbPadColorsChanged: (List<Int>) -> Unit,
+    onSendPadColor: (Int, Int) -> Unit,
     onPanic: () -> Unit,
     onRefreshDiagnostics: () -> Unit
 ) {
@@ -439,13 +629,31 @@ private fun SMK37ProApp(
                         onNoteOff = onNoteOff,
                         onPanic = onPanic
                     )
-                    "TIMBRES" -> InstrumentsScreen(
+                    "TIMBRES" -> TimbreLibraryScreen(
                         soundFontName = soundFontName,
+                        selectedProgram = selectedProgram,
                         onImportSoundFont = onImportSoundFont,
                         onSelectProgram = onSelectProgram
                     )
-                    "EFEITOS" -> EffectsScreen(onEffectsChanged)
-                    "RGB" -> RgbScreen()
+                    "EFEITOS" -> FxRackScreen(rackEffects, onRackEffectsChanged)
+                    "CONTROLES" -> MidiControlsScreen(
+                        midiStatus = midiStatus,
+                        learningTarget = midiLearningTarget,
+                        bindings = midiBindings,
+                        onStartLearn = onStartMidiLearn,
+                        onCancelLearn = onCancelMidiLearn,
+                        onClearBinding = onClearMidiBinding
+                    )
+                    "RGB" -> RgbControlScreen(
+                        selectedColorArgb = rgbSelectedColor,
+                        padColors = rgbPadColors,
+                        animationMode = rgbMode,
+                        midiConnected = midiStatus != null,
+                        onModeChanged = onRgbModeChanged,
+                        onColorChanged = onRgbColorChanged,
+                        onPadColorsChanged = onRgbPadColorsChanged,
+                        onSendPadColor = onSendPadColor
+                    )
                     else -> DiagnosticsScreen(
                         diagnostics = diagnostics,
                         onRefresh = onRefreshDiagnostics
@@ -456,7 +664,8 @@ private fun SMK37ProApp(
                 val destinations = listOf(
                     Triple("TOCAR", Icons.Default.Piano, "Tocar"),
                     Triple("TIMBRES", Icons.Default.MusicNote, "Timbres"),
-                    Triple("EFEITOS", Icons.Default.Tune, "Efeitos"),
+                    Triple("EFEITOS", Icons.Default.GraphicEq, "Mixer + FX"),
+                    Triple("CONTROLES", Icons.Default.Tune, "Controles"),
                     Triple("RGB", Icons.Default.Palette, "RGB"),
                     Triple("DIAG", Icons.Default.BugReport, "Diagnóstico")
                 )
@@ -465,7 +674,7 @@ private fun SMK37ProApp(
                         selected = selectedTab == key || (key == "DIAG" && selectedTab == "DIAGNÓSTICO"),
                         onClick = { selectedTab = if (key == "DIAG") "DIAGNÓSTICO" else key },
                         icon = { androidx.compose.material3.Icon(icon, contentDescription = label) },
-                        label = { Text(label, fontSize = 10.sp) }
+                        label = { Text(label, fontSize = 9.sp, maxLines = 1) }
                     )
                 }
             }
