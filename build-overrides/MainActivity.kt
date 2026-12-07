@@ -1669,6 +1669,21 @@ class MainActivity : Activity() {
         return root
     }
 
+    private fun smkAction(
+        text: String,
+        accent: Int = Color.parseColor("#FFB020"),
+        selected: Boolean = false
+    ): TextView = tile(text, 10).apply {
+        setTextColor(if (selected) Color.parseColor("#17130A") else Color.parseColor("#F2F4F7"))
+        background = if (selected) rounded(accent, accent, 1, 9)
+            else rounded(Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        minHeight = dp(40)
+        maxLines = 1
+        isAllCaps = false
+        elevation = 0f
+    }
+
     private fun buildPadsScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
@@ -1714,7 +1729,7 @@ class MainActivity : Activity() {
         }
         side.addView(label("CONFIGURAÇÃO", 9, secondary, true))
         side.addView(label("KIT ATUAL", 9, secondary, true).apply { setPadding(0, dp(8), 0, dp(4)) })
-        drumKitButton = action(drumKits[selectedDrumKit].name, amber).apply {
+        drumKitButton = smkAction(drumKits[selectedDrumKit].name, amber).apply {
             textSize = 10f
             setOnClickListener {
                 drumPresetLibraryVisible = true
@@ -1763,7 +1778,7 @@ class MainActivity : Activity() {
         }
         side.addView(sensitivity, LinearLayout.LayoutParams(-1, dp(34)))
         side.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
-        editPadsButton = action("✎  EDITAR PAD", amber).apply {
+        editPadsButton = smkAction("✎  EDITAR PAD", amber).apply {
             textSize = 9f
             setOnClickListener {
                 drumEditMode = !drumEditMode
@@ -1814,7 +1829,7 @@ class MainActivity : Activity() {
         vuColumn.addView(vuMeter, LinearLayout.LayoutParams(dp(18), dp(126)).apply { topMargin = dp(10) })
         faderRow.addView(vuColumn, LinearLayout.LayoutParams(dp(28), -1))
         master.addView(faderRow, LinearLayout.LayoutParams(-1, 0, 1f))
-        masterMuteButton = action(if (masterMuted) "ATIVAR" else "MUDO", Color.parseColor("#E35B63")).apply {
+        masterMuteButton = smkAction(if (masterMuted) "ATIVAR" else "MUDO", Color.parseColor("#E35B63")).apply {
             textSize = 9f
             setOnClickListener { setMasterMuted(!masterMuted) }
         }
@@ -1841,7 +1856,7 @@ class MainActivity : Activity() {
             }
             val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             top.addView(label(title, 12, ink, true), LinearLayout.LayoutParams(0, dp(32), 1f))
-            val toggle = action(if (enabled) "ON" else "OFF", color, enabled).apply {
+            val toggle = smkAction(if (enabled) "ON" else "OFF", color, enabled).apply {
                 textSize = 8f
                 minHeight = dp(32)
                 setOnClickListener { onToggle(text.toString() == "OFF") }
@@ -1869,7 +1884,7 @@ class MainActivity : Activity() {
             cardView.addView(View(this), LinearLayout.LayoutParams(-1, dp(1)).apply {
                 topMargin = dp(8); bottomMargin = dp(8)
             })
-            cardView.addView(action("↺  RESET", color).apply {
+            cardView.addView(smkAction("↺  RESET", color).apply {
                 textSize = 8f
                 setOnClickListener {
                     onReset()
@@ -1928,11 +1943,11 @@ class MainActivity : Activity() {
         }
         titles.addView(toneNameLabel)
         titleRow.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
-        titleRow.addView(action("ESCOLHER TIMBRE", amber).apply {
+        titleRow.addView(smkAction("ESCOLHER TIMBRE", amber).apply {
             textSize = 9f
             setOnClickListener { showToneCategoryPicker() }
         }, LinearLayout.LayoutParams(dp(138), dp(38)).apply { rightMargin = dp(5) })
-        titleRow.addView(action("PACKS +", Color.parseColor("#3CA7F5")).apply {
+        titleRow.addView(smkAction("PACKS +", Color.parseColor("#3CA7F5")).apply {
             textSize = 9f
             setOnClickListener { showSoundFontManager() }
         }, LinearLayout.LayoutParams(dp(82), dp(38)))
@@ -1960,7 +1975,7 @@ class MainActivity : Activity() {
         }
 
         val octaveControl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val octaveDown = action("−").apply {
+        val octaveDown = smkAction("−").apply {
             setOnClickListener {
                 octaveShift = (octaveShift - 1).coerceIn(-3, 3)
                 synthPianoKeyboard?.shiftOctave(-1)
@@ -1969,7 +1984,7 @@ class MainActivity : Activity() {
             }
         }
         octaveValueLabel = label(octaveShift.toString(), 10, ink, true).apply { gravity = Gravity.CENTER }
-        val octaveUp = action("+").apply {
+        val octaveUp = smkAction("+").apply {
             setOnClickListener {
                 octaveShift = (octaveShift + 1).coerceIn(-3, 3)
                 synthPianoKeyboard?.shiftOctave(1)
@@ -1983,14 +1998,14 @@ class MainActivity : Activity() {
         group("OITAVA", octaveControl, 1f)
 
         val transposeControl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val transposeDown = action("−").apply {
+        val transposeDown = smkAction("−").apply {
             setOnClickListener {
                 transposeSemitones = (transposeSemitones - 1).coerceIn(-12, 12)
                 transposeValueLabel?.text = transposeSemitones.toString()
             }
         }
         transposeValueLabel = label(transposeSemitones.toString(), 10, ink, true).apply { gravity = Gravity.CENTER }
-        val transposeUp = action("+").apply {
+        val transposeUp = smkAction("+").apply {
             setOnClickListener {
                 transposeSemitones = (transposeSemitones + 1).coerceIn(-12, 12)
                 transposeValueLabel?.text = transposeSemitones.toString()
@@ -2001,11 +2016,11 @@ class MainActivity : Activity() {
         transposeControl.addView(transposeUp, LinearLayout.LayoutParams(dp(32), dp(32)))
         group("TRANSPOSIÇÃO", transposeControl, 1.1f)
 
-        sustainButton = action(if (sustainEnabled) "SUSTAIN ON" else "SUSTAIN OFF", Color.parseColor("#39B9E8"), sustainEnabled).apply {
+        sustainButton = smkAction(if (sustainEnabled) "SUSTAIN ON" else "SUSTAIN OFF", Color.parseColor("#39B9E8"), sustainEnabled).apply {
             setOnClickListener { setSustainEnabled(!sustainEnabled) }
         }
         group("SUSTAIN", sustainButton!!, 0.85f)
-        splitButton = action(if (splitEnabled) "SPLIT ON" else "SPLIT OFF", Color.parseColor("#A78BFA"), splitEnabled).apply {
+        splitButton = smkAction(if (splitEnabled) "SPLIT ON" else "SPLIT OFF", Color.parseColor("#A78BFA"), splitEnabled).apply {
             setOnClickListener { setSplitEnabled(!splitEnabled) }
         }
         group("DIVISÃO", splitButton!!, 0.85f)
@@ -2083,7 +2098,7 @@ class MainActivity : Activity() {
         if (ready) for (channel in 0 until 16) if (channel != 9) NativeSynth.cc(channel, 64, if (enabled) 127 else 0)
         sustainButton?.apply {
             text = if (enabled) "SUSTAIN ON" else "SUSTAIN OFF"
-            background = rounded(if (enabled) Color.parseColor("#39B9E8") else Color.parseColor("#202630"), edge, 1, 9)
+            background = rounded(if (enabled) Color.parseColor("#39B9E8") else Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
             setTextColor(if (enabled) Color.parseColor("#10151B") else Color.WHITE)
         }
     }
@@ -2092,7 +2107,7 @@ class MainActivity : Activity() {
         splitEnabled = enabled
         splitButton?.apply {
             text = if (enabled) "SPLIT ON · C4" else "SPLIT OFF"
-            background = rounded(if (enabled) Color.parseColor("#A78BFA") else Color.parseColor("#202630"), edge, 1, 9)
+            background = rounded(if (enabled) Color.parseColor("#A78BFA") else Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
             setTextColor(if (enabled) Color.parseColor("#10151B") else Color.WHITE)
         }
     }
