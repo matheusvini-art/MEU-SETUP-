@@ -2937,7 +2937,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun showStageSetlist()
+    private fun showStageSetlist() {
         loadStageSetlist()
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
