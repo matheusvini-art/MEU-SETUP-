@@ -352,21 +352,47 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun padBackground(color: Int, editing: Boolean): GradientDrawable =
-        GradientDrawable(
+    private fun contrastingTextColor(color: Int): Int {
+        val brightness = (Color.red(color) * 299 +
+            Color.green(color) * 587 + Color.blue(color) * 114) / 1000
+        return if (brightness >= 148) Color.parseColor("#101722") else Color.WHITE
+    }
+
+    private fun colorButtonSurface(color: Int, selected: Boolean = false, radius: Int = 12): GradientDrawable {
+        val dark = Color.parseColor("#0D131C")
+        val strength = if (selected) 0.92f else 0.78f
+        val upper = mixColor(color, Color.WHITE, if (selected) 0.16f else 0.08f)
+        val lower = shadeColor(color, if (selected) 0.78f else 0.68f)
+        return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                mixColor(color, Color.parseColor("#263344"), 0.25f),
-                mixColor(color, Color.parseColor("#131B26"), 0.16f)
-            )
+            intArrayOf(mixColor(upper, dark, strength), mixColor(lower, dark, strength))
         ).apply {
-            cornerRadius = dp(17).toFloat()
+            cornerRadius = dp(radius).toFloat()
+            setStroke(dp(if (selected) 2 else 1),
+                mixColor(color, Color.WHITE, if (selected) 0.78f else 0.48f))
+        }
+    }
+
+    private fun padBackground(color: Int, editing: Boolean): android.graphics.drawable.StateListDrawable {
+        fun face(pressed: Boolean): GradientDrawable = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            if (pressed) intArrayOf(shadeColor(color, 0.84f), shadeColor(color, 0.60f))
+            else intArrayOf(shadeColor(color, 1.12f), shadeColor(color, 0.78f))
+        ).apply {
+            cornerRadius = dp(13).toFloat()
             setStroke(
-                dp(if (editing) 2 else 1),
-                if (editing) Color.parseColor("#F2F6FC")
-                else mixColor(color, Color.parseColor("#56677D"), 0.58f)
+                dp(if (editing || pressed) 2 else 1),
+                if (editing || pressed) Color.WHITE
+                else mixColor(color, Color.WHITE, 0.72f)
             )
         }
+
+        return android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), face(true))
+            addState(intArrayOf(android.R.attr.state_focused), face(true))
+            addState(intArrayOf(), face(false))
+        }
+    }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -1441,10 +1467,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(14), 0, dp(6))
         })
         outputButton = tile(selectedOutputLabel(), 11).apply {
-            background = gradientSurface(
-                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
-                Color.parseColor("#344B65"), 1, 12
-            )
+            background = colorButtonSurface(Color.parseColor("#278DCC"), false, 12)
             elevation = dp(2).toFloat()
             maxLines = 2
             setPadding(dp(8), 0, dp(8), 0)
@@ -1453,10 +1476,7 @@ class MainActivity : Activity() {
         sidebar.addView(outputButton, LinearLayout.LayoutParams(-1, dp(48)))
 
         val smkRgbButton = tile("ILUMINAÇÃO DOS PADS FÍSICOS · SMK-37", 10).apply {
-            background = gradientSurface(
-                Color.parseColor("#49366E"), Color.parseColor("#29213F"),
-                Color.parseColor("#A987F5"), 1, 12
-            )
+            background = colorButtonSurface(Color.parseColor("#9164F7"), true, 12)
             elevation = dp(2).toFloat()
             setPadding(dp(8), dp(4), dp(8), dp(4))
             maxLines = 2
@@ -1725,10 +1745,7 @@ class MainActivity : Activity() {
         headerText.addView(gridSubtitle)
         gridHeader.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
         drumKitButton = tile("PRESETS DE DRUMS", 9).apply {
-            background = gradientSurface(
-                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
-                Color.parseColor("#3D5877"), 1, 9
-            )
+            background = colorButtonSurface(Color.parseColor("#D28A32"), false, 10)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             isAllCaps = false
             setOnClickListener {
@@ -1743,10 +1760,7 @@ class MainActivity : Activity() {
         drumKitButton.visibility = View.VISIBLE
         gridHeader.addView(drumKitButton)
         returnTimbresButton = tile("TIMBRES", 9).apply {
-            background = gradientSurface(
-                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
-                Color.parseColor("#344B65"), 1, 9
-            )
+            background = colorButtonSurface(Color.parseColor("#278DCC"), false, 10)
             setPadding(dp(8), dp(6), dp(8), dp(6))
             isAllCaps = false
             visibility = View.GONE
@@ -1756,10 +1770,7 @@ class MainActivity : Activity() {
             leftMargin = dp(6)
         })
         editPadsButton = tile("EDITAR PADS", 9).apply {
-            background = gradientSurface(
-                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
-                Color.parseColor("#3D5877"), 1, 9
-            )
+            background = colorButtonSurface(Color.parseColor("#9164F7"), false, 10)
             setPadding(dp(8), dp(6), dp(8), dp(6))
             isAllCaps = false
             visibility = View.GONE
@@ -1842,7 +1853,7 @@ class MainActivity : Activity() {
         val rangeLabel = label("C3 – C5", 9, muted, true)
         pianoRangeLabel = rangeLabel
         val octaveDown = tile("−", 11).apply {
-            background = rounded(Color.parseColor("#263C55"), Color.parseColor("#456485"), 1, 8)
+            background = colorButtonSurface(Color.parseColor("#278DCC"), false, 9)
             setOnClickListener {
                 synthPianoKeyboard?.shiftOctave(-1)
                 pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3 – C5"
@@ -2007,11 +2018,8 @@ class MainActivity : Activity() {
                     val kit = drumKits[idx]
                     val selected = idx == selectedDrumKit
                     t = tile("${kit.name}\n${kit.description}", 10).apply {
-                        background = if (selected) accentSurface(Color.parseColor("#39BFAE"), 15)
-                            else gradientSurface(
-                                Color.parseColor("#232E3B"), Color.parseColor("#171F2A"),
-                                Color.parseColor("#344356"), 1, 15
-                            )
+                        val kitColor = drumPads[(idx * 2) % drumPads.size].color
+                        background = colorButtonSurface(kitColor, selected, 12)
                         setTextColor(Color.parseColor("#F1F5FA"))
                         setPadding(dp(8), dp(7), dp(8), dp(7))
                         isAllCaps = false
@@ -2043,13 +2051,14 @@ class MainActivity : Activity() {
                         if (it >= 0) it else padText.length
                     }
                     val sourceStart = (titleEnd + 1).coerceAtMost(padText.length)
+                    val padInk = contrastingTextColor(padColor(idx))
                     val styledPadText = android.text.SpannableString(padText).apply {
                         setSpan(
                             android.text.style.RelativeSizeSpan(0.78f), 0, 2,
                             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                         setSpan(
-                            android.text.style.ForegroundColorSpan(Color.parseColor("#B6C5D6")),
+                            android.text.style.ForegroundColorSpan(mixColor(padInk, padColor(idx), 0.28f)),
                             0, 2, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                         if (titleEnd > titleStart) {
@@ -2071,7 +2080,7 @@ class MainActivity : Activity() {
                                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                             )
                             setSpan(
-                                android.text.style.ForegroundColorSpan(Color.parseColor("#9AAABD")),
+                                android.text.style.ForegroundColorSpan(mixColor(padInk, padColor(idx), 0.40f)),
                                 sourceStart, padText.length,
                                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                             )
@@ -2080,7 +2089,7 @@ class MainActivity : Activity() {
                     t = tile("", 10).apply {
                         text = styledPadText
                         background = padBackground(padColor(idx), drumEditMode)
-                        setTextColor(Color.parseColor("#F2F6FB"))
+                        setTextColor(padInk)
                         setPadding(dp(5), dp(7), dp(5), dp(7))
                         gravity = Gravity.CENTER
                         maxLines = 3
@@ -2102,11 +2111,7 @@ class MainActivity : Activity() {
                     val preset = Presets.list[idx]
                     val selected = idx == selectedPreset
                     t = tile(preset.name, 10).apply {
-                        background = if (selected) accentSurface(preset.color, 14)
-                            else gradientSurface(
-                                Color.parseColor("#232E3B"), Color.parseColor("#171F2A"),
-                                Color.parseColor("#344356"), 1, 14
-                            )
+                        background = colorButtonSurface(preset.color, selected, 12)
                         setTextColor(if (selected) Color.WHITE else Color.parseColor("#E4EBF4"))
                         setPadding(dp(7), dp(6), dp(7), dp(6))
                         gravity = Gravity.CENTER
@@ -2199,10 +2204,12 @@ class MainActivity : Activity() {
             .edit().putBoolean("profile_live", live).apply()
 
         if (::keyboardModeButton.isInitialized && ::drumsModeButton.isInitialized) {
-            keyboardModeButton.background = if (live) accentSurface(Color.parseColor("#3D7BFF"), 12)
-                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
-            drumsModeButton.background = if (!live) accentSurface(Color.parseColor("#3D7BFF"), 12)
-                else gradientSurface(Color.parseColor("#273446"), Color.parseColor("#1B2634"), Color.parseColor("#34465B"), 1, 12)
+            keyboardModeButton.background = if (live)
+                colorButtonSurface(Color.parseColor("#159B8B"), true, 12)
+                else colorButtonSurface(Color.parseColor("#159B8B"), false, 12)
+            drumsModeButton.background = if (!live)
+                colorButtonSurface(Color.parseColor("#D28A32"), true, 12)
+                else colorButtonSurface(Color.parseColor("#D28A32"), false, 12)
         }
 
         touchControlPanel?.visibility = if (live || drumMode) View.GONE else View.VISIBLE
@@ -2924,8 +2931,8 @@ class MainActivity : Activity() {
         includeFontPadding = false
         letterSpacing = 0.012f
         background = gradientSurface(
-            Color.parseColor("#263140"), Color.parseColor("#1A222E"),
-            Color.parseColor("#354357"), 1, 13
+            Color.parseColor("#252A32"), Color.parseColor("#171B22"),
+            Color.parseColor("#444C58"), 1, 10
         )
         isClickable = true
         isFocusable = true
