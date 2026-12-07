@@ -197,7 +197,7 @@ class MainActivity : Activity() {
     private var selectedDrumKit = 0
     private var selectedPadPackName = "WORSHIP GERAL"
     private val userPadPackNames = linkedSetOf<String>()
-    private var pendingPhysicalPadLearn = -1
+    @Volatile private var pendingPhysicalPadLearn = -1
     private val physicalPadBindings = mutableMapOf<Int, Int>()
     private val physicalPadActiveOutputNotes = Array(16) { IntArray(128) { -1 } }
     private val physicalPadActiveIndexes = Array(16) { IntArray(128) { -1 } }
@@ -5468,48 +5468,127 @@ class MainActivity : Activity() {
     }
 
     private fun dispatchMidi(statusByte: Int, a: Int, b: Int) {
-        if (statusByte !in 0x80..0xEF) return
+        if (statusByte !in 0x80..0xEF || a !in 0..127 || b !in 0..127) return
         val inputChannel = statusByte and 0x0F
-        val channel = if (drumMode) 9 else inputChannel
-        val note = if (drumMode) a else transformPhysicalNote(a)
-        when (statusByte and 0xF0) {
-            0x80 -> {
-                if (note in 0..127) physicalHeldNotes[channel][note] = false
-                if (drumMode) {
-                    flashMidiPadForNote(a, false)
-                } else {
-                    ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
+        val command = statusByte and 0xF0
+        val isNoteOff = command == 0x80 || (command == 0x90 && b == 0)
+
+        if (command == 0x80 || command == 0x90) {
+            if (isNoteOff) {
+                val activeOutput = physicalPadActiveOutputNotes[inputChannel][a]
+                val activeIndex = physicalPadActiveIndexes[inputChannel][a]
+                if (activeOutput != -1 || activeIndex != -1) {
+                    if (activeOutput >= 0) {
+                        NativeSynth.noteOff(9, activeOutput)
+                        physicalHeldNotes[9][activeOutput] = false
+                    }
+                    if (activeIndex >= 0) {
+                        if (::grid.isInitialized && drumMode) {
+                            ui.post { animateDrumPad(activeIndex, false) }
+                        }
+                    }
+                    physicalPadActiveOutputNotes[inputChannel][a] = -1
+                    physicalPadActiveIndexes[inputChannel][a] = -1
+                    return
                 }
-                NativeSynth.noteOff(channel, note)
+
+                val mappedIndex = mappedPhysicalPadIndex(inputChannel, a)
+                    ?: if (drumMode) (0 until 16).firstOrNull { drumPadNote(it) == a } else null
+                val drumInput = inputChannel == 9 || mappedIndex != null || drumMode
+                if (drumInput) {
+                    val outputNote = mappedIndex?.let { drumPadNote(it) } ?: a
+                    NativeSynth.noteOff(9, outputNote)
+                    physicalHeldNotes[9][outputNote] = false
+                    if (mappedIndex != null) ui.post { animateDrumPad(mappedIndex, false) }
+                    return
+                }
+
+                val note = transformPhysicalNote(a)
+                if (note in 0..127) physicalHeldNotes[inputChannel][note] = false
+                ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
+                NativeSynth.noteOff(inputChannel, note)
+                return
             }
-            0x90 -> {
-                if (!drumMode) activeMidiChannel = inputChannel
-                if (b == 0) {
-                    if (note in 0..127) physicalHeldNotes[channel][note] = false
-                    if (drumMode) {
-                        flashMidiPadForNote(a, false)
-                    } else {
-                        ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
-                    }
-                    NativeSynth.noteOff(channel, note)
-                } else {
-                    if (note in 0..127) physicalHeldNotes[channel][note] = true
-                    if (drumMode) {
-                        flashMidiPadForNote(a, true)
-                    } else {
-                        ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, true) }
-                    }
-                    val velocity = if (drumMode) shapePadVelocity(b) else shapeVelocity(b)
-                    NativeSynth.noteOn(channel, note, velocity)
-                    midiNotes.incrementAndGet()
-                    if (firstMidiNote.compareAndSet(false, true)) {
-                        ui.post { if (openId >= 0) status(openName + " · recebendo notas", true) }
-                    }
+
+            if (b <= 0) return
+            val learnedIndex = pendingPhysicalPadLearn.takeIf { it in 0..15 }
+            if (learnedIndex != null) {
+                pendingPhysicalPadLearn = -1
+                synchronized(this) {
+                    physicalPadBindings.entries.removeAll { it.value == learnedIndex }
+                    physicalPadBindings[midiPadInputKey(inputChannel, a)] = learnedIndex
+                    savePhysicalPadBindings()
+                }
+                val capturedIndex = learnedIndex
+                ui.post {
+                    Toast.makeText(
+                        this,
+                        "Pad físico associado ao bloco " + (capturedIndex + 1) +
+                            " · canal " + (inputChannel + 1) + " · nota " + a,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    renderGrid()
+                    if (drumEditMode) configureDrumPad(capturedIndex)
                 }
             }
+
+            val mappedIndex = learnedIndex
+                ?: mappedPhysicalPadIndex(inputChannel, a)
+                ?: if (drumMode) (0 until 16).firstOrNull { drumPadNote(it) == a } else null
+            val drumInput = inputChannel == 9 || mappedIndex != null || drumMode
+
+            if (drumInput) {
+                val padIndex = mappedIndex ?: -1
+                val outputNote = if (padIndex >= 0) drumPadNote(padIndex) else a
+                val velocity = shapePadVelocity(b)
+                if (padIndex >= 0) {
+                    ui.post {
+                        if (drumMode) animateDrumPad(padIndex, true, 520L)
+                        if (drumEditMode) configureDrumPad(padIndex)
+                    }
+                    if (!drumEditMode) {
+                        try { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Exception) {}
+                        if (customPadSamples.containsKey(padIndex)) {
+                            NativeSynth.playCustomPad(padIndex)
+                            physicalPadActiveOutputNotes[inputChannel][a] = -2
+                        } else {
+                            NativeSynth.noteOn(9, outputNote, velocity)
+                            physicalPadActiveOutputNotes[inputChannel][a] = outputNote
+                            physicalHeldNotes[9][outputNote] = true
+                        }
+                    } else {
+                        physicalPadActiveOutputNotes[inputChannel][a] = -2
+                    }
+                    physicalPadActiveIndexes[inputChannel][a] = padIndex
+                } else {
+                    NativeSynth.noteOn(9, outputNote, velocity)
+                    physicalPadActiveOutputNotes[inputChannel][a] = outputNote
+                    physicalPadActiveIndexes[inputChannel][a] = -1
+                    physicalHeldNotes[9][outputNote] = true
+                }
+                midiNotes.incrementAndGet()
+                if (firstMidiNote.compareAndSet(false, true)) {
+                    ui.post { if (openId >= 0) status(openName + " · recebendo pads MIDI", true) }
+                }
+                return
+            }
+
+            activeMidiChannel = inputChannel
+            val note = transformPhysicalNote(a)
+            physicalHeldNotes[inputChannel][note] = true
+            ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, true) }
+            NativeSynth.noteOn(inputChannel, note, shapeVelocity(b))
+            midiNotes.incrementAndGet()
+            if (firstMidiNote.compareAndSet(false, true)) {
+                ui.post { if (openId >= 0) status(openName + " · recebendo notas", true) }
+            }
+            return
+        }
+
+        when (command) {
             0xB0 -> {
                 if (!handleMidiControlChange(inputChannel, a, b)) {
-                    NativeSynth.cc(channel, a, b)
+                    NativeSynth.cc(inputChannel, a, b)
                 }
             }
             0xE0 -> {
