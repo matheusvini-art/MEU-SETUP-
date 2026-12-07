@@ -7294,38 +7294,131 @@ class MainActivity : Activity() {
     private fun showSoundFontManager() {
         val brandOrder = listOf("YAMAHA", "ROLAND", "KORG", "NORD", "MOOG", "KAWAI", "OUTRAS")
         val counts = soundFontPacks.groupingBy { detectSoundFontBrand(it.name) }.eachCount()
-        val options = mutableListOf(
-            "＋  IMPORTAR PACK EXTERNO · SF2 / SF3",
-            "GENERALUSER GS · BANCO COMPLETO · INCLUSO",
-            "KAWAI STEREO GRAND · PIANO SAMPLEADO · INCLUSO",
-            "TODOS OS PACKS IMPORTADOS · ${soundFontPacks.size}"
-        )
-        brandOrder.forEach { brand ->
-            options.add(brand + " · " + (counts[brand] ?: 0) + " packs")
+        lateinit var dialog: AlertDialog
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(10), dp(13), dp(12))
+        }
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradientSurface(
+                Color.parseColor("#17334A"), Color.parseColor("#142333"),
+                Color.parseColor("#3D7898"), 1, 14
+            )
+            setPadding(dp(13), dp(12), dp(13), dp(12))
+        }
+        hero.addView(label("CENTRAL DE INSTRUMENTOS", 8, Color.parseColor("#77DEF4"), true))
+        hero.addView(label("Biblioteca de Teclados", 17, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(3))
+        })
+        hero.addView(label(
+            "Acesse os bancos internos e os SoundFonts que você importou.",
+            9, Color.parseColor("#B4C5D5"), false
+        ))
+        body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        body.addView(tile("＋  IMPORTAR SOUNDFONT  ·  SF2 / SF3", 11).apply {
+            background = rounded(Color.parseColor("#174A3A"), Color.parseColor("#48B98B"), 1, 11)
+            minHeight = dp(48)
+            setTextColor(Color.WHITE)
+            setOnClickListener { dialog.dismiss(); requestSoundFontImport() }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(10) })
+
+        fun section(title: String, subtitle: String? = null) {
+            body.addView(label(title, 9, Color.parseColor("#65D2EE"), true).apply {
+                setPadding(dp(2), dp(4), 0, dp(4))
+            })
+            if (subtitle != null) body.addView(label(subtitle, 8, Color.parseColor("#91A4B8"), false).apply {
+                setPadding(dp(2), 0, 0, dp(6))
+            })
+        }
+        fun packCard(glyph: String, title: String, subtitle: String, status: String, tint: Int, open: () -> Unit) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = gradientSurface(
+                    Color.parseColor("#1D2B3B"), Color.parseColor("#162231"),
+                    Color.parseColor("#354A60"), 1, 12
+                )
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { dialog.dismiss(); open() }
+            }
+            card.addView(label(glyph, 23, tint, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(Color.parseColor("#293C50"), Color.parseColor("#405A70"), 1, 10)
+            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(10) })
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(label(title, 11, Color.WHITE, true))
+            texts.addView(label(subtitle, 8, Color.parseColor("#9EAFBF"), false).apply {
+                setPadding(0, dp(3), 0, 0)
+            })
+            texts.addView(label(status, 8, tint, true).apply { setPadding(0, dp(4), 0, 0) })
+            card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(label("›", 22, Color.parseColor("#8197AB"), true))
+            body.addView(card, LinearLayout.LayoutParams(-1, dp(66)).apply { bottomMargin = dp(6) })
         }
 
-        AlertDialog.Builder(this)
-            .setTitle("BIBLIOTECA DE TECLADOS")
-            .setItems(options.toTypedArray()) { _, selected ->
-                when {
-                    selected == 0 -> requestSoundFontImport()
-                    selected == 1 -> showSoundFontFamilyPicker(
-                        SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath)
-                    )
-                    selected == 2 -> showSoundFontFamilyPicker(
-                        SoundFontPack(1, "KAWAI STEREO GRAND", kawaiSoundFontPath)
-                    )
-                    selected == 3 -> showSoundFontBrandPacks("TODOS")
-                    selected >= 4 -> showSoundFontBrandPacks(brandOrder[selected - 4])
+        section("BANCOS INCLUÍDOS NO APLICATIVO")
+        packCard("♫", "GeneralUser GS", "Banco completo de instrumentos", "INCLUÍDO · PRONTO PARA USAR",
+            Color.parseColor("#62D5F0")) {
+            showSoundFontFamilyPicker(SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath))
+        }
+        packCard("♬", "Kawai Stereo Grand", "Piano sampleado", "INCLUÍDO · PIANO",
+            Color.parseColor("#C3A0FF")) {
+            showSoundFontFamilyPicker(SoundFontPack(1, "KAWAI STEREO GRAND", kawaiSoundFontPath))
+        }
+
+        section("PACKS IMPORTADOS", soundFontPacks.size.toString() + " banco(s) instalado(s)")
+        packCard("▤", "Todos os packs", "Visualize e abra seus bancos importados",
+            soundFontPacks.size.toString() + " PACK(S)", Color.parseColor("#78DDB0")) {
+            showSoundFontBrandPacks("TODOS")
+        }
+
+        section("FABRICANTES / CATEGORIAS")
+        for (chunk in brandOrder.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chunk.forEach { brand ->
+                val count = counts[brand] ?: 0
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = rounded(Color.parseColor("#1B2938"), Color.parseColor("#35495D"), 1, 11)
+                    setPadding(dp(10), dp(8), dp(8), dp(8))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { dialog.dismiss(); showSoundFontBrandPacks(brand) }
                 }
+                card.addView(label("♫", 18, Color.parseColor("#76CFE9"), true))
+                card.addView(label(brand, 9, Color.WHITE, true).apply { setPadding(0, dp(3), 0, 0) })
+                card.addView(label("$count pack(s)", 8, Color.parseColor("#9EAFBF"), false))
+                row.addView(card, LinearLayout.LayoutParams(0, dp(76), 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
             }
+            if (chunk.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, dp(76), 1f))
+            body.addView(row, LinearLayout.LayoutParams(-1, dp(82)))
+        }
+
+        body.addView(label(
+            "Os nomes de fabricantes identificam a categoria do arquivo importado; não significam que seja um pack oficial.",
+            8, Color.parseColor("#91A4B8"), false
+        ).apply { setPadding(dp(3), dp(8), dp(3), 0) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(body, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("BIBLIOTECA DE TECLADOS")
+            .setView(scroll)
             .setNeutralButton("COMO FUNCIONA") { _, _ ->
                 AlertDialog.Builder(this)
                     .setTitle("SONS E PACKS")
                     .setMessage(
                         "O GeneralUser GS e o Kawai Stereo Grand são bancos internos com áudio sampleado. " +
-                        "Na área SYNTH e em BAIXOS, os programas agora aparecem pelo nome do som para você escolher e tocar. " +
-                        "Packs específicos de teclados Yamaha, Roland, Korg, Nord, Moog e outros aparecem aqui quando você importa um arquivo SF2 ou SF3 autorizado. " +
+                        "Packs de outros teclados aparecem aqui quando você importa um arquivo SF2 ou SF3 compatível e autorizado. " +
                         "O nome do fabricante identifica o arquivo importado; não significa que seja um pack oficial. " +
                         "O app não redistribui ROMs ou samples proprietários de teclados comerciais."
                     )
@@ -7333,10 +7426,15 @@ class MainActivity : Activity() {
                     .show()
             }
             .setNegativeButton("FECHAR", null)
-            .show()
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.90f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.86f).toInt()
+        )
     }
 
-    private fun showSoundFontBrandPacks(brand: String) {
+        private fun showSoundFontBrandPacks(brand: String) {
         val packs = soundFontPacks.sortedBy { it.slot }.filter {
             brand == "TODOS" || detectSoundFontBrand(it.name) == brand
         }
