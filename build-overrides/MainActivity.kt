@@ -5437,7 +5437,7 @@ class MainActivity : Activity() {
             if (other != index && binding != null && binding.channel == channel &&
                 binding.statusType == statusType && binding.number == number) {
                 savePerformanceActionBinding(other, null)
-                performanceActionStatus[other]?.text = "MIDI não aprendido"
+                ui.post { performanceActionStatus[other]?.text = "MIDI não aprendido" }
             }
         }
         savePerformanceActionBinding(index, MidiActionBinding(channel, statusType, number))
@@ -8685,7 +8685,7 @@ class MainActivity : Activity() {
                 if (actionDuplicate >= 0) {
                     savePerformanceActionBinding(actionDuplicate, null)
                     performanceActionNoteDown[actionDuplicate] = false
-                    performanceActionStatus[actionDuplicate]?.text = "MIDI não aprendido"
+                    ui.post { performanceActionStatus[actionDuplicate]?.text = "MIDI não aprendido" }
                 }
                 synchronized(this) {
                     physicalPadBindings.entries.removeAll { it.value == learnedIndex }
