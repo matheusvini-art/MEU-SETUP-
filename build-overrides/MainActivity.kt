@@ -4182,24 +4182,6 @@ class MainActivity : Activity() {
             family.programs.toList()
         }
 
-    private fun showSoundFontFamilyPicker(pack: SoundFontPack) {
-        val availableFamilies = if (pack.slot == 1) {
-            listOf(soundFontFamilies.first { it.name == "PIANOS" })
-        } else {
-            soundFontFamilies
-        }
-        val families = availableFamilies.map { it.name }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("${pack.name} · ESCOLHA UMA FAMÍLIA")
-            .setItems(families) { _, selected ->
-                availableFamilies.getOrNull(selected)?.let {
-                    showSoundFontProgramPicker(pack, it)
-                }
-            }
-            .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
-            .show()
-    }
-
     private fun gmDisplayName(program: Int): String = when (program) {
         32 -> "Baixo acústico"
         33 -> "Baixo elétrico · Finger"
