@@ -136,6 +136,7 @@ class MainActivity : Activity() {
     private var useAudioTrackBackend = false
     @Volatile private var tabletAudioTrack: AudioTrack? = null
     @Volatile private var tabletTrackRunning = false
+    @Volatile private var lastTabletRouteRequestStatus = "Ainda não solicitada"
     private var tabletTrackThread: Thread? = null
     private val tabletRouteRefreshTask = Runnable { refreshTabletAudioRouteNow() }
     private var liveProfile = false
@@ -1245,23 +1246,56 @@ class MainActivity : Activity() {
 
         try {
             val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
-            val preferred = if (selectedOutputDeviceId > 0) {
+            // Tablets usam AudioTrack. Em AUTO, quando o SMK expõe o endpoint
+            // USB de áudio, ele alimenta fisicamente o P2 do teclado; por isso
+            // pedimos essa rota especificamente para o AudioTrack do tablet.
+            // Uma escolha manual continua tendo prioridade sobre o SMK automático.
+            val automaticTabletTarget = if (
+                resources.configuration.smallestScreenWidthDp >= 600 &&
+                !outputManuallySelected
+            ) preferredKeyboardOutputId() ?: -1 else -1
+            val targetDeviceId = when {
+                selectedOutputDeviceId > 0 -> selectedOutputDeviceId
+                automaticTabletTarget > 0 -> automaticTabletTarget
+                else -> -1
+            }
+            val preferred = if (targetDeviceId > 0) {
                 manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                    .firstOrNull { it.id == selectedOutputDeviceId }
+                    .firstOrNull { it.id == targetDeviceId }
             } else null
-            // A rota preferida é uma solicitação ao Android, não um requisito
-            // para criar o motor. Alguns firmwares recusam setPreferredDevice()
-            // mesmo com o USB conectado; nesse caso o AudioTrack continua vivo
-            // e o sistema mantém/seleciona a rota de mídia disponível.
-            if (preferred != null) {
-                val accepted = try { track.setPreferredDevice(preferred) } catch (_: Exception) {
+            // A rota USB é uma preferência do AudioTrack, não condição para
+            // iniciar o motor. Se o firmware recusar a preferência, mantemos
+            // o mixer vivo e deixamos o Android usar a rota de mídia disponível.
+            if (targetDeviceId > 0 && preferred == null) {
+                lastTabletRouteRequestStatus =
+                    "USB solicitado (ID $targetDeviceId), mas não encontrado na lista atual"
+            } else if (preferred != null) {
+                val accepted = try { track.setPreferredDevice(preferred) } catch (error: Exception) {
+                    lastTabletRouteRequestStatus = "setPreferredDevice falhou: ${error.message}"
                     false
                 }
-                if (!accepted) {
+                if (accepted) {
+                    lastTabletRouteRequestStatus =
+                        "Preferência enviada: ${preferred.productName} (ID ${preferred.id})"
+                } else {
+                    lastTabletRouteRequestStatus =
+                        "Android recusou a preferência USB; mantendo rota padrão"
                     try { track.setPreferredDevice(null) } catch (_: Exception) { }
                 }
+            } else {
+                lastTabletRouteRequestStatus = "Rota automática do Android"
             }
             track.play()
+            // Alguns drivers só publicam a rota real depois de AudioTrack.play().
+            if (preferred != null) {
+                val confirmed = try { track.setPreferredDevice(preferred) } catch (_: Exception) {
+                    false
+                }
+                if (confirmed) {
+                    lastTabletRouteRequestStatus =
+                        "Preferência USB aplicada após play: ${preferred.productName} (ID ${preferred.id})"
+                }
+            }
         } catch (_: Exception) {
             try { track.release() } catch (_: Exception) { }
             return false
@@ -7977,6 +8011,7 @@ class MainActivity : Activity() {
             "Saídas Android:\n$outputs",
             "AudioTrack rota solicitada: $trackPreferredRoute",
             "AudioTrack rota real: $trackActualRoute",
+            "AudioTrack tentativa de rota: $lastTabletRouteRequestStatus",
             "AudioTrack: estado=${track?.state ?: "não criado"} · playState=${track?.playState ?: "não criado"} · worker ativo=${tabletTrackThread?.isAlive == true}",
             "Foco de áudio: escala $audioFocusScale",
             "Performance: ARP=$softwareArpEnabled · Repeat=$softwareRepeatEnabled · Scale=$softwareScaleEnabled · Chord=$softwareChordEnabled",
