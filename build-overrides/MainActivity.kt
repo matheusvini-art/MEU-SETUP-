@@ -8107,10 +8107,24 @@ class MainActivity : Activity() {
         openName = "Teclado MIDI"
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (activityDestroyed) return
+        // Ao voltar do alternador de apps, solicita novamente foco de áudio e consulta
+        // o backend; nativeInfo também aciona a recuperação caso o stream tenha parado.
+        requestMusicAudioFocus()
+        if (ready) {
+            NativeSynth.gain(if (audioFocusScale > 0f) masterLevel * audioFocusScale else 0f)
+            val audioState = NativeSynth.info()
+            if (::info.isInitialized) info.text = audioState
+        }
+    }
+
     override fun onPause() {
         clearPerformanceState()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
+        // O motor nativo não é destruído ao pausar a tela; permanece vivo para retomada.
         if (ready) NativeSynth.panic()
         super.onPause()
     }
