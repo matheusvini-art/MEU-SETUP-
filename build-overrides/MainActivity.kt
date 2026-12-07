@@ -3699,6 +3699,11 @@ class MainActivity : Activity() {
     private fun setUiProfile(live: Boolean) {
         val profileChanged = liveProfile != live
         if (profileChanged) {
+            // Troca de perfil interrompe qualquer nota pendente antes de carregar outro estado.
+            clearPerformanceState()
+            releasePhysicalMidiState()
+            synthPianoKeyboard?.releaseAll()
+            if (ready) NativeSynth.panic()
             saveProfileEffects()
             saveProfilePerformance()
             liveProfile = live
