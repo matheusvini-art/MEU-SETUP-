@@ -82,19 +82,19 @@ jobs:
           gradle-version: "8.7"
 
       - name: Compile Kotlin, native audio engine and Android manifest (no APK)
-        if: github.event_name == 'push' || github.event.inputs.build_apk != 'true'
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk != 'true'
         run: |
           cd KeysWorship2
           gradle --no-daemon --stacktrace processDebugManifest compileDebugKotlin externalNativeBuildDebug
 
       - name: Build final debug APK
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true')
         run: |
           cd KeysWorship2
           gradle --no-daemon --stacktrace assembleDebug
 
       - name: Validate final APK and generate checksum
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -104,7 +104,7 @@ jobs:
           sha256sum "$APK" > "KeysWorship2/app/build/outputs/apk/debug/SHA256SUMS.txt"
 
       - name: Upload final APK and checksum
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: KeysWorship-Final-APK
