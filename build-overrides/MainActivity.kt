@@ -395,7 +395,11 @@ class MainActivity : Activity() {
                 return
             }
             val manager = midi ?: return
-            val available = try { manager.devices } catch (_: Exception) { emptyList() }
+            val available: Array<MidiDeviceInfo> = try {
+                manager.devices
+            } catch (_: Exception) {
+                emptyArray<MidiDeviceInfo>()
+            }
             val availableIds = available.map { it.id }.toSet()
             if (openingId >= 0 && openingId !in availableIds) openingId = -1
             triedDevices.retainAll(availableIds)
