@@ -19,7 +19,7 @@ class SynthPianoKeyboard(
     private val onNoteOn: (note: Int, velocity: Int) -> Unit,
     private val onNoteOff: (note: Int) -> Unit,
     private var baseMidiNote: Int = 48,
-    private val octaveCount: Int = 2
+    private val octaveCount: Int = 3
 ) : View(context) {
 
     private val density = resources.displayMetrics.density
@@ -92,7 +92,16 @@ class SynthPianoKeyboard(
     fun setExternalNotePressed(note: Int, channel: Int, pressed: Boolean) {
         if (note !in 0..127 || channel !in 0..15) return
         val key = channel to note
-        if (pressed) externalNotes.add(key) else externalNotes.remove(key)
+        if (pressed) {
+            externalNotes.add(key)
+            val lastVisible = baseMidiNote + octaveCount * 12
+            if (note < baseMidiNote || note > lastVisible) {
+                val centeredBase = (((note - 18).coerceAtLeast(0)) / 12) * 12
+                baseMidiNote = centeredBase.coerceIn(0, 84)
+            }
+        } else {
+            externalNotes.remove(key)
+        }
         invalidate()
     }
 
@@ -124,7 +133,7 @@ class SynthPianoKeyboard(
 
         canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), dp(10f), dp(10f), panelPaint)
 
-        val whiteCount = octaveCount * 7
+        val whiteCount = octaveCount * 7 + 1
         val whiteWidth = (right - left) / whiteCount
         val whiteHeight = bottom - top
 
@@ -268,7 +277,8 @@ class SynthPianoKeyboard(
         val bottom = height.toFloat() - dp(3f)
         if (x < left || x >= right || y < top || y >= bottom) return null
 
-        val whiteWidth = (right - left) / (octaveCount * 7)
+        val whiteCount = octaveCount * 7 + 1
+        val whiteWidth = (right - left) / whiteCount
         val blackHeight = (bottom - top) * 0.62f
         val blackWidth = whiteWidth * 0.58f
 
@@ -286,7 +296,7 @@ class SynthPianoKeyboard(
         }
 
         val whiteIndex = floor((x - left) / whiteWidth).toInt()
-            .coerceIn(0, octaveCount * 7 - 1)
+            .coerceIn(0, whiteCount - 1)
         val octave = whiteIndex / 7
         val degree = whiteIndex % 7
         return baseMidiNote + octave * 12 + whiteOffsets[degree]
