@@ -60,6 +60,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
+    private val drumPadViews = mutableMapOf<Int, TextView>()
+    private val drumPadFlashTokens = IntArray(16)
     private var touchControlPanel: View? = null
     private var synthPianoKeyboard: SynthPianoKeyboard? = null
     private var pianoRangeLabel: TextView? = null
@@ -1979,6 +1981,7 @@ class MainActivity : Activity() {
     private fun renderGrid() {
         if (!::grid.isInitialized) return
         grid.removeAllViews()
+        drumPadViews.clear()
 
         val presetLibrary = drumMode && drumPresetLibraryVisible
         val itemCount = when {
@@ -2122,6 +2125,7 @@ class MainActivity : Activity() {
                     }
                     t.setOnClickListener { if (ready) choose(idx) }
                 }
+                if (drumMode && !presetLibrary) drumPadViews[idx] = t
                 line.addView(t, LinearLayout.LayoutParams(0, -1, 1f).apply {
                     setMargins(dp(4), dp(5), dp(4), dp(5))
                 })
@@ -2166,6 +2170,7 @@ class MainActivity : Activity() {
     }
     private fun setMode(drums: Boolean, persistProfile: Boolean = true) {
         drumMode = drums
+        synthPianoKeyboard?.clearExternalNotes()
         if (persistProfile) saveProfilePerformance()
         touchControlPanel?.visibility = if (drums || liveProfile) View.GONE else View.VISIBLE
         if (drums) {
@@ -2938,6 +2943,24 @@ class MainActivity : Activity() {
         isFocusable = true
         elevation = dp(1).toFloat()
         setPadding(dp(8), dp(7), dp(8), dp(7))
+        foreground = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x35FFFFFF),
+            null,
+            GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(10).toFloat() }
+        )
+        setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> view.animate()
+                    .scaleX(0.975f).scaleY(0.975f)
+                    .setDuration(55L).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(105L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.25f))
+                    .start()
+            }
+            false
+        }
     }
 
     private fun toneLibraryKey(live: Boolean = liveProfile): String =
@@ -3607,8 +3630,47 @@ class MainActivity : Activity() {
         ui.postDelayed({ if (token == testToken && ready) NativeSynth.noteOff(channel, note) }, 450)
     }
 
+    private fun animateDrumPad(index: Int, pressed: Boolean, releaseAfterMs: Long = 0L) {
+        if (index !in 0..15) return
+        val pad = drumPadViews[index] ?: return
+        val token = ++drumPadFlashTokens[index]
+        pad.isPressed = pressed
+        pad.animate().cancel()
+        if (pressed) {
+            pad.animate()
+                .scaleX(0.955f).scaleY(0.955f)
+                .translationZ(dp(5).toFloat())
+                .setDuration(58L)
+                .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+                .start()
+            if (releaseAfterMs > 0L) {
+                ui.postDelayed({
+                    if (drumPadFlashTokens[index] == token) animateDrumPad(index, false)
+                }, releaseAfterMs)
+            }
+        } else {
+            pad.animate()
+                .scaleX(1f).scaleY(1f)
+                .translationZ(0f)
+                .setDuration(115L)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.15f))
+                .start()
+        }
+    }
+
+    private fun flashMidiPadForNote(note: Int, pressed: Boolean) {
+        val matchingPads = (0 until 16).filter { drumPadNote(it) == note }
+        if (matchingPads.isEmpty()) return
+        ui.post {
+            matchingPads.forEach { index ->
+                animateDrumPad(index, pressed, if (pressed) 520L else 0L)
+            }
+        }
+    }
+
     private fun playDrumPad(index: Int) {
         if (index !in 0..15) return
+        animateDrumPad(index, true, 190L)
         if (customPadSamples.containsKey(index)) {
             NativeSynth.playCustomPad(index)
         } else {
@@ -4374,6 +4436,10 @@ class MainActivity : Activity() {
             pendingCount = 0
             inSysEx = false
         }
+        ui.post {
+            synthPianoKeyboard?.clearExternalNotes()
+            for (index in 0 until 16) animateDrumPad(index, false)
+        }
         if (ready) {
             notesToRelease.forEach { (channel, note) -> NativeSynth.noteOff(channel, note) }
             for (channel in 0 until 16) {
@@ -4395,15 +4461,30 @@ class MainActivity : Activity() {
         when (statusByte and 0xF0) {
             0x80 -> {
                 if (a in 0..127) physicalHeldNotes[channel][a] = false
+                if (drumMode) {
+                    flashMidiPadForNote(a, false)
+                } else {
+                    ui.post { synthPianoKeyboard?.setExternalNotePressed(a, inputChannel, false) }
+                }
                 NativeSynth.noteOff(channel, a)
             }
             0x90 -> {
                 if (!drumMode) activeMidiChannel = inputChannel
                 if (b == 0) {
                     if (a in 0..127) physicalHeldNotes[channel][a] = false
+                    if (drumMode) {
+                        flashMidiPadForNote(a, false)
+                    } else {
+                        ui.post { synthPianoKeyboard?.setExternalNotePressed(a, inputChannel, false) }
+                    }
                     NativeSynth.noteOff(channel, a)
                 } else {
                     if (a in 0..127) physicalHeldNotes[channel][a] = true
+                    if (drumMode) {
+                        flashMidiPadForNote(a, true)
+                    } else {
+                        ui.post { synthPianoKeyboard?.setExternalNotePressed(a, inputChannel, true) }
+                    }
                     NativeSynth.noteOn(channel, a, shapeVelocity(b))
                     midiNotes.incrementAndGet()
                     if (firstMidiNote.compareAndSet(false, true)) {
