@@ -1004,7 +1004,14 @@ class MainActivity : Activity() {
                 // Tablets Android podem manter o callback AAudio ativo mesmo quando a
                 // rota USB muda e o fluxo deixa de chegar à saída física. Neles usamos
                 // AudioTrack desde o início: o mixer do Android administra USB, P2 e alto-falantes.
-                val preferTabletMixer = resources.configuration.smallestScreenWidthDp >= 600
+                val preferSmkP2Mixer = selectedOutputDeviceId > 0 &&
+                    outputChoices.any {
+                        it.deviceId == selectedOutputDeviceId && it.label.contains("SMK", true)
+                    }
+                // Com a saída P2 USB do SMK conectada, começa diretamente pelo AudioTrack.
+                // O AudioTrack permite fixar o endpoint USB exposto pelo Android via setPreferredDevice.
+                val preferTabletMixer = resources.configuration.smallestScreenWidthDp >= 600 ||
+                    preferSmkP2Mixer
                 // Em AUTO, o SMK USB tem prioridade porque sua saída USB alimenta o P2 físico.
                 // Sem o teclado conectado, -1 mantém a rota padrão do Android.
                 val startupOutputId = if (selectedOutputDeviceId > 0) selectedOutputDeviceId else -1
