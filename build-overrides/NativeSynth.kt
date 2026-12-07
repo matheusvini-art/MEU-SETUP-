@@ -18,6 +18,8 @@ object NativeSynth {
     private external fun nativeListSoundFontPresets(slot: Int): String
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeScheduleNoteOff(channel: Int, note: Int, delayFrames: Int)
+    private external fun nativeScheduleNoteOn(channel: Int, note: Int, velocity: Int, delayFrames: Int)
+    private external fun nativeAudioFramePosition(): Long
     private external fun nativeTestTone()
     private external fun nativeActivateAudioTrackOutput(): Boolean
     private external fun nativeRenderPcm(output: ShortArray)
@@ -55,6 +57,9 @@ object NativeSynth {
     /** Agenda o Note-Off no relógio de frames do motor, sem depender do relógio da UI. */
     fun scheduleNoteOff(ch: Int, key: Int, delayFrames: Int) =
         nativeScheduleNoteOff(ch, key, delayFrames.coerceAtLeast(1))
+    fun scheduleNoteOn(ch: Int, key: Int, velocity: Int, delayFrames: Int) =
+        nativeScheduleNoteOn(ch, key, velocity.coerceIn(1, 127), delayFrames.coerceAtLeast(0))
+    fun audioFramePosition(): Long = nativeAudioFramePosition()
     fun cc(ch: Int, num: Int, value: Int) = nativeEvent(CC, ch, num, value)
     fun bend(ch: Int, value14: Int) = nativeEvent(BEND, ch, value14, 0)
     fun gain(value: Float) = nativeEvent(GAIN, 0, (value * 1000).toInt(), 0)
