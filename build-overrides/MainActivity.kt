@@ -5416,6 +5416,10 @@ class MainActivity : Activity() {
     private fun capturePerformanceAction(index: Int, channel: Int, statusType: Int, number: Int) {
         if (index !in performanceActionBindings.indices) return
         if (statusType == 0xB0) removeDuplicatePhysicalBinding(channel, number)
+        else if (statusType == 0x90) {
+            val padKey = midiPadInputKey(channel, number)
+            if (physicalPadBindings.remove(padKey) != null) savePhysicalPadBindings()
+        }
         performanceActionBindings.indices.forEach { other ->
             val binding = performanceActionBindings[other]
             if (other != index && binding != null && binding.channel == channel &&
@@ -5599,6 +5603,15 @@ class MainActivity : Activity() {
     private fun removeDuplicatePhysicalBinding(
         channel: Int, controller: Int, keepFader: Int = -1, keepKnob: Int = -1
     ) {
+        for (index in performanceActionBindings.indices) {
+            val binding = performanceActionBindings[index]
+            if (binding != null && binding.statusType == 0xB0 &&
+                binding.channel == channel && binding.number == controller) {
+                savePerformanceActionBinding(index, null)
+                performanceActionCcDown[index] = false
+                performanceActionStatus[index]?.text = "MIDI não aprendido"
+            }
+        }
         val faderEdit = faderPreferences.edit()
         val knobEdit = knobPreferences.edit()
         var fadersChanged = false
@@ -8579,7 +8592,7 @@ class MainActivity : Activity() {
         val command = statusByte and 0xF0
         val isNoteOff = command == 0x80 || (command == 0x90 && b == 0)
 
-        if (command == 0x90 && b > 0) {
+        if (command == 0x90 && b > 0 && pendingPhysicalPadLearn !in 0..15) {
             val actionLearning = pendingPerformanceActionLearn
             if (actionLearning in performanceActionBindings.indices) {
                 capturePerformanceAction(actionLearning, inputChannel, 0x90, a)
@@ -8644,6 +8657,12 @@ class MainActivity : Activity() {
             val learnedIndex = pendingPhysicalPadLearn.takeIf { it in 0..15 }
             if (learnedIndex != null) {
                 pendingPhysicalPadLearn = -1
+                val actionDuplicate = findPerformanceAction(inputChannel, 0x90, a)
+                if (actionDuplicate >= 0) {
+                    savePerformanceActionBinding(actionDuplicate, null)
+                    performanceActionNoteDown[actionDuplicate] = false
+                    performanceActionStatus[actionDuplicate]?.text = "MIDI não aprendido"
+                }
                 synchronized(this) {
                     physicalPadBindings.entries.removeAll { it.value == learnedIndex }
                     physicalPadBindings[midiPadInputKey(inputChannel, a)] = learnedIndex
