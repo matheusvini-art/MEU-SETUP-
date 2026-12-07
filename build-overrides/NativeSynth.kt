@@ -30,6 +30,7 @@ object NativeSynth {
     private external fun nativeRenderPcm(output: ShortArray)
     private external fun nativeSampleRate(): Int
     private external fun nativeSetOutputDevice(deviceId: Int): Boolean
+    private external fun nativeSetSafeRouting(enabled: Boolean)
     private external fun nativeActiveOutputDeviceId(): Int
     private external fun nativeRequestedOutputDeviceId(): Int
     private external fun nativeSetBursts(n: Int)
@@ -82,6 +83,8 @@ object NativeSynth {
     fun gain(value: Float) = nativeEvent(GAIN, 0, (value * 1000).toInt(), 0)
     fun panic() = nativeEvent(PANIC, 0, 0, 0)
     fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(deviceId)
+    /** Evita MMAP em rotas USB e usa buffer mínimo maior. */
+    fun setSafeRouting(enabled: Boolean) = nativeSetSafeRouting(enabled)
     fun activeOutputDeviceId(): Int = nativeActiveOutputDeviceId()
     fun requestedOutputDeviceId(): Int = nativeRequestedOutputDeviceId()
     fun setBursts(n: Int) = nativeSetBursts(n)
