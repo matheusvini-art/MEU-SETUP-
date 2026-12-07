@@ -1535,6 +1535,22 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
     push(Ev{type, channel, a, b, 0, token});
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeScheduleNotePair(
+        JNIEnv*, jobject, jint channel, jint note, jint velocity,
+        jint startDelayFrames, jint releaseFrames) {
+    if (!g_syn || !g_padSyn || channel < 0 || channel > 15 ||
+        note < 0 || note > 127 || velocity < 1 || velocity > 127) return;
+    const uint32_t token = g_noteGeneration[channel][note].fetch_add(1, std::memory_order_acq_rel) + 1;
+    const uint64_t now = g_audioFramePosition.load(std::memory_order_acquire);
+    const uint64_t startDelay = static_cast<uint64_t>(std::max(0, startDelayFrames));
+    const uint64_t noteOnFrame = now + startDelay;
+    const uint64_t noteOffFrame = noteOnFrame +
+        static_cast<uint64_t>(std::max(1, releaseFrames));
+    // Os dois eventos compartilham o mesmo token e a mesma referência de relógio.
+    push(Ev{EV_ON, channel, note, velocity, noteOnFrame, token});
+    push(Ev{EV_OFF, channel, note, 0, noteOffFrame, token});
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeScheduleNoteOn(
         JNIEnv*, jobject, jint channel, jint note, jint velocity, jint delayFrames) {
     if (!g_syn || !g_padSyn || channel < 0 || channel > 15 ||
