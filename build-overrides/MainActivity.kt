@@ -331,6 +331,7 @@ class MainActivity : Activity() {
         val name: String,
         val sourcePreset: Int,
         val soundFont: Int,
+        val bank: Int,
         val program: Int,
         val master: Float,
         val reverb: Float,
@@ -2385,7 +2386,7 @@ class MainActivity : Activity() {
                 loadSoundFontPresets(pack) { presets ->
                     val bassPresets = presets.filter { preset ->
                         preset.program in 32..39 ||
-                            preset.name.contains(Regex("bass|baixo|slap|fretless", RegexOption.IGNORE_CASE))
+                            preset.name.contains(Regex("\\b(bass|baixo|slap|fretless)\\b", RegexOption.IGNORE_CASE))
                     }
                     val visible = bassPresets.ifEmpty { presets }
                     val heading = if (bassPresets.isEmpty()) {
@@ -3882,6 +3883,7 @@ class MainActivity : Activity() {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
                 val sf = item.optInt("sf", -1)
+                val bank = item.optInt("bank", 0).coerceIn(0, 16383)
                 val program = item.optInt("program", -1)
                 if (sf !in 0 until MAX_SOUND_FONT_SLOTS || program !in 0..127) continue
                 userTonePresets.add(
@@ -3890,6 +3892,7 @@ class MainActivity : Activity() {
                         sourcePreset = item.optInt("sourcePreset", selectedPreset)
                             .coerceIn(0, Presets.list.lastIndex),
                         soundFont = sf,
+                        bank = bank,
                         program = program,
                         master = item.optDouble("master", 0.55).toFloat().coerceIn(0f, 1.5f),
                         reverb = item.optDouble("reverb", 0.24).toFloat().coerceIn(0f, 1f),
@@ -3916,6 +3919,7 @@ class MainActivity : Activity() {
                     .put("name", preset.name)
                     .put("sourcePreset", preset.sourcePreset)
                     .put("sf", preset.soundFont)
+                    .put("bank", preset.bank)
                     .put("program", preset.program)
                     .put("master", preset.master.toDouble())
                     .put("reverb", preset.reverb.toDouble())
@@ -4332,7 +4336,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSaveTonePresetDialog() {
-        if (activeToneSf !in 0..1 || activeToneProgram !in 0..127) {
+        if (activeToneSf !in 0 until MAX_SOUND_FONT_SLOTS || activeToneProgram !in 0..127) {
             Toast.makeText(this, "Selecione um timbre antes de salvar", Toast.LENGTH_SHORT).show()
             return
         }
@@ -4363,6 +4367,7 @@ class MainActivity : Activity() {
                         name = name,
                         sourcePreset = selectedPreset,
                         soundFont = activeToneSf,
+                        bank = activeToneBank,
                         program = activeToneProgram,
                         master = masterLevel,
                         reverb = reverbLevel,
@@ -4452,9 +4457,10 @@ class MainActivity : Activity() {
         selectedPreset = preset.sourcePreset.coerceIn(0, Presets.list.lastIndex)
         activeToneName = preset.name
         activeToneSf = preset.soundFont
+        activeToneBank = preset.bank.coerceIn(0, 16383)
         activeToneProgram = preset.program
         activeToneCustom = true
-        NativeSynth.program(activeToneSf, activeToneProgram)
+        NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
 
         setMasterLevel(preset.master)
         setReverbLevel(preset.reverb)
