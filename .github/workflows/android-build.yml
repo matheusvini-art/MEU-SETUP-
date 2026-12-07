@@ -28,6 +28,30 @@ jobs:
           cp build-overrides/SynthPianoKeyboard.kt KeysWorship2/app/src/main/java/com/keysworship/SynthPianoKeyboard.kt
           cp build-overrides/synth.cpp KeysWorship2/app/src/main/cpp/synth.cpp
           cp build-overrides/VideoAudioMuxer.kt KeysWorship2/app/src/main/java/com/keysworship/VideoAudioMuxer.kt
+          cp build-overrides/AudioEngineService.kt KeysWorship2/app/src/main/java/com/keysworship/AudioEngineService.kt
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("KeysWorship2/app/src/main/AndroidManifest.xml")
+          if not manifest.is_file():
+              raise SystemExit("AndroidManifest.xml não encontrado")
+          text = manifest.read_text(encoding="utf-8")
+          permissions = [
+              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
+          ]
+          for permission in permissions:
+              name = permission.split('"')[1]
+              if name not in text:
+                  text = text.replace("<application", permission + "\\n    <application", 1)
+          service = (
+              '<service android:name=".AudioEngineService" '
+              'android:enabled="true" android:exported="false" '
+              'android:stopWithTask="false" android:foregroundServiceType="mediaPlayback" />'
+          )
+          if ".AudioEngineService" not in text:
+              text = text.replace("</application>", "        " + service + "\\n    </application>", 1)
+          manifest.write_text(text, encoding="utf-8")
+          PY
           test -f KeysWorship2/app/build.gradle.kts
           test -f KeysWorship2/settings.gradle.kts
 
