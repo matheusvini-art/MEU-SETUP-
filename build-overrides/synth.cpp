@@ -399,6 +399,11 @@ static void apply(const Ev& e) {
                 fluid_synth_all_sounds_off(g_syn, ch);
                 fluid_synth_all_sounds_off(g_padSyn, ch);
             }
+            for (int pad = 0; pad < 16; ++pad) {
+                g_customPadPlaying[pad] = false;
+                g_customPadPosition[pad] = 0.0;
+                g_customPadVelocity[pad] = 0.0f;
+            }
             break;
     }
 }
