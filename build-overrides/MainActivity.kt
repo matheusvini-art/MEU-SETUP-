@@ -5343,7 +5343,7 @@ class MainActivity : Activity() {
                         for (i in 0 until 4) faderTargetStatus[i]?.text = "MIDI não aprendido"
                         for (i in 0 until 8) knobTargetStatus[i]?.text = "MIDI não aprendido"
                         for (i in performanceActionStatus.indices) performanceActionStatus[i]?.text = "MIDI não aprendido"
-                        Toast.makeText(this@MainActivity, "Mapeamentos MIDI redefinidos", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "Mapeamentos redefinidos. Feche e reabra esta tela.", Toast.LENGTH_SHORT).show()
                     }
                     .setNegativeButton("CANCELAR", null)
                     .show()
