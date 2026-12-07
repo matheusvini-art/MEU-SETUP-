@@ -177,6 +177,7 @@ class MainActivity : Activity() {
     private var selectedPreset = 1
     private var activeToneName = ""
     private var activeToneSf = 0
+    private var activeToneBank = 0
     private var activeToneProgram = 0
     private var activeToneCustom = false
     private val userTonePresets = mutableListOf<UserTonePreset>()
@@ -212,6 +213,7 @@ class MainActivity : Activity() {
         val category: String
     )
     private data class SoundFontPack(val slot: Int, val name: String, val path: String)
+    private data class SoundFontPreset(val bank: Int, val program: Int, val name: String)
     private data class GmFamily(val name: String, val programs: IntRange)
     private val MAX_SOUND_FONT_SLOTS = 10
     private val soundFontFamilies = listOf(
@@ -2278,26 +2280,123 @@ class MainActivity : Activity() {
         vuMeter?.progress = Regex("PK:(\\d+)%").find(lastAudioDiagnostics)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 100) ?: 0
     }
 
+    private fun loadSoundFontPresets(
+        pack: SoundFontPack,
+        onLoaded: (List<SoundFontPreset>) -> Unit
+    ) {
+        Thread {
+            val presets = try {
+                val raw = NativeSynth.listSoundFontPresets(pack.slot)
+                val array = JSONArray(raw)
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val bank = item.optInt("bank", -1)
+                        val program = item.optInt("program", -1)
+                        val name = item.optString("name", "").trim()
+                        if (bank in 0..16383 && program in 0..127 && name.isNotBlank()) {
+                            add(SoundFontPreset(bank, program, name))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            ui.post { onLoaded(presets) }
+        }.start()
+    }
+
+    private fun showSoundFontPresetPicker(
+        pack: SoundFontPack,
+        presets: List<SoundFontPreset>,
+        title: String = pack.name
+    ) {
+        if (presets.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage("Este banco não retornou presets de instrumento. Confira se o arquivo SoundFont foi carregado corretamente.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val names = presets.map { preset ->
+            "B${preset.bank.toString().padStart(3, '0')} · ${preset.name} · P${preset.program + 1}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(names) { _, selected ->
+                presets.getOrNull(selected)?.let { applyImportedSoundFont(pack, it) }
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    private fun showSoundFontFamilyPicker(pack: SoundFontPack) {
+        if (!ready) {
+            Toast.makeText(this, "A biblioteca de áudio ainda está carregando.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        loadSoundFontPresets(pack) { presets ->
+            if (presets.isEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle(pack.name)
+                    .setMessage("Não foi possível ler os nomes dos instrumentos deste SoundFont.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                return@loadSoundFontPresets
+            }
+            val banks = presets.groupBy { it.bank }.toSortedMap()
+            if (banks.size <= 1) {
+                showSoundFontPresetPicker(pack, presets, "${pack.name} · INSTRUMENTOS")
+                return@loadSoundFontPresets
+            }
+            val bankEntries = banks.entries.toList()
+            val bankLabels = bankEntries.map { (bank, entries) ->
+                "BANCO $bank · ${entries.size} SONS"
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("${pack.name} · ESCOLHA O BANCO")
+                .setItems(bankLabels) { _, selected ->
+                    bankEntries.getOrNull(selected)?.let { entry ->
+                        showSoundFontPresetPicker(
+                            pack,
+                            entry.value,
+                            "${pack.name} · BANCO ${entry.key}"
+                        )
+                    }
+                }
+                .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
+                .show()
+        }
+    }
+
     private fun showBassLibrary() {
         val packs = listOf(
             SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
         ) + soundFontPacks.sortedBy { it.slot }
         val names = packs.map { pack ->
-            if (pack.slot == 0) "GENERALUSER GS · 8 BAIXOS COM SAMPLES"
+            if (pack.slot == 0) "GENERALUSER GS · BAIXOS COM SAMPLES"
             else "${pack.name} · ${detectSoundFontBrand(pack.name)}"
         }.toTypedArray()
-
         AlertDialog.Builder(this)
             .setTitle("BIBLIOTECA DE BAIXOS")
             .setItems(names) { _, selected ->
-                packs.getOrNull(selected)?.let {
-                    showSoundFontProgramPicker(
-                        it,
-                        GmFamily("BAIXOS · 8 TIMBRES", 32..39)
-                    )
+                val pack = packs.getOrNull(selected) ?: return@setItems
+                loadSoundFontPresets(pack) { presets ->
+                    val bassPresets = presets.filter { preset ->
+                        preset.program in 32..39 ||
+                            preset.name.contains(Regex("bass|baixo|slap|fretless", RegexOption.IGNORE_CASE))
+                    }
+                    val visible = bassPresets.ifEmpty { presets }
+                    val heading = if (bassPresets.isEmpty()) {
+                        "${pack.name} · PRESETS DO PACK (SEM CATEGORIA DE BAIXO IDENTIFICADA)"
+                    } else {
+                        "${pack.name} · ${bassPresets.size} TIMBRES DE BAIXO"
+                    }
+                    showSoundFontPresetPicker(pack, visible, heading)
                 }
             }
-            .setNeutralButton("IMPORTAR PACK") { _, _ -> showSoundFontManager() }
+            .setNeutralButton("＋ IMPORTAR PACK") { _, _ -> showSoundFontManager() }
             .setNegativeButton("FECHAR", null)
             .show()
     }
@@ -2305,22 +2404,28 @@ class MainActivity : Activity() {
     private fun showSynthSoundLibrary() {
         val internalPack = SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath)
         val builtInChoices = listOf(
-            GmFamily("SYNTH LEADS · 8 TIMBRES", 80..87),
-            GmFamily("SYNTH PADS · 8 TIMBRES", 88..95),
-            GmFamily("SYNTH FX · 8 TIMBRES", 96..103),
-            GmFamily("TODOS OS SYNTHS · 24 TIMBRES", 80..103)
+            "SYNTH LEADS · LEADS E SOLOS" to (80..87),
+            "SYNTH PADS · CAMADAS E AMBIENTES" to (88..95),
+            "SYNTH FX · TEXTURAS E EFEITOS" to (96..103),
+            "TODOS OS SYNTHS · BANCO INTERNO" to (80..103)
         )
         val imported = soundFontPacks.sortedBy { it.slot }
-        val labels = builtInChoices.map { "${it.name} · GENERALUSER GS" } +
-            imported.map { "${it.name} · ${detectSoundFontBrand(it.name)}" } +
+        val labels = builtInChoices.map { it.first } +
+            imported.map { "${it.name} · ${detectSoundFontBrand(it.name)} · VER SONS" } +
             listOf("＋  GERENCIAR / IMPORTAR PACKS")
 
         AlertDialog.Builder(this)
-            .setTitle("SYNTH · SONS REAIS")
+            .setTitle("SYNTH · TIMBRES REAIS")
             .setItems(labels.toTypedArray()) { _, selected ->
                 when {
                     selected in builtInChoices.indices -> {
-                        showSoundFontProgramPicker(internalPack, builtInChoices[selected])
+                        val (heading, range) = builtInChoices[selected]
+                        loadSoundFontPresets(internalPack) { presets ->
+                            val actual = presets.filter {
+                                it.bank == 0 && it.program in range
+                            }
+                            showSoundFontPresetPicker(internalPack, actual, heading)
+                        }
                     }
                     selected < builtInChoices.size + imported.size -> {
                         imported.getOrNull(selected - builtInChoices.size)
@@ -2852,6 +2957,9 @@ class MainActivity : Activity() {
         activeToneSf = profilePerformancePreferences.getInt(
             profilePerformanceKey("tone_sf", live), fallbackTone.sf
         ).let { if (it in 0 until MAX_SOUND_FONT_SLOTS) it else fallbackTone.sf }
+        activeToneBank = profilePerformancePreferences.getInt(
+            profilePerformanceKey("tone_bank", live), 0
+        ).coerceIn(0, 16383)
         activeToneProgram = profilePerformancePreferences.getInt(
             profilePerformanceKey("tone_program", live), fallbackTone.prog
         ).let { if (it in 0..127) it else fallbackTone.prog }
@@ -2888,6 +2996,7 @@ class MainActivity : Activity() {
             .putInt(profilePerformanceKey("synth_preset"), selectedPreset)
             .putString(profilePerformanceKey("tone_name"), activeToneName)
             .putInt(profilePerformanceKey("tone_sf"), activeToneSf)
+            .putInt(profilePerformanceKey("tone_bank"), activeToneBank)
             .putInt(profilePerformanceKey("tone_program"), activeToneProgram)
             .putBoolean(profilePerformanceKey("tone_custom"), activeToneCustom)
             .putFloat(profilePerformanceKey("master_level"), masterLevel)
@@ -3827,10 +3936,11 @@ class MainActivity : Activity() {
             val fallback = Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)]
             activeToneName = fallback.name
             activeToneSf = fallback.sf
+            activeToneBank = 0
             activeToneProgram = fallback.prog
             activeToneCustom = false
         }
-        NativeSynth.program(activeToneSf, activeToneProgram)
+        NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
     }
 
     private fun persistSoundFontPacks() {
@@ -3906,9 +4016,8 @@ class MainActivity : Activity() {
                     selected == 1 -> showSoundFontFamilyPicker(
                         SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath)
                     )
-                    selected == 2 -> showSoundFontProgramPicker(
-                        SoundFontPack(1, "KAWAI STEREO GRAND", kawaiSoundFontPath),
-                        GmFamily("PIANO KAWAI", 0..0)
+                    selected == 2 -> showSoundFontFamilyPicker(
+                        SoundFontPack(1, "KAWAI STEREO GRAND", kawaiSoundFontPath)
                     )
                     selected == 3 -> showSoundFontBrandPacks("TODOS")
                     selected >= 4 -> showSoundFontBrandPacks(brandOrder[selected - 4])
@@ -4143,16 +4252,25 @@ class MainActivity : Activity() {
     }
 
     private fun applyImportedSoundFont(pack: SoundFontPack, program: Int) {
-        activeToneName = "${pack.name} · ${gmDisplayName(program)}"
+        val safeProgram = program.coerceIn(0, 127)
+        applyImportedSoundFont(
+            pack,
+            SoundFontPreset(0, safeProgram, gmDisplayName(safeProgram))
+        )
+    }
+
+    private fun applyImportedSoundFont(pack: SoundFontPack, preset: SoundFontPreset) {
+        activeToneName = "${pack.name} · ${preset.name}"
         activeToneSf = pack.slot
-        activeToneProgram = program.coerceIn(0, 127)
+        activeToneBank = preset.bank.coerceIn(0, 16383)
+        activeToneProgram = preset.program.coerceIn(0, 127)
         activeToneCustom = true
         selectedToneCategory = "TODOS"
-        if (ready) NativeSynth.program(activeToneSf, activeToneProgram)
+        if (ready) NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
         saveProfilePerformance()
         updateDrumLibraryHeader()
         renderGrid()
-        Toast.makeText(this, "Timbre ${gmInstrumentNames[program]} carregado.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Timbre ${preset.name} carregado.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showTonePresetManager() {
@@ -4598,9 +4716,10 @@ class MainActivity : Activity() {
         val preset = Presets.list[selectedPreset]
         activeToneName = preset.name
         activeToneSf = preset.sf
+        activeToneBank = 0
         activeToneProgram = preset.prog
         activeToneCustom = false
-        if (ready) NativeSynth.program(activeToneSf, activeToneProgram)
+        if (ready) NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
         saveProfilePerformance()
         toneNameLabel?.text = activeToneName
         updateDrumLibraryHeader()
