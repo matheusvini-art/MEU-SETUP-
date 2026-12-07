@@ -384,6 +384,17 @@ class MainActivity : Activity() {
     private var midiConnectionDetails = "Nenhum controlador MIDI conectado"
     private val midiLedQueue = java.util.ArrayDeque<ByteArray>()
     private var midiLedSending = false
+    private var smkRgbAnimationMode = 1
+    private var smkRgbAnimationSpeed = 3
+    private var smkRgbAnimationRunning = false
+    private var smkRgbAnimationStep = 0
+    private var smkRgbAnimationCycle = 0
+    private var smkRgbPreviousChasePad = -1
+    private val smkRgbAnimationTask = object : Runnable {
+        override fun run() {
+            tickSmkPhysicalRgbAnimation()
+        }
+    }
     private var openId = -1
     private var openingId = -1
     private var openName = "Teclado MIDI"
@@ -883,7 +894,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(8), dp(14), dp(10))
         }
         content.addView(label(
-            "Escolha um movimento e veja a prévia antes de aplicar. As animações são da interface; para o SMK-37, sincronize as cores-base em ILUMINAÇÃO DO SMK.",
+            "Esta galeria anima os pads na tela. Para escolher efeitos que acontecem nos LEDs físicos do SMK-37, abra ILUMINAÇÃO DO SMK na Central de Configurações.",
             10, muted, false
         ).apply { setPadding(dp(2), 0, dp(2), dp(9)) })
 
@@ -4937,7 +4948,7 @@ class MainActivity : Activity() {
         entry("◉", "Desempenho e latência", "Buffer de áudio e resposta das teclas") { showPerformanceSettings() }
         section("CONTROLADOR E ILUMINAÇÃO")
         entry("⌘", "Controles físicos SMK-37", "Knobs, faders, rodas e comandos MIDI") { showKnobMappingDialog() }
-        entry("✦", "Iluminação do SMK-37", "Cores dos pads e sincronização RGB") { showSmkPhysicalColorsDialog() }
+        entry("✦", "Iluminação e animações RGB", "Cores individuais e efeitos nos 16 pads físicos") { showSmkPhysicalColorsDialog() }
         section("BIBLIOTECA E SUPORTE")
         entry("▦", "Biblioteca de teclados", "SoundFonts e bancos de instrumentos") { showSoundFontManager() }
         entry("♫", "Meus timbres", "Presets personalizados por perfil") { showTonePresetManager() }
@@ -10207,7 +10218,7 @@ class MainActivity : Activity() {
                 if (!openingPrivateRgb &&
                     midiLedPreferences.getBoolean("rgb_protocol_confirmed", false) &&
                     supportsSmkPhysicalRgb()) {
-                    applySavedSmkPadColors()
+                    onSmkRgbConnectionReady()
                 }
                 val otherMidiDevices = midi?.devices.orEmpty()
                     .filter { it.id != deviceInfo.id }
@@ -10298,7 +10309,7 @@ class MainActivity : Activity() {
                 midiConnectionDetails =
                     "${openName} · porta RGB separada: ${midiLedPortLabel} · ${midiLedInputPortCount} entrada(s)"
                 if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
-                    applySavedSmkPadColors()
+                    onSmkRgbConnectionReady()
                 }
             } catch (_: Exception) {
                 try { newInput.close() } catch (_: Exception) { }
@@ -10308,8 +10319,8 @@ class MainActivity : Activity() {
         return true
     }
 
-    // RGB pads do SMK-37 Pro stock v15: writes SysEx reversos para os campos RGB do preset.
-    // O envio é opcional, confirmado pelo usuário e não grava as cores após desligar o teclado.
+    // RGB físico usa SysEx reverso. O caminho foi verificado no Pro stock v15;
+    // a compatibilidade com V016 é experimental e precisa ser confirmada no próprio teclado.
     private fun isSmk37DeviceConnected(): Boolean =
         openId >= 0 && isSmkName(openName)
 
@@ -10321,7 +10332,11 @@ class MainActivity : Activity() {
 
     private fun setSmkHardwarePadColor(index: Int, color: Int) {
         if (index !in 0 until 16) return
-        midiLedPreferences.edit().putInt("physical_pad_" + index + "_color", color).apply()
+        stopSmkPhysicalRgbAnimation()
+        midiLedPreferences.edit()
+            .putInt("smk_rgb_animation_auto_start", false)
+            .putInt("physical_pad_" + index + "_color", color)
+            .apply()
         customPadColors[index] = color
         padPreferences.edit().putInt("pad_" + index + "_color", color).apply()
         renderGrid()
@@ -10367,13 +10382,12 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("COMPATIBILIDADE RGB DO SMK-37")
             .setMessage(
-                "O envio RGB por SysEx foi verificado em um SMK-37 Pro com firmware original v15 via USB. " +
-                "Não é uma função oficial documentada e outros modelos ou versões de firmware podem não responder. " +
-                "As cores são temporárias e podem voltar ao padrão quando o teclado for desligado. " +
-                "Deseja tentar mesmo assim?"
+                "Você informou que seu SMK-37 Pro está no firmware V016. O envio RGB usa um protocolo SysEx reverso, não documentado oficialmente, que foi verificado no firmware original v15; ainda precisamos confirmar a resposta do V016 no próprio teclado. " +
+                "Os efeitos enviam poucas alterações por vez, com intervalos conservadores, e pausam enquanto há notas físicas pressionadas. " +
+                "As cores podem voltar ao padrão quando o teclado for desligado. Deseja testar?"
             )
             .setNegativeButton("CANCELAR", null)
-            .setPositiveButton("TESTAR RGB") { _, _ ->
+            .setPositiveButton("TESTAR NO V16") { _, _ ->
                 midiLedPreferences.edit().putBoolean("rgb_protocol_confirmed", true).apply()
                 onConfirmed()
             }
@@ -10423,8 +10437,16 @@ class MainActivity : Activity() {
             setOnClickListener { applyVirtualPadColorsToSmk() }
         }, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
 
+        panel.addView(tile("✦  ABRIR GALERIA DE ANIMAÇÕES RGB", 10).apply {
+            background = rounded(Color.parseColor("#203B55"), Color.parseColor("#46C8E8"), 1, 10)
+            minHeight = dp(44)
+            setOnClickListener { showSmkPhysicalAnimationGallery() }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            bottomMargin = dp(7)
+        })
+
         panel.addView(label(
-            "Limitação do hardware: as animações fluidas são exibidas no app. O SMK recebe cores estáticas por MIDI; atualizações contínuas dos 16 LEDs são lentas e podem atrasar as notas.",
+            "Os efeitos acontecem nos LEDs físicos. O envio é gradual e pausado durante notas pressionadas para priorizar a execução musical. A velocidade real depende da resposta do firmware V016.",
             9, Color.parseColor("#E8BD71"), false
         ).apply { setPadding(0, 0, 0, dp(9)) })
 
@@ -10485,6 +10507,299 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(panel) })
             .setPositiveButton("FECHAR", null)
             .show()
+    }
+
+    private data class SmkRgbAnimationOption(
+        val mode: Int,
+        val title: String,
+        val description: String
+    )
+
+    private val smkRgbAnimationOptions = listOf(
+        SmkRgbAnimationOption(0, "Desligado", "Mantém as cores-base salvas nos 16 pads."),
+        SmkRgbAnimationOption(1, "Onda arco-íris", "Uma faixa de cores percorre o teclado em sequência."),
+        SmkRgbAnimationOption(2, "Perseguição", "Um ponto luminoso percorre os pads e deixa um rastro curto."),
+        SmkRgbAnimationOption(3, "Respiração", "As cores-base variam gradualmente de intensidade.")
+    )
+
+    private fun showSmkPhysicalAnimationGallery() {
+        var selectedMode = midiLedPreferences.getInt("smk_rgb_animation_mode", 1).coerceIn(0, 3)
+        var selectedSpeed = midiLedPreferences.getInt("smk_rgb_animation_speed", 3).coerceIn(1, 5)
+        var autoStart = midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+        }
+        content.addView(label(
+            if (supportsSmkPhysicalRgb()) "SMK-37 conectado · efeitos disponíveis"
+            else "Configure o efeito agora; ele começará quando o SMK-37 for conectado e a porta RGB estiver disponível.",
+            10,
+            if (supportsSmkPhysicalRgb()) Color.parseColor("#50D69A") else Color.parseColor("#E6B85C"),
+            true
+        ).apply { setPadding(dp(2), 0, dp(2), dp(8)) })
+
+        content.addView(label(
+            "Escolha um efeito para os 16 LEDs físicos. A prévia abaixo representa o movimento; o teclado recebe as mudanças gradualmente.",
+            9, muted, false
+        ).apply { setPadding(dp(2), 0, dp(2), dp(9)) })
+
+        val optionViews = mutableListOf<Pair<Int, TextView>>()
+        val description = label("", 9, muted, false).apply {
+            setPadding(dp(4), dp(7), dp(4), dp(8))
+        }
+        fun refreshOptions() {
+            val option = smkRgbAnimationOptions.first { it.mode == selectedMode }
+            description.text = option.title.uppercase(Locale.ROOT) + " · " + option.description
+            optionViews.forEach { (mode, view) ->
+                val active = mode == selectedMode
+                view.background = if (active)
+                    rounded(Color.parseColor("#24465C"), Color.parseColor("#59CBEA"), 2, 11)
+                else rounded(Color.parseColor("#182637"), Color.parseColor("#30445B"), 1, 11)
+                view.setTextColor(if (active) Color.WHITE else Color.parseColor("#D8E3F0"))
+                view.text = (if (active) "✓  " else "") +
+                    smkRgbAnimationOptions.first { it.mode == mode }.title.uppercase(Locale.ROOT)
+            }
+        }
+
+        for (chunk in smkRgbAnimationOptions.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chunk.forEach { option ->
+                val button = tile(option.title.uppercase(Locale.ROOT), 9).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(46)
+                    setOnClickListener {
+                        selectedMode = option.mode
+                        refreshOptions()
+                    }
+                }
+                optionViews.add(option.mode to button)
+                row.addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
+            if (chunk.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, dp(48), 1f))
+            content.addView(row)
+        }
+        content.addView(description)
+        refreshOptions()
+
+        val speedHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val speedLabel = label("VELOCIDADE", 10, Color.WHITE, true)
+        val speedValue = label(selectedSpeed.toString() + "/5", 10, Color.parseColor("#69D5EF"), true)
+        speedHeader.addView(speedLabel, LinearLayout.LayoutParams(0, dp(24), 1f))
+        speedHeader.addView(speedValue)
+        content.addView(speedHeader, LinearLayout.LayoutParams(-1, dp(27)).apply {
+            topMargin = dp(4)
+        })
+        content.addView(SeekBar(this).apply {
+            max = 4
+            progress = selectedSpeed - 1
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    selectedSpeed = progress + 1
+                    speedValue.text = selectedSpeed.toString() + "/5"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }, LinearLayout.LayoutParams(-1, dp(46)))
+
+        val autoStartSwitch = Switch(this).apply {
+            text = "Iniciar automaticamente ao conectar o SMK-37"
+            setTextColor(Color.WHITE)
+            isChecked = autoStart
+            setOnCheckedChangeListener { _, checked -> autoStart = checked }
+        }
+        content.addView(autoStartSwitch, LinearLayout.LayoutParams(-1, dp(46)).apply {
+            topMargin = dp(5)
+        })
+        content.addView(label(
+            "Por segurança, o app envia a cor de um ou dois pads por vez. Se você começar a tocar, a fila RGB pausa e retoma quando as notas forem liberadas.",
+            9, Color.parseColor("#A7B7C8"), false
+        ).apply { setPadding(dp(2), dp(6), dp(2), 0) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(content, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("SMK-37 · ANIMAÇÕES RGB")
+            .setView(scroll)
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("APLICAR", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                smkRgbAnimationMode = selectedMode
+                smkRgbAnimationSpeed = selectedSpeed
+                midiLedPreferences.edit()
+                    .putInt("smk_rgb_animation_mode", selectedMode)
+                    .putInt("smk_rgb_animation_speed", selectedSpeed)
+                    .putBoolean("smk_rgb_animation_auto_start", autoStart)
+                    .apply()
+
+                if (selectedMode == 0) {
+                    stopSmkPhysicalRgbAnimation()
+                    if (supportsSmkPhysicalRgb()) applySavedSmkPadColors()
+                    Toast.makeText(this, "Animações RGB físicas desativadas.", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                if (!supportsSmkPhysicalRgb()) {
+                    stopSmkPhysicalRgbAnimation()
+                    Toast.makeText(
+                        this,
+                        "Efeito salvo. Ele começará quando o SMK-37 estiver conectado com a porta RGB disponível.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                confirmSmkRgbAndRun {
+                    startSmkPhysicalRgbAnimation(resetPads = true)
+                    Toast.makeText(
+                        this,
+                        "Animação física aplicada: " + smkRgbAnimationOptions.first { it.mode == selectedMode }.title,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun loadSmkPhysicalRgbAnimationSettings() {
+        smkRgbAnimationMode = midiLedPreferences.getInt("smk_rgb_animation_mode", 1).coerceIn(0, 3)
+        smkRgbAnimationSpeed = midiLedPreferences.getInt("smk_rgb_animation_speed", 3).coerceIn(1, 5)
+    }
+
+    private fun onSmkRgbConnectionReady() {
+        if (!supportsSmkPhysicalRgb()) return
+        loadSmkPhysicalRgbAnimationSettings()
+        val autoStart = midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true)
+        if (autoStart && smkRgbAnimationMode != 0) {
+            startSmkPhysicalRgbAnimation(resetPads = true)
+        } else {
+            stopSmkPhysicalRgbAnimation()
+            applySavedSmkPadColors()
+        }
+    }
+
+    private fun resumeSmkPhysicalRgbAnimationIfEnabled() {
+        if (!supportsSmkPhysicalRgb() ||
+            !midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) return
+        loadSmkPhysicalRgbAnimationSettings()
+        if (midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true) &&
+            smkRgbAnimationMode != 0 && !smkRgbAnimationRunning) {
+            startSmkPhysicalRgbAnimation(resetPads = false)
+        }
+    }
+
+    private fun startSmkPhysicalRgbAnimation(resetPads: Boolean) {
+        if (!supportsSmkPhysicalRgb()) return
+        loadSmkPhysicalRgbAnimationSettings()
+        if (smkRgbAnimationMode == 0) {
+            stopSmkPhysicalRgbAnimation()
+            return
+        }
+        smkRgbAnimationRunning = true
+        smkRgbAnimationStep = 0
+        smkRgbAnimationCycle = 0
+        smkRgbPreviousChasePad = -1
+        ui.removeCallbacks(smkRgbAnimationTask)
+        if (resetPads) applySavedSmkPadColors()
+        ui.postDelayed(smkRgbAnimationTask, 180L)
+    }
+
+    private fun stopSmkPhysicalRgbAnimation() {
+        smkRgbAnimationRunning = false
+        ui.removeCallbacks(smkRgbAnimationTask)
+    }
+
+    private fun hasPhysicalNotesHeldForRgb(): Boolean {
+        synchronized(this) {
+            for (channel in 0 until 16) {
+                if (physicalHeldNotes[channel].any { it }) return true
+                if (physicalPadActiveOutputNotes[channel].any { it != -1 }) return true
+            }
+        }
+        return false
+    }
+
+    private fun queueSmkPadColor(pad: Int, color: Int) {
+        if (pad !in 0..15) return
+        val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+        for (component in 0..2) {
+            midiLedQueue.addLast(encodeSmkRgbMessage(pad, component, rgb[component]))
+        }
+    }
+
+    private fun smkRgbAnimationIntervalMs(): Long = when (smkRgbAnimationSpeed) {
+        1 -> 420L
+        2 -> 260L
+        3 -> 130L
+        4 -> 50L
+        else -> 0L
+    }
+
+    private fun smkRgbColor(hue: Float, saturation: Float = 0.92f, value: Float = 1f): Int =
+        Color.HSVToColor(floatArrayOf(((hue % 360f) + 360f) % 360f, saturation, value))
+
+    private fun scaleSmkRgbColor(color: Int, scale: Float): Int = Color.rgb(
+        (Color.red(color) * scale).toInt().coerceIn(0, 255),
+        (Color.green(color) * scale).toInt().coerceIn(0, 255),
+        (Color.blue(color) * scale).toInt().coerceIn(0, 255)
+    )
+
+    private fun tickSmkPhysicalRgbAnimation() {
+        if (!smkRgbAnimationRunning) return
+        if (activityDestroyed || !activityVisible || !supportsSmkPhysicalRgb()) {
+            stopSmkPhysicalRgbAnimation()
+            return
+        }
+        if (smkRgbAnimationMode == 0) {
+            stopSmkPhysicalRgbAnimation()
+            return
+        }
+        if (hasPhysicalNotesHeldForRgb() || midiLedSending || !midiLedQueue.isEmpty()) {
+            ui.postDelayed(smkRgbAnimationTask, 140L)
+            return
+        }
+
+        val index = smkRgbAnimationStep.coerceIn(0, 15)
+        val updates = ArrayList<Pair<Int, Int>>()
+        when (smkRgbAnimationMode) {
+            1 -> {
+                val hue = index * (360f / 16f) + smkRgbAnimationCycle * 45f
+                updates.add(index to smkRgbColor(hue))
+            }
+            2 -> {
+                if (smkRgbPreviousChasePad >= 0) {
+                    updates.add(smkRgbPreviousChasePad to smkHardwarePadColor(smkRgbPreviousChasePad))
+                }
+                val hue = 188f + smkRgbAnimationCycle * 28f
+                updates.add(index to smkRgbColor(hue, 0.98f, 1f))
+                smkRgbPreviousChasePad = index
+            }
+            3 -> {
+                val wave = ((kotlin.math.sin(smkRgbAnimationCycle * 0.72).toFloat() + 1f) * 0.5f)
+                val brightness = 0.24f + wave * 0.76f
+                updates.add(index to scaleSmkRgbColor(smkHardwarePadColor(index), brightness))
+            }
+        }
+        updates.forEach { (pad, color) -> queueSmkPadColor(pad, color) }
+        smkRgbAnimationStep += 1
+        if (smkRgbAnimationStep >= 16) {
+            smkRgbAnimationStep = 0
+            smkRgbAnimationCycle += 1
+        }
+        drainSmkRgbQueue()
     }
 
     private fun showSmkHardwarePadColorPicker(index: Int) {
@@ -10590,10 +10905,7 @@ class MainActivity : Activity() {
 
     private fun enqueueSmkPadColor(pad: Int, color: Int) {
         if (!supportsSmkPhysicalRgb()) return
-        val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
-        for (component in 0..2) {
-            midiLedQueue.addLast(encodeSmkRgbMessage(pad, component, rgb[component]))
-        }
+        queueSmkPadColor(pad, color)
         drainSmkRgbQueue()
     }
 
@@ -10657,11 +10969,24 @@ class MainActivity : Activity() {
 
     private fun drainSmkRgbQueue() {
         if (midiLedSending) return
-        val message = if (midiLedQueue.isEmpty()) null else midiLedQueue.removeFirst()
-        if (message == null) return
+        if (midiLedQueue.isEmpty()) {
+            if (smkRgbAnimationRunning) {
+                ui.removeCallbacks(smkRgbAnimationTask)
+                ui.postDelayed(smkRgbAnimationTask, smkRgbAnimationIntervalMs())
+            }
+            return
+        }
+        // A iluminação tem prioridade baixa: enquanto uma tecla ou pad físico estiver
+        // pressionado, a fila RGB aguarda para não disputar o canal MIDI da performance.
+        if (hasPhysicalNotesHeldForRgb()) {
+            ui.postDelayed({ drainSmkRgbQueue() }, 140L)
+            return
+        }
+        val message = midiLedQueue.removeFirst()
         val port = midiLedInputPort
         if (port == null) {
             midiLedQueue.clear()
+            stopSmkPhysicalRgbAnimation()
             return
         }
         midiLedSending = true
@@ -10670,10 +10995,11 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             midiLedQueue.clear()
             midiLedSending = false
+            stopSmkPhysicalRgbAnimation()
             Toast.makeText(this, "Não foi possível enviar RGB ao SMK-37.", Toast.LENGTH_LONG).show()
             return
         }
-        // A implementação stock Pro v15 perde escritas quando enviadas em rajada.
+        // Mantém o intervalo conservador entre componentes R, G e B.
         ui.postDelayed({
             midiLedSending = false
             drainSmkRgbQueue()
@@ -10690,6 +11016,7 @@ class MainActivity : Activity() {
             midiLedInputPort?.close()
             openDev?.close()
         } catch (_: Exception) { }
+        stopSmkPhysicalRgbAnimation()
         midiLedQueue.clear()
         midiLedSending = false
         midiLedInputPort = null
@@ -10711,6 +11038,7 @@ class MainActivity : Activity() {
         if (activityDestroyed) return
         activityVisible = true
         updatePadAnimationLoop()
+        resumeSmkPhysicalRgbAnimationIfEnabled()
         // Ao voltar do alternador de apps, solicita novamente foco de áudio e consulta
         // o backend; nativeInfo também aciona a recuperação caso o stream tenha parado.
         requestMusicAudioFocus()
@@ -10757,6 +11085,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         activityVisible = false
         stopPadAnimationLoop()
+        stopSmkPhysicalRgbAnimation()
         clearPerformanceState()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
@@ -10769,6 +11098,7 @@ class MainActivity : Activity() {
         activityDestroyed = true
         activityVisible = false
         stopPadAnimationLoop()
+        stopSmkPhysicalRgbAnimation()
         clearPerformanceState()
         synchronized(performanceClockLock) {
             performanceClockHandler?.removeCallbacksAndMessages(null)
