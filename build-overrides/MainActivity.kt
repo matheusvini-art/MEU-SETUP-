@@ -1384,6 +1384,7 @@ class MainActivity : Activity() {
         val full = selectedOutputLabel()
         outputButton.contentDescription = full
         outputButton.text = when {
+            full.contains("Automático", true) -> "AUTO"
             full.contains("SMK", true) -> "P2"
             full.contains("Bluetooth", true) -> "BT"
             full.contains("Alto-falante", true) -> "SPK"
@@ -3757,9 +3758,15 @@ class MainActivity : Activity() {
         stageScreen?.visibility = if (mainScreen == 5) View.VISIBLE else View.GONE
         mainScreenTabs.forEach { (screenIndex, tab) ->
             val selected = screenIndex == mainScreen
-            tab.background = if (selected) rounded(Color.parseColor("#FFB020"), Color.parseColor("#FFB020"), 1, 9)
-                else rounded(Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
-            tab.setTextColor(if (selected) Color.parseColor("#17130A") else Color.parseColor("#E8EBF0"))
+            tab.background = if (selected) gradientSurface(
+                Color.parseColor("#6DDBF2"), Color.parseColor("#2B9BBE"),
+                Color.parseColor("#9CEBFA"), 1, 11
+            ) else rounded(
+                Color.parseColor("#19283A"), Color.parseColor("#31465D"), 1, 11
+            )
+            tab.setTextColor(if (selected) Color.parseColor("#071521")
+                else Color.parseColor("#D5E2EF"))
+            tab.elevation = if (selected) dp(2).toFloat() else 0f
         }
         if (updateMode) {
             when (mainScreen) {
