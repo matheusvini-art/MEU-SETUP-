@@ -745,7 +745,9 @@ class MainActivity : Activity() {
                         .setEncoding(encoding)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(minimum * 2, 8192))
+                // Evita o buffer excessivo de 8 KB que aumentava a latência no fallback.
+                // Parte do mínimo reportado pelo Android, com piso de 512 frames estéreo.
+                .setBufferSizeInBytes(maxOf(minimum, 2048))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         } catch (_: Exception) {
