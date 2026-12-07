@@ -23,6 +23,17 @@ class SynthPianoKeyboard(
 ) : View(context) {
 
     private val density = resources.displayMetrics.density
+    @Volatile private var touchEnabled = true
+
+    fun setTouchEnabled(enabled: Boolean) {
+        if (touchEnabled == enabled) return
+        if (!enabled) releaseAll()
+        touchEnabled = enabled
+        isClickable = enabled
+        isFocusable = enabled
+        invalidate()
+    }
+
     private val whiteOffsets = intArrayOf(0, 2, 4, 5, 7, 9, 11)
     private val blackKeyPattern = arrayOf(
         intArrayOf(1, 0), intArrayOf(3, 1),
@@ -163,6 +174,7 @@ class SynthPianoKeyboard(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!touchEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
