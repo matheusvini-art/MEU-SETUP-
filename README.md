@@ -12,12 +12,12 @@ Aplicativo Android de instrumentos MIDI para usar o M-VAVE SMK-37 Pro como contr
 - Reverb, Chorus, Delay estéreo e volume Master.
 - Seleção automática ou manual de dispositivos de áudio Android.
 - Teclado virtual de teste e 16 pads virtuais.
-- Catálogo de 128 programas General MIDI.
+- Catálogo de 127 timbres musicais General MIDI.
 - Diagnóstico básico do sintetizador, MIDI e rota de áudio.
 
 ## Timbres e licença
 
-O workflow baixa uma versão fixada do GeneralUser GS, de S. Christian Collins, e a inclui no APK junto com o arquivo de licença do autor. O banco upstream informa 261 presets e 13 kits de bateria; a interface atual lista os 128 programas General MIDI e usa o canal MIDI 10 para os pads. A seleção dos bancos extras de bateria ainda não está exposta na interface.
+O workflow baixa uma versão fixada do GeneralUser GS, de S. Christian Collins, e a inclui no APK junto com o arquivo de licença do autor. O banco upstream informa 261 presets e 13 kits de bateria; a interface atual lista 127 timbres musicais General MIDI e usa o canal MIDI 10 para os pads. A seleção dos bancos extras de bateria ainda não está exposta na interface.
 
 O app copia o SoundFont integrado para o armazenamento privado e o carrega automaticamente na primeira abertura. Também é possível importar outros arquivos SF2 que você tenha autorização para usar. Créditos e licença do SoundFont ficam incluídos em `app/src/main/assets/GeneralUser-GS-LICENSE.txt`.
 

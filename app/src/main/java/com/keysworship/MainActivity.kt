@@ -333,7 +333,7 @@ class MainActivity : ComponentActivity() {
                     else audioEngine.noteOn(data1, data2, channel)
             0xA0 -> audioEngine.nativeKeyPressure(channel, data1, data2)
             0xB0 -> audioEngine.nativeControlChange(channel, data1, data2)
-            0xC0 -> audioEngine.nativeSelectProgram(channel, 0, data1)
+            0xC0 -> if (data1 in 0..126) audioEngine.nativeSelectProgram(channel, 0, data1)
             0xD0 -> audioEngine.nativeChannelPressure(channel, data1)
             0xE0 -> audioEngine.nativePitchBend(channel, data1 or (data2 shl 7))
         }
@@ -716,7 +716,7 @@ private fun InstrumentsScreen(
 ) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            PageTitle("BIBLIOTECA DE TIMBRES", "128 programas General MIDI · seleção pelo SoundFont ativo")
+            PageTitle("BIBLIOTECA DE TIMBRES", "127 timbres musicais General MIDI · seleção pelo SoundFont ativo")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onImportSoundFont) { Text("Importar outro SF2") }
                 Text(soundFontName ?: "Nenhum SF2 carregado", color = Color(0xFFFFC266), fontSize = 11.sp,

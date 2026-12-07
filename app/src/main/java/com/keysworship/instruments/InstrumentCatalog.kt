@@ -57,7 +57,7 @@ object InstrumentCatalog {
         else -> "Percussão e outros"
     }
 
-    val all: List<InstrumentPreset> = names.mapIndexed { index, name ->
+    val all: List<InstrumentPreset> = names.dropLast(1).mapIndexed { index, name ->
         InstrumentPreset(index, name, family(index))
     }
 }
