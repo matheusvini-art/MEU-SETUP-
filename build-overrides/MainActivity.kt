@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     private var mixerScreen: View? = null
     private var keyboardScreen: View? = null
     private var performanceScreen: View? = null
+    private var libraryScreen: View? = null
     private var masterFader: VerticalFader? = null
     private var masterValueLabel: TextView? = null
     private var masterMuteButton: TextView? = null
@@ -1704,10 +1705,11 @@ class MainActivity : Activity() {
         val tabPads = tab("PADS", 0)
         val tabMixer = tab("MIXER", 1)
         val tabKeyboard = tab("TECLADO", 2)
-        val tabPerformance = tab("PERFORMANCE", 3)
+        val tabPerformance = tab("PERF.", 3)
+        val tabLibrary = tab("BIBLIOTECA", 4)
         mainScreenTabs.clear()
-        mainScreenTabs.addAll(listOf(tabPads, tabMixer, tabKeyboard, tabPerformance))
-        listOf(tabPads, tabMixer, tabKeyboard, tabPerformance).forEach { header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+        mainScreenTabs.addAll(listOf(tabPads, tabMixer, tabKeyboard, tabPerformance, tabLibrary))
+        listOf(tabPads, tabMixer, tabKeyboard, tabPerformance, tabLibrary).forEach { header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
             setMargins(dp(3), 0, dp(3), 0)
         }) }
 
@@ -1786,10 +1788,12 @@ class MainActivity : Activity() {
         mixerScreen = buildMixerScreen(ink, secondary, amber, panel, raised, edge)
         keyboardScreen = buildKeyboardScreen(ink, secondary, amber, panel, raised, edge)
         performanceScreen = buildPerformanceScreen(ink, secondary, amber, panel, raised, edge)
+        libraryScreen = buildLibraryScreen(ink, secondary, amber, panel, raised, edge)
         host.addView(padsScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(mixerScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(keyboardScreen, FrameLayout.LayoutParams(-1, -1))
         host.addView(performanceScreen, FrameLayout.LayoutParams(-1, -1))
+        host.addView(libraryScreen, FrameLayout.LayoutParams(-1, -1))
         root.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
 
         keyboardModeButton = TextView(this)
@@ -2364,6 +2368,75 @@ class MainActivity : Activity() {
         return page
     }
 
+    private fun buildLibraryScreen(
+        ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
+    ): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        page.addView(label("BIBLIOTECA", 17, ink, true))
+        page.addView(label("Organize seus instrumentos, bancos e kits em um só lugar.", 10, secondary, false),
+            LinearLayout.LayoutParams(-1, dp(28)).apply { topMargin = dp(3) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        scroll.addView(content, android.view.ViewGroup.LayoutParams(-1, -2))
+
+        fun libraryEntry(title: String, subtitle: String, actionTitle: String, action: () -> Unit) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(panel, edge, 1, 12)
+                setPadding(dp(13), dp(10), dp(10), dp(10))
+            }
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(label(title, 13, ink, true))
+            texts.addView(label(subtitle, 9, secondary, false).apply {
+                maxLines = 2
+                setPadding(0, dp(4), 0, 0)
+            })
+            card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(tile(actionTitle, 9).apply {
+                background = rounded(Color.parseColor("#26384D"), Color.parseColor("#3B5876"), 1, 9)
+                minWidth = dp(108)
+                minHeight = dp(44)
+                setOnClickListener { action() }
+            })
+            content.addView(card, LinearLayout.LayoutParams(-1, dp(80)).apply { bottomMargin = dp(8) })
+        }
+
+        libraryEntry(
+            "MEUS TIMBRES",
+            "Salve, carregue, renomeie e organize seus timbres personalizados por perfil.",
+            "ABRIR"
+        ) { showTonePresetManager() }
+        libraryEntry(
+            "SOUNDFONTS",
+            "Importe e gerencie bancos SF2/SF3 e escolha os instrumentos disponíveis.",
+            "GERENCIAR"
+        ) { showSoundFontManager() }
+        libraryEntry(
+            "BANCOS DE PADS",
+            "Organize kits, samples e coleções da seção de pads e bateria.",
+            "GERENCIAR"
+        ) { showDrumPadPackManager() }
+        libraryEntry(
+            "DIAGNÓSTICO",
+            "Confira a rota de áudio, conexão MIDI, memória e estado dos controles de performance.",
+            "VER STATUS"
+        ) { showDiagnosticsDialog() }
+
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        return page
+    }
+
     private fun buildKeyboardScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
@@ -2501,11 +2574,12 @@ class MainActivity : Activity() {
     }
 
     private fun setMainScreen(index: Int, updateMode: Boolean = true) {
-        mainScreen = index.coerceIn(0, 3)
+        mainScreen = index.coerceIn(0, 4)
         padsScreen?.visibility = if (mainScreen == 0) View.VISIBLE else View.GONE
         mixerScreen?.visibility = if (mainScreen == 1) View.VISIBLE else View.GONE
         keyboardScreen?.visibility = if (mainScreen == 2) View.VISIBLE else View.GONE
         performanceScreen?.visibility = if (mainScreen == 3) View.VISIBLE else View.GONE
+        libraryScreen?.visibility = if (mainScreen == 4) View.VISIBLE else View.GONE
         mainScreenTabs.forEachIndexed { i, tab ->
             val selected = i == mainScreen
             tab.background = if (selected) rounded(Color.parseColor("#FFB020"), Color.parseColor("#FFB020"), 1, 9)
