@@ -2817,18 +2817,18 @@ class MainActivity : Activity() {
                 })
             }, LinearLayout.LayoutParams(-1, dp(48)))
         }
-        quickSlider("MASTER · FADER 1", (masterLevel / 1.5f * 100f).toInt(), 100) {
+        quickSlider("MASTER · AJUSTE NA TELA", (masterLevel / 1.5f * 100f).toInt(), 100) {
             setMasterLevel(it / 100f * 1.5f)
         }
-        quickSlider("AMBIENTE · FADER 2", (padVolume * 100f).toInt()) {
+        quickSlider("AMBIENTE · AJUSTE NA TELA", (padVolume * 100f).toInt()) {
             setPadVolume(it / 100f)
             setPadEnabled(it > 0)
         }
-        quickSlider("REVERB · FADER 3", (reverbLevel * 100f).toInt()) {
+        quickSlider("REVERB · AJUSTE NA TELA", (reverbLevel * 100f).toInt()) {
             setReverbLevel(it / 100f)
             setReverbEnabled(it > 0)
         }
-        quickSlider("DELAY · FADER 4", (delayLevel * 100f).toInt()) {
+        quickSlider("DELAY · AJUSTE NA TELA", (delayLevel * 100f).toInt()) {
             setDelayLevel(it / 100f)
             setDelayEnabled(it > 0)
         }
