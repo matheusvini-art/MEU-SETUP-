@@ -350,6 +350,7 @@ class MainActivity : Activity() {
         fun toArray(): FloatArray = values.copyOf(size)
     }
     private val customPadSamples = mutableMapOf<Int, CustomPad>()
+    private val customPadVolumes = FloatArray(16) { 1.0f }
     private val customPadLabels = mutableMapOf<Int, String>()
     private val customPadNotes = mutableMapOf<Int, Int>()
     private val customPadColors = mutableMapOf<Int, Int>()
@@ -3021,6 +3022,10 @@ class MainActivity : Activity() {
         customPadLabels.clear()
         customPadNotes.clear()
         customPadColors.clear()
+        for (index in 0 until 16) {
+            customPadVolumes[index] = 1.0f
+            if (ready) NativeSynth.setCustomPadVolume(index, 1.0f)
+        }
     }
 
     private fun loadProfileEffects(live: Boolean) {
@@ -4678,9 +4683,26 @@ class MainActivity : Activity() {
             NativeSynth.playCustomPad(index)
         } else {
             val note = drumPadNote(index)
-            NativeSynth.noteOn(9, note, shapePadVelocity(120))
-            ui.postDelayed({ if (ready) NativeSynth.noteOff(9, note) }, 220)
+            val velocity = shapePadVelocityForIndex(index, 120)
+            if (velocity > 0) {
+                NativeSynth.noteOn(9, note, velocity)
+                ui.postDelayed({ if (ready) NativeSynth.noteOff(9, note) }, 220)
+            }
         }
+    }
+
+    private fun shapePadVelocityForIndex(index: Int, input: Int): Int {
+        if (index !in 0..15) return shapePadVelocity(input)
+        val level = customPadVolumes[index].coerceIn(0f, 1f)
+        if (level <= 0f) return 0
+        return (shapePadVelocity(input) * level).toInt().coerceIn(1, 127)
+    }
+
+    private fun setPadVolumeForIndex(index: Int, volume: Float) {
+        if (index !in 0..15) return
+        customPadVolumes[index] = volume.coerceIn(0f, 1f)
+        padPreferences.edit().putFloat("pad_${index}_volume", customPadVolumes[index]).apply()
+        if (ready) NativeSynth.setCustomPadVolume(index, customPadVolumes[index])
     }
 
     private fun drumPadNote(index: Int): Int =
@@ -4701,6 +4723,7 @@ class MainActivity : Activity() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions.add("APRENDER PAD FÍSICO DO SMK-37" to { startPhysicalPadLearn(index) })
         actions.add("ESCOLHER FUNÇÃO / SOM DO KIT" to { choosePadKitSound(index) })
+        actions.add("VOLUME INDIVIDUAL DO PAD" to { showPadVolumeDialog(index) })
         actions.add("IMPORTAR ÁUDIO DO APARELHO" to { requestPadAudio(index) })
         actions.add("RENOMEAR PAD" to { renameDrumPad(index) })
         actions.add("PERSONALIZAR COR DO PAD" to { showPadColorPicker(index) })
@@ -4713,6 +4736,46 @@ class MainActivity : Activity() {
                 actions.getOrNull(selected)?.second?.invoke()
             }
             .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun showPadVolumeDialog(index: Int) {
+        val initial = (customPadVolumes[index] * 100f).toInt().coerceIn(0, 100)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(8))
+        }
+        val value = label(initial.toString() + "%", 22, Color.parseColor("#FFB020"), true).apply {
+            gravity = Gravity.CENTER
+        }
+        content.addView(value, LinearLayout.LayoutParams(-1, dp(38)))
+        content.addView(label(
+            "Este nível controla somente o PAD " + (index + 1) + " neste pack.",
+            10, muted, false
+        ).apply { setPadding(0, dp(3), 0, dp(5)) })
+        val seek = SeekBar(this).apply {
+            max = 100
+            progress = initial
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#FFB020"))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    value.text = progress.toString() + "%"
+                    if (fromUser) setPadVolumeForIndex(index, progress / 100f)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        content.addView(seek, LinearLayout.LayoutParams(-1, dp(48)))
+        AlertDialog.Builder(this)
+            .setTitle("VOLUME DO PAD " + (index + 1))
+            .setView(content)
+            .setNeutralButton("VOLTAR A 100%") { _, _ ->
+                setPadVolumeForIndex(index, 1f)
+                renderGrid()
+            }
+            .setPositiveButton("CONCLUÍDO", null)
             .show()
     }
 
@@ -4966,6 +5029,8 @@ class MainActivity : Activity() {
         val targetPreferences = padPreferences
         val saved = mutableListOf<Triple<Int, String, String>>()
         for (index in 0 until 16) {
+            customPadVolumes[index] = targetPreferences.getFloat("pad_${index}_volume", 1.0f).coerceIn(0f, 1f)
+            if (ready) NativeSynth.setCustomPadVolume(index, customPadVolumes[index])
             val savedColor = targetPreferences.getInt("pad_${index}_color", 0)
             if (savedColor != 0) customPadColors[index] = savedColor
             val savedNote = targetPreferences.getInt("pad_${index}_note", -1)
