@@ -1143,15 +1143,11 @@ static bool openStreamForDevice(int32_t deviceId) {
 
         for (aaudio_format_t format : formats) {
             AAudioStreamBuilder_setFormat(builder, format);
-            for (int modeIndex = 0; modeIndex < 2; ++modeIndex) {
-                const aaudio_sharing_mode_t mode = modeIndex == 0
-                    ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED;
-                AAudioStreamBuilder_setSharingMode(builder, mode);
-                result = AAudioStreamBuilder_openStream(builder, &g_stream);
-                if (result == AAUDIO_OK && g_stream) break;
-                g_stream = nullptr;
-            }
-            if (g_stream) break;
+            // Use the Android shared mixer so other media apps can play normally.
+            AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+            result = AAudioStreamBuilder_openStream(builder, &g_stream);
+            if (result == AAUDIO_OK && g_stream) break;
+            g_stream = nullptr;
         }
         AAudioStreamBuilder_delete(builder);
         builder = nullptr;

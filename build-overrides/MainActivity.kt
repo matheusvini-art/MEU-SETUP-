@@ -389,6 +389,7 @@ class MainActivity : Activity() {
     private var smkRgbAnimationRunning = false
     private var smkRgbAnimationStep = 0
     private var smkRgbAnimationCycle = 0
+    private var smkRgbAnimationStartedAt = 0L
     private var smkRgbPreviousChasePad = -1
     private val smkRgbAnimationTask = object : Runnable {
         override fun run() {
@@ -1146,20 +1147,16 @@ class MainActivity : Activity() {
                     } else {
                         val smkOutputId = preferredKeyboardOutputId()
                         lastDetectedSmkAudioOutputId = smkOutputId ?: -1
-                        if (!useAudioTrackBackend && smkOutputId != null) {
-                            requestAutomaticAudioRoute(
-                                smkOutputId,
-                                "SMK-37 detectado · direcionando áudio para a saída P2"
-                            )
-                        } else {
-                            status(
-                                if (useAudioTrackBackend)
-                                    "Áudio preparado · mixer Android · rota automática"
-                                else
-                                    "Áudio preparado · AAudio · rota automática",
-                                true
-                            )
+                        val routeDescription = when {
+                            smkOutputId != null ->
+                                "Áudio preparado · SMK detectado · rota automática Android"
+                            useAudioTrackBackend ->
+                                "Áudio preparado · mixer Android · rota automática"
+                            else ->
+                                "Áudio preparado · AAudio compartilhado · rota automática"
                         }
+                        // O Android decide a rota automática; não prendemos o stream ao ID USB.
+                        status(routeDescription, true)
                     }
                     // As animações são visuais e não podem depender do backend de áudio.
                     updatePadAnimationLoop()
@@ -1200,16 +1197,37 @@ class MainActivity : Activity() {
     }
 
     private fun stopAudioSession() {
+        try {
+            if (ready) {
+                NativeSynth.gain(0f)
+                NativeSynth.panic()
+            }
+        } catch (_: Exception) { }
+        releaseMusicAudioFocus()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
         closeMidi()
         stopTabletAudioTrack()
-        if (ready) NativeSynth.panic()
-        NativeSynth.stop()
+        try { NativeSynth.stop() } catch (_: Exception) { }
         ready = false
         stopService(Intent(this, AudioEngineService::class.java))
-        status("Sessão de áudio encerrada", false)
-        finish()
+        Toast.makeText(
+            this,
+            "Áudio liberado. Você já pode usar o som do Android.",
+            Toast.LENGTH_LONG
+        ).show()
+        finishAffinity()
+    }
+
+    private fun releaseMusicAudioFocus() {
+        val manager = audioManager
+        val request = audioFocusRequest
+        if (manager != null && request != null) {
+            try { manager.abandonAudioFocusRequest(request) } catch (_: Exception) { }
+        }
+        audioFocusRequest = null
+        audioFocusHeld = false
+        audioFocusScale = 1.0f
     }
 
     private fun requestMusicAudioFocus() {
@@ -1358,8 +1376,8 @@ class MainActivity : Activity() {
             val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
             // USB-C expõe MIDI e USB Audio em endpoints independentes. O áudio
             // sintetizado pelo app segue para o USB Audio do SMK e daí ao AUDIO P2.
-            val automaticTarget = if (!outputManuallySelected) preferredKeyboardOutputId() ?: -1 else -1
-            val targetDeviceId = when { selectedOutputDeviceId > 0 -> selectedOutputDeviceId; automaticTarget > 0 -> automaticTarget; else -> -1 }
+            val targetDeviceId =
+                if (outputManuallySelected && selectedOutputDeviceId > 0) selectedOutputDeviceId else -1
             requestedRouteDeviceId = targetDeviceId
             val preferred = if (targetDeviceId > 0) manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == targetDeviceId } else null
             if (targetDeviceId > 0 && preferred == null) {
@@ -1744,10 +1762,8 @@ class MainActivity : Activity() {
     }
 
     private fun onAudioDevicesChanged() {
-        val previousSmkId = lastDetectedSmkAudioOutputId
         outputChoices = queryOutputChoices()
         val currentSmkId = preferredKeyboardOutputId() ?: -1
-        val smkEndpointChanged = currentSmkId != previousSmkId
         lastDetectedSmkAudioOutputId = currentSmkId
 
         var manualRouteWasLost = false
@@ -1763,23 +1779,35 @@ class MainActivity : Activity() {
 
         if (!outputManuallySelected) {
             selectedOutputDeviceId = -1
-            val tabletRouteMismatch = useAudioTrackBackend && currentSmkId > 0 && tabletAudioTrack?.let { actualTabletRouteId(it) != currentSmkId } != false
-            if (ready && (smkEndpointChanged || manualRouteWasLost || tabletRouteMismatch)) {
-                val targetId = currentSmkId
-                val reason = if (targetId > 0)
-                    "SMK-37 conectado · renegociando saída USB/P2"
-                else
-                    "SMK-37 removido · alto-falante/saída padrão restaurada"
+            if (ready && manualRouteWasLost) {
                 if (useAudioTrackBackend) {
                     scheduleTabletAudioRouteRefresh()
                 } else {
-                    requestAutomaticAudioRoute(targetId, reason)
+                    requestAutomaticAudioRoute(
+                        -1,
+                        "Saída selecionada removida · rota automática Android restaurada"
+                    )
                 }
-            } else if (ready && useAudioTrackBackend &&
-                (tabletAudioTrack == null || !tabletTrackRunning)) {
-                // Um erro de escrita pode parar o AudioTrack sem um evento USB
-                // correspondente. Não deixamos o motor ficar mudo indefinidamente.
-                scheduleTabletAudioRouteRefresh()
+            } else if (ready && useAudioTrackBackend) {
+                val track = tabletAudioTrack
+                val routeId = track?.let { actualTabletRouteId(it) } ?: -1
+                val routeDisappeared = routeId > 0 &&
+                    outputChoices.none { it.deviceId == routeId }
+                // Não recriamos o stream apenas porque um USB foi conectado.
+                // Em AUTO, o mixer do Android acompanha a mudança de rota.
+                if (track == null || !tabletTrackRunning || routeDisappeared) {
+                    scheduleTabletAudioRouteRefresh()
+                }
+            } else if (ready && !useAudioTrackBackend) {
+                val activeId = try { NativeSynth.activeOutputDeviceId() } catch (_: Exception) { 0 }
+                val activeRouteDisappeared = activeId > 0 &&
+                    outputChoices.none { it.deviceId == activeId }
+                if (activeRouteDisappeared) {
+                    requestAutomaticAudioRoute(
+                        -1,
+                        "Saída USB removida · rota padrão do Android restaurada"
+                    )
+                }
             }
         }
 
@@ -4954,12 +4982,24 @@ class MainActivity : Activity() {
         entry("♫", "Meus timbres", "Presets personalizados por perfil") { showTonePresetManager() }
         entry("◎", "Diagnóstico", "Estado do áudio, USB e MIDI", Color.parseColor("#70DDA8")) { showDiagnosticsDialog() }
         entry("?", "Ajuda rápida", "Como conectar, tocar e configurar") { showHelpDialog(false) }
-        body.addView(tile("ENCERRAR SESSÃO DE ÁUDIO", 9).apply {
+        body.addView(tile("LIBERAR ÁUDIO DO ANDROID", 9).apply {
             background = rounded(Color.parseColor("#462B35"), Color.parseColor("#A85C69"), 1, 10)
             setTextColor(Color.parseColor("#FFDCE2"))
-            minHeight = dp(42)
-            setOnClickListener { dialog.dismiss(); stopAudioSession() }
-        }, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(5) })
+            minHeight = dp(44)
+            setOnClickListener {
+                dialog.dismiss()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("LIBERAR ÁUDIO DO ANDROID?")
+                    .setMessage(
+                        "O Keys Worship vai parar o motor, fechar as conexões USB/MIDI, " +
+                        "liberar o foco de áudio e encerrar o aplicativo. " +
+                        "Depois, abra o Keys Worship novamente para continuar tocando."
+                    )
+                    .setNegativeButton("CANCELAR", null)
+                    .setPositiveButton("LIBERAR ÁUDIO") { _, _ -> stopAudioSession() }
+                    .show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(5) })
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -10520,13 +10560,15 @@ class MainActivity : Activity() {
 
     private val smkRgbAnimationOptions = listOf(
         SmkRgbAnimationOption(0, "Desligado", "Mantém as cores-base salvas nos 16 pads."),
-        SmkRgbAnimationOption(1, "Onda arco-íris", "Uma faixa de cores percorre o teclado em sequência."),
-        SmkRgbAnimationOption(2, "Perseguição", "Um ponto luminoso percorre os pads e deixa um rastro curto."),
-        SmkRgbAnimationOption(3, "Respiração", "As cores-base variam gradualmente de intensidade.")
+        SmkRgbAnimationOption(1, "Arco-íris contínuo", "Todos os pads mudam de cor juntos, com o espectro deslizando sem parar."),
+        SmkRgbAnimationOption(2, "Cometa vai e volta", "Um ponto brilhante cruza os 16 pads e retorna com um rastro colorido."),
+        SmkRgbAnimationOption(3, "Respiração", "Todos os pads apagam suavemente e voltam a acender em conjunto."),
+        SmkRgbAnimationOption(4, "Onda luminosa", "Uma onda de brilho percorre os pads, criando faixas que acendem e diminuem."),
+        SmkRgbAnimationOption(5, "Pulso alternado", "Grupos pares e ímpares se alternam, apagando e acendendo em ritmo.")
     )
 
     private fun showSmkPhysicalAnimationGallery() {
-        var selectedMode = midiLedPreferences.getInt("smk_rgb_animation_mode", 1).coerceIn(0, 3)
+        var selectedMode = midiLedPreferences.getInt("smk_rgb_animation_mode", 1).coerceIn(0, 5)
         var selectedSpeed = midiLedPreferences.getInt("smk_rgb_animation_speed", 3).coerceIn(1, 5)
         var autoStart = midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true)
 
@@ -10664,7 +10706,7 @@ class MainActivity : Activity() {
                     return@setOnClickListener
                 }
                 confirmSmkRgbAndRun {
-                    startSmkPhysicalRgbAnimation(resetPads = true)
+                    startSmkPhysicalRgbAnimation()
                     Toast.makeText(
                         this,
                         "Animação física aplicada: " + smkRgbAnimationOptions.first { it.mode == selectedMode }.title,
@@ -10678,7 +10720,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadSmkPhysicalRgbAnimationSettings() {
-        smkRgbAnimationMode = midiLedPreferences.getInt("smk_rgb_animation_mode", 1).coerceIn(0, 3)
+        smkRgbAnimationMode = midiLedPreferences.getInt("smk_rgb_animation_mode", 1).coerceIn(0, 5)
         smkRgbAnimationSpeed = midiLedPreferences.getInt("smk_rgb_animation_speed", 3).coerceIn(1, 5)
     }
 
@@ -10688,7 +10730,7 @@ class MainActivity : Activity() {
         loadSmkPhysicalRgbAnimationSettings()
         val autoStart = midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true)
         if (autoStart && smkRgbAnimationMode != 0) {
-            startSmkPhysicalRgbAnimation(resetPads = true)
+            startSmkPhysicalRgbAnimation()
         } else {
             stopSmkPhysicalRgbAnimation()
             applySavedSmkPadColors()
@@ -10701,24 +10743,25 @@ class MainActivity : Activity() {
         loadSmkPhysicalRgbAnimationSettings()
         if (midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true) &&
             smkRgbAnimationMode != 0 && !smkRgbAnimationRunning) {
-            startSmkPhysicalRgbAnimation(resetPads = false)
+            startSmkPhysicalRgbAnimation()
         }
     }
 
-    private fun startSmkPhysicalRgbAnimation(resetPads: Boolean) {
+    private fun startSmkPhysicalRgbAnimation() {
         if (!supportsSmkPhysicalRgb()) return
         loadSmkPhysicalRgbAnimationSettings()
         if (smkRgbAnimationMode == 0) {
             stopSmkPhysicalRgbAnimation()
             return
         }
+        midiLedQueue.clear()
         smkRgbAnimationRunning = true
         smkRgbAnimationStep = 0
         smkRgbAnimationCycle = 0
+        smkRgbAnimationStartedAt = android.os.SystemClock.elapsedRealtime()
         smkRgbPreviousChasePad = -1
         ui.removeCallbacks(smkRgbAnimationTask)
-        if (resetPads) applySavedSmkPadColors()
-        ui.postDelayed(smkRgbAnimationTask, 180L)
+        ui.postDelayed(smkRgbAnimationTask, 60L)
     }
 
     private fun stopSmkPhysicalRgbAnimation() {
@@ -10744,12 +10787,21 @@ class MainActivity : Activity() {
         }
     }
 
+    // Intervalo entre quadros completos; a fila também controla o ritmo de cada SysEx.
     private fun smkRgbAnimationIntervalMs(): Long = when (smkRgbAnimationSpeed) {
-        1 -> 420L
-        2 -> 260L
-        3 -> 130L
-        4 -> 50L
-        else -> 0L
+        1 -> 180L
+        2 -> 110L
+        3 -> 60L
+        4 -> 25L
+        else -> 10L
+    }
+
+    private fun smkRgbMessageIntervalMs(): Long = when (smkRgbAnimationSpeed) {
+        1 -> 40L
+        2 -> 28L
+        3 -> 20L
+        4 -> 14L
+        else -> 10L
     }
 
     private fun smkRgbColor(hue: Float, saturation: Float = 0.92f, value: Float = 1f): Int =
@@ -10777,33 +10829,53 @@ class MainActivity : Activity() {
             return
         }
 
-        val index = smkRgbAnimationStep.coerceIn(0, 15)
-        val updates = ArrayList<Pair<Int, Int>>()
-        when (smkRgbAnimationMode) {
-            1 -> {
-                val hue = index * (360f / 16f) + smkRgbAnimationCycle * 45f
-                updates.add(index to smkRgbColor(hue))
-            }
-            2 -> {
-                if (smkRgbPreviousChasePad >= 0) {
-                    updates.add(smkRgbPreviousChasePad to smkHardwarePadColor(smkRgbPreviousChasePad))
+        val elapsedSeconds =
+            (android.os.SystemClock.elapsedRealtime() - smkRgbAnimationStartedAt).coerceAtLeast(0L) / 1000f
+        val frame = smkRgbAnimationCycle
+        val cometPhase = frame % 30
+        val cometHead = if (cometPhase <= 15) cometPhase else 30 - cometPhase
+        val updates = ArrayList<Pair<Int, Int>>(16)
+
+        // Cada quadro atualiza os 16 pads: não espera uma volta inteira para animar só um LED.
+        for (index in 0 until 16) {
+            val baseColor = smkHardwarePadColor(index)
+            val animatedColor = when (smkRgbAnimationMode) {
+                1 -> {
+                    val hue = index * (360f / 16f) + elapsedSeconds * 54f
+                    smkRgbColor(hue, 0.96f, 1f)
                 }
-                val hue = 188f + smkRgbAnimationCycle * 28f
-                updates.add(index to smkRgbColor(hue, 0.98f, 1f))
-                smkRgbPreviousChasePad = index
+                2 -> {
+                    val distance = kotlin.math.abs(index - cometHead)
+                    val brightness = when (distance) {
+                        0 -> 1f
+                        1 -> 0.68f
+                        2 -> 0.38f
+                        3 -> 0.16f
+                        else -> 0.035f
+                    }
+                    smkRgbColor(188f + elapsedSeconds * 65f, 0.98f, brightness)
+                }
+                3 -> {
+                    val pulse = (kotlin.math.sin(elapsedSeconds * 2.4f) + 1f) * 0.5f
+                    scaleSmkRgbColor(baseColor, 0.06f + pulse * 0.94f)
+                }
+                4 -> {
+                    val wave = (kotlin.math.sin(elapsedSeconds * 2.3f - index * 0.58f) + 1f) * 0.5f
+                    scaleSmkRgbColor(baseColor, 0.05f + wave * 0.95f)
+                }
+                5 -> {
+                    val offset = if (index % 2 == 0) 0f else Math.PI.toFloat()
+                    val pulse = (kotlin.math.sin(elapsedSeconds * 3.6f + offset) + 1f) * 0.5f
+                    scaleSmkRgbColor(baseColor, 0.04f + pulse * 0.96f)
+                }
+                else -> baseColor
             }
-            3 -> {
-                val wave = ((kotlin.math.sin(smkRgbAnimationCycle * 0.72).toFloat() + 1f) * 0.5f)
-                val brightness = 0.24f + wave * 0.76f
-                updates.add(index to scaleSmkRgbColor(smkHardwarePadColor(index), brightness))
-            }
+            updates.add(index to animatedColor)
         }
+
         updates.forEach { (pad, color) -> queueSmkPadColor(pad, color) }
-        smkRgbAnimationStep += 1
-        if (smkRgbAnimationStep >= 16) {
-            smkRgbAnimationStep = 0
-            smkRgbAnimationCycle += 1
-        }
+        smkRgbAnimationStep = (smkRgbAnimationStep + 1) % 16
+        smkRgbAnimationCycle += 1
         drainSmkRgbQueue()
     }
 
@@ -11004,11 +11076,11 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Não foi possível enviar RGB ao SMK-37.", Toast.LENGTH_LONG).show()
             return
         }
-        // Mantém o intervalo conservador entre componentes R, G e B.
+        // A fila continua serializada, mas o intervalo agora acompanha a velocidade escolhida.
         ui.postDelayed({
             midiLedSending = false
             drainSmkRgbQueue()
-        }, 100L)
+        }, smkRgbMessageIntervalMs())
     }
 
     private fun closeMidi() {
@@ -11052,38 +11124,10 @@ class MainActivity : Activity() {
             val audioState = NativeSynth.info()
             if (::info.isInitialized) info.text = audioState
 
-            // Uma troca de cabo pode acontecer enquanto o app está em segundo plano.
-            // Ao voltar, reconcilia MIDI e rota sem reiniciar os SoundFonts.
+            // A política de mídia do Android gerencia a rota padrão entre o SMK e o alto-falante.
+            // Ao retornar, só verificamos se a saída anterior realmente desapareceu.
             scheduleMidiReconnect()
             onAudioDevicesChanged()
-            val smkOutputId = preferredKeyboardOutputId()
-            if (!outputManuallySelected) {
-                if (useAudioTrackBackend) {
-                    val track = tabletAudioTrack
-                    val currentRouteId = track?.routedDevice?.id ?: 0
-                    val routeStillExists = outputChoices.any { it.deviceId == currentRouteId }
-                    if (!tabletTrackRunning || track == null ||
-                        (smkOutputId != null && currentRouteId != smkOutputId) ||
-                        (smkOutputId == null && currentRouteId > 0 && !routeStillExists)) {
-                        scheduleTabletAudioRouteRefresh()
-                    }
-                } else {
-                    val requestedId = NativeSynth.requestedOutputDeviceId()
-                    val activeId = NativeSynth.activeOutputDeviceId()
-                    when {
-                        smkOutputId != null && requestedId != smkOutputId && activeId != smkOutputId ->
-                            requestAutomaticAudioRoute(
-                                smkOutputId,
-                                "SMK-37 reconectado · saída P2 restaurada"
-                            )
-                        smkOutputId == null && requestedId > 0 ->
-                            requestAutomaticAudioRoute(
-                                -1,
-                                "Sem USB de áudio · alto-falante/saída padrão restaurada"
-                            )
-                    }
-                }
-            }
         }
     }
 
@@ -11094,8 +11138,12 @@ class MainActivity : Activity() {
         clearPerformanceState()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
-        // As notas pressionadas são liberadas acima, mas o motor de áudio permanece vivo.
-        // O serviço em primeiro plano protege a sessão durante a troca de aplicativos.
+        // Em segundo plano, o instrumento fica mudo e devolve o foco ao Android.
+        // O motor compartilhado continua pronto para ser reativado em onResume.
+        if (ready) {
+            try { NativeSynth.gain(0f) } catch (_: Exception) { }
+        }
+        releaseMusicAudioFocus()
         super.onPause()
     }
 
@@ -11123,8 +11171,7 @@ class MainActivity : Activity() {
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
         ui.removeCallbacks(tabletRouteRefreshTask)
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
-        audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
-        audioFocusHeld = false
+        releaseMusicAudioFocus()
         // O serviço mantém o motor nativo ativo durante a sessão de palco.
         // Ao encerrar a sessão, a ação correspondente interrompe o serviço e o backend.
         super.onDestroy()
