@@ -1745,73 +1745,60 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         compactLayout = resources.configuration.screenWidthDp < 720
         tightLandscape = resources.displayMetrics.heightPixels / resources.displayMetrics.density < 430f
-        val ink = Color.parseColor("#F2F4F7")
-        val secondary = Color.parseColor("#9AA3B2")
-        val amber = Color.parseColor("#FFB020")
-        val panel = Color.parseColor("#171B22")
-        val raised = Color.parseColor("#202630")
-        val edge = Color.parseColor("#303743")
+        val ink = Color.parseColor("#F3F7FC")
+        val secondary = Color.parseColor("#9AACC0")
+        val amber = Color.parseColor("#F4B860")
+        val panel = Color.parseColor("#172333")
+        val raised = Color.parseColor("#1D2C3F")
+        val edge = Color.parseColor("#2D4056")
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0F1115"))
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setBackgroundColor(Color.parseColor("#080E17"))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
 
-        fun flat(color: Int = panel) = rounded(color, edge, 1, 11)
+        fun flat(color: Int = panel) = rounded(color, edge, 1, 13)
         fun action(text: String, accent: Int = amber, selected: Boolean = false) =
             tile(text, 10).apply {
-                setTextColor(if (selected) Color.parseColor("#17130A") else ink)
-                background = if (selected) rounded(accent, accent, 1, 9) else flat(raised)
+                setTextColor(if (selected) Color.parseColor("#071521") else ink)
+                background = if (selected) gradientSurface(
+                    mixColor(accent, Color.WHITE, 0.12f), shadeColor(accent, 0.90f), accent, 1, 11
+                ) else flat(raised)
                 setPadding(dp(8), dp(6), dp(8), dp(6))
                 minHeight = dp(40)
                 maxLines = 1
                 isAllCaps = false
-                elevation = 0f
+                elevation = if (selected) dp(2).toFloat() else 0f
             }
 
+        // Barra superior: identidade, conexão e ações globais em uma faixa própria.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = flat(Color.parseColor("#14171D"))
-            setPadding(dp(9), dp(4), dp(6), dp(4))
+            background = gradientSurface(
+                Color.parseColor("#17283A"), Color.parseColor("#101A28"),
+                Color.parseColor("#2E435B"), 1, 16
+            )
+            setPadding(dp(10), dp(5), dp(7), dp(5))
         }
-        val brand = TextView(this).apply {
-            text = "SMK37"
-            textSize = 20f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        val brandBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setTextColor(amber)
         }
-        header.addView(brand, LinearLayout.LayoutParams(dp(86), dp(42)))
-
-        fun tab(text: String, index: Int) = action(text, amber, index == 0).apply {
-            textSize = 10f
-            setOnClickListener { setMainScreen(index) }
-        }
-        val tabStage = tab("PALCO", 5)
-        val tabKeyboard = tab("SMK", 2)
-        val tabMixer = tab("MIXER", 1)
-        val tabPads = tab("PADS", 0)
-        val tabPerformance = tab("PERF.", 3)
-        val tabLibrary = tab("BIBLIOTECA", 4)
-        mainScreenTabs.clear()
-        // A ordem visual prioriza a execução ao vivo; os índices internos permanecem estáveis.
-        mainScreenTabs.addAll(listOf(
-            5 to tabStage, 2 to tabKeyboard, 1 to tabMixer,
-            0 to tabPads, 3 to tabPerformance, 4 to tabLibrary
-        ))
-        listOf(tabStage, tabKeyboard, tabMixer, tabPads, tabPerformance, tabLibrary).forEach {
-            header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                setMargins(dp(2), 0, dp(2), 0)
-            })
-        }
+        brandBlock.addView(label("KEYS", 16, Color.parseColor("#66D9F2"), true))
+        brandBlock.addView(label("WORSHIP STUDIO", 7, secondary, true).apply {
+            letterSpacing = 0.10f
+            setPadding(0, dp(2), 0, 0)
+        })
+        header.addView(brandBlock, LinearLayout.LayoutParams(dp(92), -1))
 
         val connection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), 0, dp(5), 0)
+            setPadding(dp(5), 0, dp(5), 0)
         }
-        val line = LinearLayout(this).apply {
+        val connectionLine = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -1821,34 +1808,44 @@ class MainActivity : Activity() {
                 setColor(Color.parseColor("#27C982"))
             }
         }
-        line.addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(5) })
+        connectionLine.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+            rightMargin = dp(6)
+        })
         statusLabel = label("CONECTANDO", 9, ink, true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        line.addView(statusLabel)
-        connection.addView(line)
+        connectionLine.addView(statusLabel)
+        connection.addView(connectionLine)
         info = label("USB / MIDI", 8, secondary, false).apply {
-            setPadding(dp(12), dp(3), 0, 0)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(14), dp(3), 0, 0)
         }
         connection.addView(info)
-        header.addView(connection, LinearLayout.LayoutParams(dp(105), -1))
+        header.addView(connection, LinearLayout.LayoutParams(0, -1, 1f))
 
-        outputButton = action("P2", Color.parseColor("#39B9E8")).apply {
+        outputButton = action("AUTO", Color.parseColor("#4FC3F7")).apply {
             textSize = 9f
+            contentDescription = "Saída de áudio"
             setOnClickListener { showOutputPicker() }
         }
-        header.addView(outputButton, LinearLayout.LayoutParams(dp(42), dp(38)).apply { rightMargin = dp(4) })
-        recordButton = action("● REC", Color.parseColor("#E35B63")).apply {
+        header.addView(outputButton, LinearLayout.LayoutParams(dp(48), dp(40)).apply {
+            rightMargin = dp(4)
+        })
+
+        recordButton = action("● REC", Color.parseColor("#F06B78")).apply {
             textSize = 9f
             setOnClickListener { toggleRecording() }
         }
-        header.addView(recordButton, LinearLayout.LayoutParams(dp(58), dp(38)).apply { rightMargin = dp(4) })
+        header.addView(recordButton, LinearLayout.LayoutParams(dp(56), dp(40)).apply {
+            rightMargin = dp(4)
+        })
         updateRecordButton()
+
         val settings = action("⚙", amber).apply {
             textSize = 17f
+            contentDescription = "Configurações"
             setOnClickListener {
                 val entries = arrayOf(
                     "Perfil Igreja / ao vivo", "Perfil Casa / estudo",
@@ -1874,10 +1871,56 @@ class MainActivity : Activity() {
                     }.show()
             }
         }
-        header.addView(settings, LinearLayout.LayoutParams(dp(42), dp(38)))
-        root.addView(header, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(6) })
+        header.addView(settings, LinearLayout.LayoutParams(dp(42), dp(40)))
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(58)).apply {
+            bottomMargin = dp(7)
+        })
 
-        val host = FrameLayout(this).apply { background = flat(Color.parseColor("#11151B")) }
+        // Navegação independente da barra de estado. Em celulares estreitos ela rola,
+        // em vez de comprimir os nomes e os alvos de toque.
+        val navStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(4), dp(5), dp(4))
+        }
+        fun tab(text: String, index: Int, width: Int) = action(text, Color.parseColor("#54D0EC"), index == 5).apply {
+            textSize = 9f
+            minWidth = dp(width)
+            minHeight = dp(38)
+            setOnClickListener { setMainScreen(index) }
+        }
+        val tabStage = tab("PALCO", 5, 68)
+        val tabKeyboard = tab("TECLAS", 2, 74)
+        val tabMixer = tab("MIXER", 1, 62)
+        val tabPads = tab("PADS", 0, 56)
+        val tabPerformance = tab("PERF.", 3, 64)
+        val tabLibrary = tab("BIBLIOTECA", 4, 88)
+        mainScreenTabs.clear()
+        mainScreenTabs.addAll(listOf(
+            5 to tabStage, 2 to tabKeyboard, 1 to tabMixer,
+            0 to tabPads, 3 to tabPerformance, 4 to tabLibrary
+        ))
+        listOf(tabStage, tabKeyboard, tabMixer, tabPads, tabPerformance, tabLibrary).forEach { tab ->
+            navStrip.addView(tab, LinearLayout.LayoutParams(-2, dp(38)).apply {
+                leftMargin = dp(3)
+                rightMargin = dp(3)
+            })
+        }
+        val navScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            background = rounded(Color.parseColor("#101A28"), Color.parseColor("#25364A"), 1, 14)
+            addView(navStrip, android.view.ViewGroup.LayoutParams(-2, -1))
+        }
+        root.addView(navScroll, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            bottomMargin = dp(8)
+        })
+
+        val host = FrameLayout(this).apply {
+            background = rounded(Color.parseColor("#0D1622"), Color.parseColor("#26394E"), 1, 16)
+            clipToPadding = false
+        }
         mainScreenContainer = host
         padsScreen = buildPadsScreen(ink, secondary, amber, panel, raised, edge)
         mixerScreen = buildMixerScreen(ink, secondary, amber, panel, raised, edge)
@@ -1899,6 +1942,7 @@ class MainActivity : Activity() {
         returnTimbresButton.visibility = View.GONE
         effectsButton = action("EFEITOS")
         knobsButton = action("KNOBS")
+        editPadsButton = action("EDITAR PADS")
         setMainScreen(5, true)
         updateQuickEffectButtons()
         updateMasterUi()
