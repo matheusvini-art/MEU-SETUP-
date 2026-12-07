@@ -4445,6 +4445,7 @@ class MainActivity : Activity() {
     }
 
     private fun armWheelLearn(which: Int) {
+        pendingPerformanceActionLearn = -1
         pendingKnobLearn = -1
         pendingFaderLearn = -1
         pendingWheelLearn = which
@@ -4728,6 +4729,10 @@ class MainActivity : Activity() {
 
     private fun startPhysicalPadLearn(index: Int) {
         if (index !in 0..15) return
+        pendingPerformanceActionLearn = -1
+        pendingWheelLearn = 0
+        pendingFaderLearn = -1
+        pendingKnobLearn = -1
         pendingPhysicalPadLearn = index
         Toast.makeText(
             this,
@@ -5136,6 +5141,8 @@ class MainActivity : Activity() {
 
     private fun armFaderLearn(index: Int) {
         if (index !in 0 until 4) return
+        pendingPerformanceActionLearn = -1
+        pendingPhysicalPadLearn = -1
         pendingKnobLearn = -1
         pendingWheelLearn = 0
         pendingFaderLearn = index
@@ -5244,6 +5251,8 @@ class MainActivity : Activity() {
                 background = rounded(Color.parseColor("#1D3544"), Color.parseColor("#3D7BFF"), 1, 9)
                 setPadding(dp(5), dp(4), dp(5), dp(4))
                 setOnClickListener {
+                    pendingPerformanceActionLearn = -1
+                    pendingPhysicalPadLearn = -1
                     pendingWheelLearn = 0
                     pendingFaderLearn = -1
                     pendingKnobLearn = index
@@ -5343,6 +5352,7 @@ class MainActivity : Activity() {
         pendingWheelLearn = 0
         pendingFaderLearn = -1
         pendingKnobLearn = -1
+        pendingPhysicalPadLearn = -1
         pendingPerformanceActionLearn = index
         performanceActionStatus[index]?.text = "Pressione o botão físico agora..."
         Toast.makeText(this, "Pressione somente o botão que deseja associar a \${performanceActionNames[index]}.", Toast.LENGTH_LONG).show()
