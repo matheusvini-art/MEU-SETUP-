@@ -193,66 +193,83 @@ static bool popEvent(Ev& event) {
     return true;
 }
 
-static void clearDelayBuffers() {
-    std::fill(g_delayL.begin(), g_delayL.end(), 0.0f);
-    std::fill(g_delayR.begin(), g_delayR.end(), 0.0f);
-    g_delayPos = 0;
+static void clearDelayBuffers(bool padBus = false) {
+    auto& left = padBus ? g_padDelayL : g_delayL;
+    auto& right = padBus ? g_padDelayR : g_delayR;
+    size_t& position = padBus ? g_padDelayPos : g_delayPos;
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    position = 0;
 }
 
-static void clearReverbBuffers() {
+static void clearReverbBuffers(bool padBus = false) {
+    auto* buffers = padBus ? g_padReverbBuffers : g_reverbBuffers;
+    auto* positions = padBus ? g_padReverbPos : g_reverbPos;
+    auto* damping = padBus ? g_padReverbDamp : g_reverbDamp;
     for (int i = 0; i < 8; ++i) {
-        std::fill(g_reverbBuffers[i].begin(), g_reverbBuffers[i].end(), 0.0f);
-        g_reverbPos[i] = 0;
-        g_reverbDamp[i] = 0.0f;
+        std::fill(buffers[i].begin(), buffers[i].end(), 0.0f);
+        positions[i] = 0;
+        damping[i] = 0.0f;
     }
 }
 
 static void apply(const Ev& e) {
-    if (!g_syn) return;
+    if (!g_syn || !g_padSyn) return;
     switch (e.t) {
-        case EV_ON:
-            fluid_synth_noteon(g_syn, e.ch, e.a, e.b);
+        case EV_ON: {
+            // Canal 10 MIDI (índice 9) é dedicado ao barramento dos pads/drums.
+            fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
+            fluid_synth_noteon(target, e.ch, e.a, e.b);
             if (g_padEnabled && e.ch != 9 && e.ch != PAD_CHANNEL) {
                 const int padVelocity = std::max(1, std::min(127, (e.b * 78) / 100));
-                fluid_synth_noteon(g_syn, PAD_CHANNEL, e.a, padVelocity);
+                fluid_synth_noteon(g_padSyn, PAD_CHANNEL, e.a, padVelocity);
             }
             break;
-        case EV_OFF:
-            fluid_synth_noteoff(g_syn, e.ch, e.a);
+        }
+        case EV_OFF: {
+            fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
+            fluid_synth_noteoff(target, e.ch, e.a);
             if (g_padEnabled && e.ch != 9 && e.ch != PAD_CHANNEL)
-                fluid_synth_noteoff(g_syn, PAD_CHANNEL, e.a);
+                fluid_synth_noteoff(g_padSyn, PAD_CHANNEL, e.a);
             break;
-        case EV_CC:
-            fluid_synth_cc(g_syn, e.ch, e.a, e.b);
+        }
+        case EV_CC: {
+            fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
+            fluid_synth_cc(target, e.ch, e.a, e.b);
             if (g_padEnabled && e.ch != 9 && e.ch != PAD_CHANNEL &&
                 (e.a == 1 || e.a == 11 || e.a == 64))
-                fluid_synth_cc(g_syn, PAD_CHANNEL, e.a, e.b);
+                fluid_synth_cc(g_padSyn, PAD_CHANNEL, e.a, e.b);
             break;
-        case EV_BEND:
-            fluid_synth_pitch_bend(g_syn, e.ch, e.a);
+        }
+        case EV_BEND: {
+            fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
+            fluid_synth_pitch_bend(target, e.ch, e.a);
             break;
+        }
         case EV_GAIN: {
             const float gain = std::max(0.0f, std::min(1.5f, e.a / 1000.0f));
             g_masterGain.store(gain, std::memory_order_release);
             break;
         }
         case EV_PROG: {
-            // Se o SoundFont solicitado não carregou, usa o outro que estiver disponível.
+            const bool drumChannel = (e.ch == 9);
+            fluid_synth_t* target = drumChannel ? g_padSyn : g_syn;
+            int* soundFonts = drumChannel ? g_padSf : g_sf;
             int sfIndex = e.a;
-            if (sfIndex < 0 || sfIndex >= MAX_SOUND_FONTS || g_sf[sfIndex] < 0) {
-                const int alternate = (g_sf[0] >= 0) ? 0 : 1;
-                if (g_sf[alternate] >= 0) sfIndex = alternate;
+            if (sfIndex < 0 || sfIndex >= MAX_SOUND_FONTS || soundFonts[sfIndex] < 0) {
+                const int alternate = (soundFonts[0] >= 0) ? 0 : 1;
+                if (soundFonts[alternate] >= 0) sfIndex = alternate;
             }
-            if (sfIndex >= 0 && sfIndex < MAX_SOUND_FONTS && g_sf[sfIndex] >= 0) {
-                const int bank = (e.ch == 9) ? 128 : 0;
-                int rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], bank, e.b);
+            if (sfIndex >= 0 && sfIndex < MAX_SOUND_FONTS && soundFonts[sfIndex] >= 0) {
+                const int bank = drumChannel ? 128 : 0;
+                int rc = fluid_synth_program_select(target, e.ch, soundFonts[sfIndex], bank, e.b);
                 if (rc != 0)
-                    rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], 0, e.b);
+                    rc = fluid_synth_program_select(target, e.ch, soundFonts[sfIndex], 0, e.b);
                 if (rc != 0) {
-                    LOGE("Falha ao selecionar timbre: canal=%d sf=%d programa=%d rc=%d", e.ch, sfIndex, e.b, rc);
-                } else if (e.ch != 9) {
-                    // Mantém a cauda alongada mesmo depois de trocar o timbre.
-                    fluid_synth_set_gen(g_syn, e.ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+                    LOGE("Falha ao selecionar timbre: canal=%d sf=%d programa=%d rc=%d",
+                        e.ch, sfIndex, e.b, rc);
+                } else if (!drumChannel) {
+                    fluid_synth_set_gen(target, e.ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
                 }
             } else {
                 LOGE("Nenhum SoundFont disponível para o canal %d (solicitado=%d)", e.ch, e.a);
@@ -262,14 +279,15 @@ static void apply(const Ev& e) {
         case EV_PAD: {
             const bool enabled = e.ch != 0;
             const float volume = std::max(0, std::min(1000, e.a)) / 1000.0f;
-            if (enabled && !g_padEnabled && g_sf[0] >= 0)
-                fluid_synth_program_select(g_syn, PAD_CHANNEL, g_sf[0], 0, 89);
+            if (enabled && !g_padEnabled && g_padSf[0] >= 0)
+                fluid_synth_program_select(g_padSyn, PAD_CHANNEL, g_padSf[0], 0, 89);
             g_padEnabled = enabled;
-            fluid_synth_cc(g_syn, PAD_CHANNEL, 7, static_cast<int>(volume * 127.0f));
-            if (!enabled) fluid_synth_all_sounds_off(g_syn, PAD_CHANNEL);
+            fluid_synth_cc(g_padSyn, PAD_CHANNEL, 7, static_cast<int>(volume * 127.0f));
+            if (!enabled) fluid_synth_all_sounds_off(g_padSyn, PAD_CHANNEL);
             break;
         }
         case EV_EFFECTS: {
+            // Rack exclusivo do teclado.
             const int reverb = std::max(0, std::min(1000, e.a));
             const int delay = std::max(0, std::min(1000, e.b));
             const bool reverbEnabled = (e.ch & 1) != 0;
@@ -278,8 +296,22 @@ static void apply(const Ev& e) {
             g_delayAmount.store(delay, std::memory_order_release);
             g_reverbEnabled.store(reverbEnabled, std::memory_order_release);
             g_delayEnabled.store(delayEnabled, std::memory_order_release);
-            if (!reverbEnabled || reverb == 0) clearReverbBuffers();
-            if (!delayEnabled || delay == 0) clearDelayBuffers();
+            if (!reverbEnabled || reverb == 0) clearReverbBuffers(false);
+            if (!delayEnabled || delay == 0) clearDelayBuffers(false);
+            break;
+        }
+        case EV_PAD_EFFECTS: {
+            // Rack exclusivo de pads e bateria: não compartilha buffers com o teclado.
+            const int reverb = std::max(0, std::min(1000, e.a));
+            const int delay = std::max(0, std::min(1000, e.b));
+            const bool reverbEnabled = (e.ch & 1) != 0;
+            const bool delayEnabled = (e.ch & 2) != 0;
+            g_padReverbAmount.store(reverb, std::memory_order_release);
+            g_padDelayAmount.store(delay, std::memory_order_release);
+            g_padReverbEnabled.store(reverbEnabled, std::memory_order_release);
+            g_padDelayEnabled.store(delayEnabled, std::memory_order_release);
+            if (!reverbEnabled || reverb == 0) clearReverbBuffers(true);
+            if (!delayEnabled || delay == 0) clearDelayBuffers(true);
             break;
         }
         case EV_PAD_PLAY:
@@ -295,6 +327,12 @@ static void apply(const Ev& e) {
                 g_customPadPosition[e.ch] = 0.0;
             }
             break;
+        case EV_PANIC:
+            for (int ch = 0; ch < 16; ++ch) {
+                fluid_synth_all_sounds_off(g_syn, ch);
+                fluid_synth_all_sounds_off(g_padSyn, ch);
+            }
+            break;
     }
 }
 
@@ -304,22 +342,34 @@ static bool prepareEffects() {
         const int delayFrames = std::max(1, static_cast<int>(rate * 0.34));
         g_delayL.assign(static_cast<size_t>(delayFrames), 0.0f);
         g_delayR.assign(static_cast<size_t>(delayFrames), 0.0f);
+        g_padDelayL.assign(static_cast<size_t>(delayFrames), 0.0f);
+        g_padDelayR.assign(static_cast<size_t>(delayFrames), 0.0f);
         const float times[4] = {0.0297f, 0.0371f, 0.0411f, 0.0437f};
         for (int i = 0; i < 4; ++i) {
             const int length = std::max(1, static_cast<int>(rate * times[i]));
             g_reverbBuffers[i * 2].assign(static_cast<size_t>(length), 0.0f);
             g_reverbBuffers[i * 2 + 1].assign(static_cast<size_t>(length + 17), 0.0f);
+            g_padReverbBuffers[i * 2].assign(static_cast<size_t>(length), 0.0f);
+            g_padReverbBuffers[i * 2 + 1].assign(static_cast<size_t>(length + 17), 0.0f);
         }
-        clearDelayBuffers();
-        clearReverbBuffers();
+        // Scratch fixo para o segundo barramento; nenhuma alocação ocorre no callback.
+        if (g_padRenderBuffer.size() < 8192) g_padRenderBuffer.assign(8192, 0.0f);
+        clearDelayBuffers(false);
+        clearReverbBuffers(false);
+        clearDelayBuffers(true);
+        clearReverbBuffers(true);
         g_reverbAmount.store(0, std::memory_order_release);
         g_delayAmount.store(0, std::memory_order_release);
         g_reverbEnabled.store(false, std::memory_order_release);
         g_delayEnabled.store(false, std::memory_order_release);
+        g_padReverbAmount.store(0, std::memory_order_release);
+        g_padDelayAmount.store(0, std::memory_order_release);
+        g_padReverbEnabled.store(false, std::memory_order_release);
+        g_padDelayEnabled.store(false, std::memory_order_release);
         g_padEnabled = false;
         return true;
     } catch (...) {
-        LOGE("Não foi possível preparar os buffers de efeitos");
+        LOGE("Não foi possível preparar os buffers independentes de efeitos");
         return false;
     }
 }
@@ -379,12 +429,20 @@ static void collectUnusedCustomPadSamples() {
     }
 }
 
-static void processEffects(float* samples, int32_t frames) {
+static void processEffects(float* samples, int32_t frames, bool padBus = false) {
     if (!samples || frames <= 0) return;
-    const int reverbSetting = g_reverbEnabled.load(std::memory_order_acquire)
-        ? g_reverbAmount.load(std::memory_order_acquire) : 0;
-    const int delaySetting = g_delayEnabled.load(std::memory_order_acquire)
-        ? g_delayAmount.load(std::memory_order_acquire) : 0;
+    const int reverbSetting = (padBus ? g_padReverbEnabled : g_reverbEnabled).load(std::memory_order_acquire)
+        ? (padBus ? g_padReverbAmount : g_reverbAmount).load(std::memory_order_acquire) : 0;
+    const int delaySetting = (padBus ? g_padDelayEnabled : g_delayEnabled).load(std::memory_order_acquire)
+        ? (padBus ? g_padDelayAmount : g_delayAmount).load(std::memory_order_acquire) : 0;
+
+    auto& delayL = padBus ? g_padDelayL : g_delayL;
+    auto& delayR = padBus ? g_padDelayR : g_delayR;
+    size_t& delayPos = padBus ? g_padDelayPos : g_delayPos;
+    auto* reverbBuffers = padBus ? g_padReverbBuffers : g_reverbBuffers;
+    auto* reverbPos = padBus ? g_padReverbPos : g_reverbPos;
+    auto* reverbDamp = padBus ? g_padReverbDamp : g_reverbDamp;
+
     if (reverbSetting == 0 && delaySetting == 0) {
         for (int i = 0; i < frames * 2; ++i)
             samples[i] = std::max(-1.0f, std::min(1.0f, samples[i]));
@@ -404,17 +462,17 @@ static void processEffects(float* samples, int32_t frames) {
             for (int i = 0; i < 4; ++i) {
                 const int leftIndex = i * 2;
                 const int rightIndex = leftIndex + 1;
-                auto& left = g_reverbBuffers[leftIndex];
-                auto& right = g_reverbBuffers[rightIndex];
+                auto& left = reverbBuffers[leftIndex];
+                auto& right = reverbBuffers[rightIndex];
                 if (!left.empty() && !right.empty()) {
-                    const float dl = left[g_reverbPos[leftIndex]];
-                    const float dr = right[g_reverbPos[rightIndex]];
-                    g_reverbDamp[leftIndex] = dl * 0.72f + g_reverbDamp[leftIndex] * 0.28f;
-                    g_reverbDamp[rightIndex] = dr * 0.72f + g_reverbDamp[rightIndex] * 0.28f;
-                    left[g_reverbPos[leftIndex]] = dryL * 0.24f + g_reverbDamp[leftIndex] * feedback;
-                    right[g_reverbPos[rightIndex]] = dryR * 0.24f + g_reverbDamp[rightIndex] * feedback;
-                    if (++g_reverbPos[leftIndex] >= left.size()) g_reverbPos[leftIndex] = 0;
-                    if (++g_reverbPos[rightIndex] >= right.size()) g_reverbPos[rightIndex] = 0;
+                    const float dl = left[reverbPos[leftIndex]];
+                    const float dr = right[reverbPos[rightIndex]];
+                    reverbDamp[leftIndex] = dl * 0.72f + reverbDamp[leftIndex] * 0.28f;
+                    reverbDamp[rightIndex] = dr * 0.72f + reverbDamp[rightIndex] * 0.28f;
+                    left[reverbPos[leftIndex]] = dryL * 0.24f + reverbDamp[leftIndex] * feedback;
+                    right[reverbPos[rightIndex]] = dryR * 0.24f + reverbDamp[rightIndex] * feedback;
+                    if (++reverbPos[leftIndex] >= left.size()) reverbPos[leftIndex] = 0;
+                    if (++reverbPos[rightIndex] >= right.size()) reverbPos[rightIndex] = 0;
                     wetL += dl * 0.25f;
                     wetR += dr * 0.25f;
                 }
@@ -423,12 +481,12 @@ static void processEffects(float* samples, int32_t frames) {
 
         float outL = dryL + wetL * reverbMix * 0.85f;
         float outR = dryR + wetR * reverbMix * 0.85f;
-        if (delaySetting > 0 && !g_delayL.empty() && !g_delayR.empty()) {
-            const float delayedL = g_delayL[g_delayPos];
-            const float delayedR = g_delayR[g_delayPos];
-            g_delayL[g_delayPos] = outL + delayedR * 0.30f;
-            g_delayR[g_delayPos] = outR + delayedL * 0.30f;
-            if (++g_delayPos >= g_delayL.size()) g_delayPos = 0;
+        if (delaySetting > 0 && !delayL.empty() && !delayR.empty()) {
+            const float delayedL = delayL[delayPos];
+            const float delayedR = delayR[delayPos];
+            delayL[delayPos] = outL + delayedR * 0.30f;
+            delayR[delayPos] = outR + delayedL * 0.30f;
+            if (++delayPos >= delayL.size()) delayPos = 0;
             outL += delayedL * delayMix * 0.55f;
             outR += delayedR * delayMix * 0.55f;
         }
