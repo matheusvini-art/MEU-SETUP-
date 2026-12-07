@@ -3443,6 +3443,10 @@ class MainActivity : Activity() {
         return page
     }
 
+    private fun refreshStageScreen() {
+        ui.post { stageScreenRefresh?.invoke() }
+    }
+
     private fun setMainScreen(index: Int, updateMode: Boolean = true) {
         mainScreen = index.coerceIn(0, 5)
         padsScreen?.visibility = if (mainScreen == 0) View.VISIBLE else View.GONE
@@ -4686,6 +4690,7 @@ class MainActivity : Activity() {
         ui.post {
             masterVolumeSeek?.let { if (it.progress != progress) it.progress = progress }
             updateMasterUi()
+            stageScreenRefresh?.invoke()
         }
     }
 
@@ -4701,7 +4706,10 @@ class MainActivity : Activity() {
         saveProfilePerformance()
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
         updatePadMeter()
-        ui.post { ambienceValueLabel?.text = (padVolume * 100f).toInt().toString() + "%" }
+        ui.post {
+            ambienceValueLabel?.text = (padVolume * 100f).toInt().toString() + "%"
+            stageScreenRefresh?.invoke()
+        }
     }
 
     private fun setPadEnabled(enabled: Boolean) {
@@ -4712,6 +4720,7 @@ class MainActivity : Activity() {
         updateQuickEffectButtons()
         ui.post {
             padLayerSwitch?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+            stageScreenRefresh?.invoke()
         }
     }
 
@@ -5193,7 +5202,10 @@ class MainActivity : Activity() {
         syncEffects()
         updateReverbMeter()
         updateMixerEffectUi()
-        ui.post { reverbValueLabel?.text = (reverbLevel * 100f).toInt().toString() + "%" }
+        ui.post {
+            reverbValueLabel?.text = (reverbLevel * 100f).toInt().toString() + "%"
+            stageScreenRefresh?.invoke()
+        }
     }
 
     private fun setDelayLevel(level: Float) {
@@ -5202,7 +5214,10 @@ class MainActivity : Activity() {
         syncEffects()
         updateDelayMeter()
         updateMixerEffectUi()
-        ui.post { delayValueLabel?.text = (delayLevel * 100f).toInt().toString() + "%" }
+        ui.post {
+            delayValueLabel?.text = (delayLevel * 100f).toInt().toString() + "%"
+            stageScreenRefresh?.invoke()
+        }
     }
 
     private fun updateDelayMeter() {
@@ -5280,6 +5295,7 @@ class MainActivity : Activity() {
         updateMixerEffectUi()
         ui.post {
             reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+            stageScreenRefresh?.invoke()
         }
     }
 
@@ -5292,6 +5308,7 @@ class MainActivity : Activity() {
         updateMixerEffectUi()
         ui.post {
             delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
+            stageScreenRefresh?.invoke()
         }
     }
 
