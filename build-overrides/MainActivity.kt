@@ -525,7 +525,7 @@ class MainActivity : Activity() {
         loadProfileEffects(liveProfile)
         velocityCurve = responsePreferences.getInt("velocity_curve", 1).coerceIn(0, 2)
         audioBufferMode = responsePreferences.getInt("audio_buffer_mode", 0)
-            .let { if (it == 0 || it == 2 || it == 4) it else 0 }
+            .let { if (it in 0..4) it else 0 }
         loadWheelSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
@@ -2468,7 +2468,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(7))
         })
         dialogContent.addView(label(
-            "AUTO ajusta o buffer conforme a estabilidade do aparelho.",
+            "AUTO mede a estabilidade e ajusta sozinho. 1 MS* força o menor buffer que o aparelho aceitar. Se houver estalos ou cortes, volte para AUTO ou aumente o nível.",
             9, Color.parseColor("#93A3B5"), false
         ).apply {
             setPadding(0, 0, 0, dp(7))
@@ -2476,20 +2476,20 @@ class MainActivity : Activity() {
         val bufferRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        listOf("AUTO" to 0, "NORMAL" to 2, "SEGURO" to 4).forEachIndexed { index, option ->
-            val button = tile(option.first, 9)
+        listOf("AUTO" to 0, "1 MS*" to 1, "2X" to 2, "3X" to 3, "4X" to 4).forEachIndexed { index, option ->
+            val button = tile(option.first, 8)
             button.setOnClickListener {
                 audioBufferMode = option.second
                 responsePreferences.edit().putInt("audio_buffer_mode", option.second).apply()
                 NativeSynth.setBursts(option.second)
                 markBurst(bufferRow, index)
             }
-            bufferRow.addView(button, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                if (index < 2) rightMargin = dp(5)
+            bufferRow.addView(button, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                if (index < 4) rightMargin = dp(3)
             })
         }
         dialogContent.addView(bufferRow)
-        markBurst(bufferRow, listOf(0, 2, 4).indexOf(audioBufferMode).coerceAtLeast(0))
+        markBurst(bufferRow, audioBufferMode.coerceIn(0, 4))
 
         dialogContent.addView(label("RESPOSTA DAS TECLAS", 10, Color.WHITE, true).apply {
             setPadding(0, dp(17), 0, dp(7))
