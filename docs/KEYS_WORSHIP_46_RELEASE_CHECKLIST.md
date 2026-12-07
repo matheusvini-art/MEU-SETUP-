@@ -75,5 +75,7 @@
 - Testar speaker, P2, USB-C e saída externa/P10 com o equipamento disponível.
 - Testar ARP, Repeat, notas sustentadas, aftertouch, PANIC, troca de cena e alternância de aplicativos durante execução.
 - Testar samples estéreo e sensibilidade de velocity no aparelho real.
+- Validar o protocolo RGB separado no firmware V016 do SMK-37 Pro antes de considerar os efeitos físicos aprovados.
+- Conferir os três efeitos RGB, cinco níveis de velocidade, início automático, reconexão USB e pausa enquanto teclas/pads físicos estiverem pressionados.
 
 A compilação automatizada valida sintaxe, integração Kotlin/C++, Manifest e montagem do projeto; ela não substitui os testes de áudio e MIDI no hardware físico.
