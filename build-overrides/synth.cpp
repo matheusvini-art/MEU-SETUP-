@@ -1862,6 +1862,46 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetSafeRouting(
     }
 }
 
+JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSuspendOutput(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_mx);
+    if (!g_syn || !g_padSyn) return JNI_FALSE;
+    g_outputMuted.store(true, std::memory_order_release);
+    if (!g_trackBackendRequested.load(std::memory_order_acquire)) {
+        closeStream();
+    }
+    LOG("Saída suspensa para liberar a rota de mídia do Android");
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeResumeOutput(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_mx);
+    if (!g_syn || !g_padSyn) return JNI_FALSE;
+    if (g_trackBackendRequested.load(std::memory_order_acquire)) return JNI_TRUE;
+    if (g_stream && AAudioStream_getState(g_stream) == AAUDIO_STREAM_STATE_STARTED) {
+        g_outputMuted.store(false, std::memory_order_release);
+        return JNI_TRUE;
+    }
+    closeStream();
+    if (!openStream()) {
+        g_routeFailed.store(true, std::memory_order_release);
+        g_outputMuted.store(true, std::memory_order_release);
+        LOGE("Não foi possível retomar a saída AAudio");
+        return JNI_FALSE;
+    }
+    const aaudio_result_t rc = AAudioStream_requestStart(g_stream);
+    if (rc != AAUDIO_OK) {
+        closeStream();
+        g_routeFailed.store(true, std::memory_order_release);
+        g_outputMuted.store(true, std::memory_order_release);
+        LOGE("AAudio resume falhou: %d", rc);
+        return JNI_FALSE;
+    }
+    g_routeFailed.store(false, std::memory_order_release);
+    g_outputMuted.store(false, std::memory_order_release);
+    LOG("Saída AAudio retomada · dispositivo ativo=%d", g_activeDeviceId.load());
+    return JNI_TRUE;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
     if (deviceId < -1) return JNI_FALSE;
     const int32_t requestedDevice = deviceId > 0 ? deviceId : AAUDIO_UNSPECIFIED;
