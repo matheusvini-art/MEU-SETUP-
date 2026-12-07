@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
                         preferences.edit().putString("active_soundfont", fontToLoad.name).apply()
                         mainHandler.post {
                             soundFontNameState.value = fontToLoad.name
+                            audioEngine.selectProgram(selectedProgramState.intValue)
                             operationState.value = if (savedFont?.isFile == true) {
                                 "SoundFont restaurado: ${fontToLoad.name}"
                             } else {
@@ -547,7 +548,9 @@ class MainActivity : ComponentActivity() {
                 getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit()
                     .putString("active_soundfont", name)
                     .apply()
+                selectedProgramState.intValue = 0
                 audioEngine.selectProgram(0)
+                getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit().putInt("selected_program", 0).apply()
                 operationState.value = "SoundFont carregado: $name"
                 log(operationState.value)
             }.onFailure { error ->
