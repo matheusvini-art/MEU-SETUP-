@@ -4690,10 +4690,10 @@ class MainActivity : Activity() {
         panel.addView(modes)
 
         val harmonic = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        harmonic.addView(controlButton("SCALE \${if (softwareScaleEnabled) "ON" else "OFF"}", softwareScaleEnabled, Color.parseColor("#A78BFA")) {
+        harmonic.addView(controlButton("SCALE ${if (softwareScaleEnabled) "ON" else "OFF"}", softwareScaleEnabled, Color.parseColor("#A78BFA")) {
             softwareScaleEnabled = !softwareScaleEnabled; savePerformanceControlSettings()
         }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
-        harmonic.addView(controlButton("CHORD \${if (softwareChordEnabled) "ON" else "OFF"}", softwareChordEnabled, Color.parseColor("#A78BFA")) {
+        harmonic.addView(controlButton("CHORD ${if (softwareChordEnabled) "ON" else "OFF"}", softwareChordEnabled, Color.parseColor("#A78BFA")) {
             softwareChordEnabled = !softwareChordEnabled; savePerformanceControlSettings()
         }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
         panel.addView(harmonic)
@@ -4708,10 +4708,10 @@ class MainActivity : Activity() {
             val slider = SeekBar(this).apply {
                 max = (maxValue - minValue).coerceAtLeast(1)
                 progress = (initial - minValue).coerceIn(0, max)
-                value.text = "\${progress + minValue}$suffix"
+                value.text = "${progress + minValue}$suffix"
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                        value.text = "\${progress + minValue}$suffix"
+                        value.text = "${progress + minValue}$suffix"
                         if (fromUser) onChanged(progress + minValue)
                     }
                     override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -4732,10 +4732,10 @@ class MainActivity : Activity() {
             performanceSwing = it; savePerformanceControlSettings()
         }
         val rateChoices = arrayOf("1/4", "1/8", "1/16", "1/32")
-        panel.addView(tile("DIVISÃO RÍTMICA · 1/\${performanceRate}", 10).apply {
+        panel.addView(tile("DIVISÃO RÍTMICA · 1/${performanceRate}", 10).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity).setTitle("DIVISÃO RÍTMICA")
-                    .setSingleChoiceItems(rateChoices, rateChoices.indexOf("1/\${performanceRate}")) { d, which ->
+                    .setSingleChoiceItems(rateChoices, rateChoices.indexOf("1/${performanceRate}")) { d, which ->
                         performanceRate = intArrayOf(4, 8, 16, 32)[which]
                         savePerformanceControlSettings(); d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
                     }.setNegativeButton("FECHAR", null).show()
@@ -4743,7 +4743,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
 
         val arpModes = arrayOf("SUBIR", "DESCER", "SUBIR E DESCER", "ALEATÓRIO", "ORDEM DE TOQUE")
-        panel.addView(tile("MODO ARP · \${arpModes[performanceArpMode]}", 10).apply {
+        panel.addView(tile("MODO ARP · ${arpModes[performanceArpMode]}", 10).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity).setTitle("MODO DO ARPEGIADOR")
                     .setSingleChoiceItems(arpModes, performanceArpMode) { d, which ->
@@ -4785,16 +4785,16 @@ class MainActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
         }
-        choiceButton("TONALIDADE · \${noteNames[performanceScaleRoot]}", noteNames, performanceScaleRoot) {
+        choiceButton("TONALIDADE · ${noteNames[performanceScaleRoot]}", noteNames, performanceScaleRoot) {
             performanceScaleRoot = it
         }
-        choiceButton("ESCALA · \${scaleNames[performanceScaleType]}", scaleNames, performanceScaleType) {
+        choiceButton("ESCALA · ${scaleNames[performanceScaleType]}", scaleNames, performanceScaleType) {
             performanceScaleType = it
         }
-        choiceButton("ACORDE · \${chordNames[performanceChordQuality]}", chordNames, performanceChordQuality) {
+        choiceButton("ACORDE · ${chordNames[performanceChordQuality]}", chordNames, performanceChordQuality) {
             performanceChordQuality = it
         }
-        choiceButton("EXTENSÃO · \${extensionNames[performanceChordExtension]}", extensionNames, performanceChordExtension) {
+        choiceButton("EXTENSÃO · ${extensionNames[performanceChordExtension]}", extensionNames, performanceChordExtension) {
             performanceChordExtension = it
         }
 
