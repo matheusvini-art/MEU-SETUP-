@@ -20,7 +20,9 @@ O manual do SMK-37 Pro descreve conectores, funções de controle e fluxo USB, m
 - CC e Pitch Bend são encaminhados ao sintetizador ou aos controles aprendidos.
 - Polyphonic Key Pressure (status 0xA0) e Channel Pressure (status 0xD0) são encaminhados ao sintetizador como aftertouch. A pressão por nota usa a nota transformada ou mapeada do controlador.
 - Não há uma tabela fixa de CC para knobs/faders, pois MIDI Suite permite personalizar mensagens. O MIDI Learn do app continua sendo o caminho de configuração.
-- RGB físico usa um caminho SysEx separado e opcional. A interface pode animar livremente; a comunicação com o controlador envia cores-base em intervalos, não animações contínuas.
+- RGB físico usa uma porta MIDI/SysEx separada e opcional. A galeria experimental oferece onda arco-íris, perseguição e respiração nos 16 LEDs; cada efeito atualiza um ou dois pads por ciclo, preservando o intervalo conservador entre componentes de cor.
+- A fila RGB cede prioridade quando há teclas/pads físicos pressionados e também é interrompida quando o app vai para segundo plano. A velocidade percebida depende do tempo de resposta do firmware.
+- O protocolo RGB reverso foi verificado no Pro stock v15. A confirmação V016 é separada e precisa ser feita no próprio SMK-37 Pro; não há afirmação de compatibilidade V016 antes desse teste. As cores podem não persistir após desligar o teclado.
 
 ## Gerenciamento de rotas e reconexão
 
@@ -43,6 +45,7 @@ A compilação valida integração de código, não o comportamento elétrico/f�
 5. Reconectar sem reiniciar o celular/tablet e confirmar que MIDI e áudio retornam.
 6. Repetir o ciclo com o app em segundo plano e ao voltar para ele.
 7. Conferir no diagnóstico os IDs solicitados e os dispositivos efetivamente roteados.
+8. No primeiro uso dos efeitos RGB, confirmar o teste V016 no app; validar onda arco-íris, perseguição, respiração, velocidade e pausa da fila enquanto uma nota física está pressionada.
 
 O fabricante não documenta todos os descritores USB nem todos os mapeamentos possíveis; não inventar esses detalhes. O teste físico final continua necessário em cada combinação de hardware.
 
