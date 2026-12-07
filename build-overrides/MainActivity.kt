@@ -1356,7 +1356,10 @@ class MainActivity : Activity() {
                             block, offset, block.size - offset, AudioTrack.WRITE_BLOCKING
                         )
                         when {
-                            written > 0 -> offset += written
+                            written > 0 -> {
+                                offset += written
+                                noProgressWrites = 0
+                            }
                             written < 0 -> {
                                 failed = true
                                 break
@@ -1365,15 +1368,11 @@ class MainActivity : Activity() {
                                 // WRITE_BLOCKING normalmente aguarda espaço. Se o driver
                                 // começar a devolver zero continuamente, evita um loop ativo
                                 // e aciona a mesma recuperação de rota do USB desconectado.
+                                noProgressWrites += 1
                                 Thread.sleep(2)
-                                if (offset == 0) {
-                                    noProgressWrites += 1
-                                    if (noProgressWrites >= 150) {
-                                        failed = true
-                                        break
-                                    }
-                                } else {
-                                    noProgressWrites = 0
+                                if (noProgressWrites >= 150) {
+                                    failed = true
+                                    break
                                 }
                             }
                         }
@@ -1391,8 +1390,10 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {
                     tabletTrackRunning = false
                     ui.post {
-                        if (!activityDestroyed)
-                            status("Falha no fluxo de áudio do tablet", false)
+                        if (!activityDestroyed) {
+                            status("Falha no fluxo de áudio · tentando recuperar a rota", false)
+                            scheduleTabletAudioRouteRefresh()
+                        }
                     }
                     break
                 }
@@ -10037,9 +10038,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun scheduleMidiReconnect() {
+    private fun scheduleMidiReconnect(resetAttempts: Boolean = true) {
         if (activityDestroyed || !midiStarted) return
-        midiReconnectAttempts = 0
+        if (resetAttempts) midiReconnectAttempts = 0
         ui.removeCallbacks(midiReconnectTask)
         ui.postDelayed(midiReconnectTask, 350L)
     }
@@ -10100,7 +10101,7 @@ class MainActivity : Activity() {
             if (device == null) {
                 triedDevices.add(deviceInfo.id)
                 openingId = -1
-                scheduleMidiReconnect()
+                scheduleMidiReconnect(resetAttempts = false)
                 return@openDevice
             }
             var port: MidiOutputPort? = null
@@ -10112,7 +10113,7 @@ class MainActivity : Activity() {
                 device.close()
                 triedDevices.add(deviceInfo.id)
                 openingId = -1
-                scheduleMidiReconnect()
+                scheduleMidiReconnect(resetAttempts = false)
                 return@openDevice
             }
             var ledInput: MidiInputPort? = null
@@ -10163,7 +10164,7 @@ class MainActivity : Activity() {
                 device.close()
                 triedDevices.add(deviceInfo.id)
                 openingId = -1
-                scheduleMidiReconnect()
+                scheduleMidiReconnect(resetAttempts = false)
             }
         }, ui)
     }
