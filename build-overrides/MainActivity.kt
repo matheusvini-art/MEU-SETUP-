@@ -89,6 +89,7 @@ class MainActivity : Activity() {
     private var padsFxTab: TextView? = null
     private var padVolumeValueLabel: TextView? = null
     private var padSensitivityValueLabel: TextView? = null
+    private var padPackButton: TextView? = null
     private var delayValueLabel: TextView? = null
     private var reverbValueLabel: TextView? = null
     private var ambienceValueLabel: TextView? = null
@@ -1778,13 +1779,14 @@ class MainActivity : Activity() {
             }
         }
         side.addView(drumKitButton, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(5) })
-        val padPackButton = smkAction("PACK: " + selectedPadPackName, Color.parseColor("#36C9A5")).apply {
+        val padPackControl = smkAction("PACK: " + selectedPadPackName, Color.parseColor("#36C9A5")).apply {
             textSize = 9f
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
             setOnClickListener { showDrumPadPackManager() }
         }
-        side.addView(padPackButton, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
+        padPackButton = padPackControl
+        side.addView(padPackControl, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
 
         side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
         val padVolumeLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
@@ -2587,6 +2589,7 @@ class MainActivity : Activity() {
     private fun updateDrumLibraryHeader() {
         if (!::gridTitle.isInitialized) return
         drumKitButton.visibility = View.VISIBLE
+        padPackButton?.text = "PACK: " + selectedPadPackName
         returnTimbresButton.visibility = View.VISIBLE
         returnTimbresButton.text = "TIMBRES"
 
@@ -4758,6 +4761,14 @@ class MainActivity : Activity() {
         actions.add("IMPORTAR ÁUDIO DO APARELHO" to { requestPadAudio(index) })
         actions.add("RENOMEAR PAD" to { renameDrumPad(index) })
         actions.add("PERSONALIZAR COR DO PAD" to { showPadColorPicker(index) })
+        val physicalBinding = physicalPadBindings.entries.firstOrNull { it.value == index }
+        if (physicalBinding != null) {
+            actions.add("REMOVER MAPEAMENTO FÍSICO" to {
+                physicalPadBindings.remove(physicalBinding.key)
+                savePhysicalPadBindings()
+                Toast.makeText(this, "Mapeamento físico removido do pad " + (index + 1), Toast.LENGTH_SHORT).show()
+            })
+        }
         if (customPadSamples.containsKey(index)) {
             actions.add("REMOVER SAMPLE E VOLTAR AO KIT" to { removeCustomPad(index) })
         }
@@ -5548,6 +5559,12 @@ class MainActivity : Activity() {
         ui.post {
             synthPianoKeyboard?.clearExternalNotes()
             for (index in 0 until 16) animateDrumPad(index, false)
+        }
+        for (channel in 0 until 16) {
+            for (note in 0 until 128) {
+                physicalPadActiveOutputNotes[channel][note] = -1
+                physicalPadActiveIndexes[channel][note] = -1
+            }
         }
         if (ready) {
             notesToRelease.forEach { (channel, note) -> NativeSynth.noteOff(channel, note) }
