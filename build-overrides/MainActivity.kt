@@ -791,13 +791,10 @@ class MainActivity : Activity() {
 
                     if (!outputManuallySelected) {
                         outputChoices = queryOutputChoices()
-                        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
-                    }
-                    if (!outputManuallySelected && selectedOutputDeviceId > 0) {
-                        requestOutputRoute(
-                            selectedOutputDeviceId,
-                            "Saída AUDIO do SMK · P2 selecionada automaticamente"
-                        )
+                        // AUTO precisa deixar a decisão com o Android. Não força a USB
+                        // do SMK: em alguns aparelhos isso prende a reprodução numa rota
+                        // que está enumerada, mas não é a saída ativa desejada.
+                        selectedOutputDeviceId = -1
                     }
                     if (outputManuallySelected && selectedOutputDeviceId > 0) {
                         requestOutputRoute(
@@ -1097,7 +1094,7 @@ class MainActivity : Activity() {
             }
             OutputChoice(device.id, label)
         }
-        return listOf(OutputChoice(-1, "Automático · SMK/P2 quando conectado; senão Android")) + found
+        return listOf(OutputChoice(-1, "Automático · Android (saída ativa)")) + found
     }
 
     private fun internalSpeakerDeviceId(): Int {
@@ -1122,7 +1119,7 @@ class MainActivity : Activity() {
 
     private fun selectedOutputLabel(): String =
         outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
-            ?: if (selectedOutputDeviceId <= 0) "Automático · SMK/P2 quando conectado; senão Android"
+            ?: if (selectedOutputDeviceId <= 0) "Automático · Android"
             else "Saída externa"
 
     private fun updateOutputButton() {
@@ -1244,16 +1241,13 @@ class MainActivity : Activity() {
             }
         }
 
-        // No modo automático, prioriza o áudio USB do SMK (saída física P2).
+        // Em AUTO, não fixa um dispositivo. O Android administra a rota ativa.
+        // Só renegocia explicitamente quando uma rota manual foi desconectada.
         if (!outputManuallySelected && ready) {
-            val desiredId = preferredKeyboardOutputId() ?: -1
-            if (selectedOutputDeviceId != desiredId) {
-                selectedOutputDeviceId = desiredId
-                requestOutputRoute(
-                    desiredId,
-                    if (desiredId > 0) "Saída AUDIO do SMK · P2 selecionada automaticamente"
-                    else "SMK desconectado · rota automática Android restaurada"
-                )
+            val wasPinned = selectedOutputDeviceId > 0
+            selectedOutputDeviceId = -1
+            if (wasPinned) {
+                requestOutputRoute(-1, "Rota automática Android restaurada")
             }
         }
 
@@ -1310,7 +1304,7 @@ class MainActivity : Activity() {
                 outputManuallySelected = choice.deviceId > 0
                 updateOutputButton()
                 val message = if (choice.deviceId <= 0)
-                    "Rota automática Android ativa · SMK/fone quando conectado"
+                    "Rota automática Android ativa"
                 else
                     "Saída solicitada · ${choice.label}"
                 if (ready) {
