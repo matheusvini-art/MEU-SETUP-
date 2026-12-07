@@ -2795,6 +2795,7 @@ class MainActivity : Activity() {
         if (stageSetlistLoaded) return
         stageSetlistLoaded = true
         stageSetlist.clear()
+        currentStageSong = stageSetlistPreferences.getString("current_song", "") ?: ""
         try {
             val array = org.json.JSONArray(stageSetlistPreferences.getString("entries", "[]") ?: "[]")
             for (i in 0 until array.length()) {
@@ -2826,7 +2827,10 @@ class MainActivity : Activity() {
                 put("custom", entry.custom)
             })
         }
-        stageSetlistPreferences.edit().putString("entries", array.toString()).apply()
+        stageSetlistPreferences.edit()
+            .putString("entries", array.toString())
+            .putString("current_song", currentStageSong)
+            .apply()
     }
 
 
@@ -2965,6 +2969,7 @@ class MainActivity : Activity() {
                 renderGrid()
             }
         }
+        saveStageSetlist()
         stageScreenRefresh?.invoke()
         Toast.makeText(this, "Música carregada: " + entry.songName, Toast.LENGTH_SHORT).show()
     }
@@ -3187,6 +3192,7 @@ class MainActivity : Activity() {
                             else {
                                 val currentIndex = stageSetlist.indexOf(entry)
                                 if (currentIndex >= 0) stageSetlist.removeAt(currentIndex)
+                                if (currentStageSong == entry.songName) currentStageSong = ""
                                 if (entry.custom && entry.toneName.startsWith("SETLIST ") &&
                                     stageSetlist.none { it.custom && it.toneName == entry.toneName }) {
                                     userTonePresets.removeAll { it.name == entry.toneName }
