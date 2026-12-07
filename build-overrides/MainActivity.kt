@@ -7444,7 +7444,7 @@ class MainActivity : Activity() {
         setPadEnabled(preset.padEnabled)
         if (selectedPadPackName != preset.selectedPadPackName) selectPadPack(preset.selectedPadPackName)
         selectedDrumKit = preset.selectedDrumKit.coerceIn(0, drumKits.lastIndex)
-        setDrumLevel(preset.drumLevel)
+        setDrumVolume(preset.drumLevel)
         setMode(preset.drumMode, persistProfile = false)
         setPadReverbLevel(preset.padReverb)
         setPadDelayLevel(preset.padDelay)
