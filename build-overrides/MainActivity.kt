@@ -446,7 +446,8 @@ class MainActivity : Activity() {
         val toneEqLow: Float = 0.5f,
         val toneEqMid: Float = 0.5f,
         val toneEqHigh: Float = 0.5f,
-        val masterCompressor: Float = 0f
+        val masterCompressor: Float = 0f,
+        val toneChorus: Float = 0f
     )
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
@@ -6010,7 +6011,8 @@ class MainActivity : Activity() {
                         toneEqLow = item.optDouble("toneEqLow", 0.5).toFloat().coerceIn(0f, 1f),
                         toneEqMid = item.optDouble("toneEqMid", 0.5).toFloat().coerceIn(0f, 1f),
                         toneEqHigh = item.optDouble("toneEqHigh", 0.5).toFloat().coerceIn(0f, 1f),
-                        masterCompressor = item.optDouble("masterCompressor", 0.0).toFloat().coerceIn(0f, 1f)
+                        masterCompressor = item.optDouble("masterCompressor", 0.0).toFloat().coerceIn(0f, 1f),
+                        toneChorus = item.optDouble("toneChorus", 0.0).toFloat().coerceIn(0f, 1f)
                     )
                 )
             }
@@ -6063,6 +6065,7 @@ class MainActivity : Activity() {
                     .put("toneEqMid", preset.toneEqMid.toDouble())
                     .put("toneEqHigh", preset.toneEqHigh.toDouble())
                     .put("masterCompressor", preset.masterCompressor.toDouble())
+                    .put("toneChorus", preset.toneChorus.toDouble())
             )
         }
         userTonePreferences.edit().putString(toneLibraryKey(), array.toString()).apply()
@@ -6536,7 +6539,8 @@ class MainActivity : Activity() {
                         toneEqLow = toneEqLow,
                         toneEqMid = toneEqMid,
                         toneEqHigh = toneEqHigh,
-                        masterCompressor = masterCompressor
+                        masterCompressor = masterCompressor,
+                        toneChorus = toneChorus
                     )
                 )
                 persistUserTonePresets()
@@ -6656,9 +6660,11 @@ class MainActivity : Activity() {
         toneEqMid = preset.toneEqMid.coerceIn(0f, 1f)
         toneEqHigh = preset.toneEqHigh.coerceIn(0f, 1f)
         masterCompressor = preset.masterCompressor.coerceIn(0f, 1f)
+        toneChorus = preset.toneChorus.coerceIn(0f, 1f)
         NativeSynth.setToneShaping(toneCutoff, toneDrive)
         NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
         NativeSynth.setMasterCompressor(masterCompressor)
+        NativeSynth.setChorus(toneChorus)
         savePerformanceControlSettings()
         saveProfileEffects()
         saveProfilePerformance()
