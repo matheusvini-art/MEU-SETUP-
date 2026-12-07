@@ -5650,7 +5650,7 @@ class MainActivity : Activity() {
         }
         val mappedAction = findPerformanceAction(channel, 0xB0, controller)
         if (mappedAction >= 0) {
-            val pressed = value >= 64
+            val pressed = value > 0
             val risingEdge = pressed && !performanceActionCcDown[mappedAction]
             performanceActionCcDown[mappedAction] = pressed
             if (risingEdge) applyPerformanceAction(mappedAction)
