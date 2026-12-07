@@ -893,7 +893,16 @@ class MainActivity : Activity() {
             else "Saída externa"
 
     private fun updateOutputButton() {
-        if (::outputButton.isInitialized) outputButton.text = selectedOutputLabel()
+        if (!::outputButton.isInitialized) return
+        val full = selectedOutputLabel()
+        outputButton.contentDescription = full
+        outputButton.text = when {
+            full.contains("SMK", true) -> "SMK · P2"
+            full.contains("Bluetooth", true) -> "BT"
+            full.contains("Alto-falante", true) -> "FALANTE"
+            full.contains("Fone", true) -> "FONE"
+            else -> "SAÍDA"
+        }
     }
 
     /**
@@ -2601,10 +2610,11 @@ class MainActivity : Activity() {
 
     private fun setMasterLevel(level: Float) {
         masterLevel = level.coerceIn(0f, 1.5f)
-        if (ready) NativeSynth.gain(masterLevel * audioFocusScale)
+        if (ready) NativeSynth.gain(if (masterMuted) 0f else masterLevel * audioFocusScale)
         val progress = (masterLevel / 1.5f * 100f).toInt()
         ui.post {
             masterVolumeSeek?.let { if (it.progress != progress) it.progress = progress }
+            updateMasterUi()
         }
     }
 
@@ -2619,6 +2629,7 @@ class MainActivity : Activity() {
         saveProfilePerformance()
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
         updatePadMeter()
+        ui.post { ambienceValueLabel?.text = (padVolume * 100f).toInt().toString() + "%" }
     }
 
     private fun setPadEnabled(enabled: Boolean) {
@@ -2760,18 +2771,28 @@ class MainActivity : Activity() {
     private fun updateQuickEffectButtons() {
         ui.post {
             quickReverbButton?.apply {
-                text = if (reverbEnabled) "REVERB ON" else "REVERB OFF"
-                background = if (reverbEnabled)
-                    rounded(Color.parseColor("#332B52"), Color.parseColor("#A78BFA"), 1, 10)
-                else
-                    rounded(Color.parseColor("#182432"), Color.parseColor("#293B4F"), 1, 10)
+                text = if (reverbEnabled) "ON" else "OFF"
+                background = rounded(
+                    if (reverbEnabled) Color.parseColor("#A78BFA") else Color.parseColor("#202630"),
+                    if (reverbEnabled) Color.parseColor("#A78BFA") else Color.parseColor("#303743"), 1, 9
+                )
+                setTextColor(if (reverbEnabled) Color.parseColor("#17130A") else Color.WHITE)
             }
             quickDelayButton?.apply {
-                text = if (delayEnabled) "DELAY ON" else "DELAY OFF"
-                background = if (delayEnabled)
-                    rounded(Color.parseColor("#183F58"), Color.parseColor("#39B9E8"), 1, 10)
-                else
-                    rounded(Color.parseColor("#182432"), Color.parseColor("#293B4F"), 1, 10)
+                text = if (delayEnabled) "ON" else "OFF"
+                background = rounded(
+                    if (delayEnabled) Color.parseColor("#3CA7F5") else Color.parseColor("#202630"),
+                    if (delayEnabled) Color.parseColor("#3CA7F5") else Color.parseColor("#303743"), 1, 9
+                )
+                setTextColor(if (delayEnabled) Color.parseColor("#10151B") else Color.WHITE)
+            }
+            ambienceButton?.apply {
+                text = if (padEnabled) "ON" else "OFF"
+                background = rounded(
+                    if (padEnabled) Color.parseColor("#36C9A5") else Color.parseColor("#202630"),
+                    if (padEnabled) Color.parseColor("#36C9A5") else Color.parseColor("#303743"), 1, 9
+                )
+                setTextColor(if (padEnabled) Color.parseColor("#10151B") else Color.WHITE)
             }
         }
     }
@@ -2785,6 +2806,7 @@ class MainActivity : Activity() {
         saveProfileEffects()
         syncEffects()
         updateReverbMeter()
+        ui.post { reverbValueLabel?.text = (reverbLevel * 100f).toInt().toString() + "%" }
     }
 
     private fun setDelayLevel(level: Float) {
@@ -2792,6 +2814,7 @@ class MainActivity : Activity() {
         saveProfileEffects()
         syncEffects()
         updateDelayMeter()
+        ui.post { delayValueLabel?.text = (delayLevel * 100f).toInt().toString() + "%" }
     }
 
     private fun updateDelayMeter() {
@@ -4025,8 +4048,8 @@ class MainActivity : Activity() {
     }
 
     private fun status(text: String, ok: Boolean) {
-        status.text = text
-        dot.background = GradientDrawable().apply {
+        if (::status.isInitialized) status.text = text
+        if (::dot.isInitialized) dot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (ok) Color.parseColor("#3DDC84") else Color.parseColor("#FF5555"))
         }
@@ -4034,7 +4057,7 @@ class MainActivity : Activity() {
 
     private fun updateRecordButton() {
         if (!::recordButton.isInitialized) return
-        recordButton.text = if (recordingActive) "■ PARAR" else "● GRAVAR"
+        recordButton.text = if (recordingActive) "■ STOP" else "● REC"
         recordButton.background = rounded(
             if (recordingActive) Color.parseColor("#702D36") else Color.parseColor("#173D35"),
             if (recordingActive) Color.parseColor("#C66A75") else Color.parseColor("#327B66"),
@@ -4201,13 +4224,14 @@ class MainActivity : Activity() {
     }
 
     private fun playDrumPad(index: Int) {
-        if (index !in 0..15) return
+        if (index !in 0..11) return
         animateDrumPad(index, true, 190L)
+        try { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Exception) {}
         if (customPadSamples.containsKey(index)) {
             NativeSynth.playCustomPad(index)
         } else {
             val note = drumPadNote(index)
-            NativeSynth.noteOn(9, note, 120)
+            NativeSynth.noteOn(9, note, shapePadVelocity(120))
             ui.postDelayed({ if (ready) NativeSynth.noteOff(9, note) }, 220)
         }
     }
