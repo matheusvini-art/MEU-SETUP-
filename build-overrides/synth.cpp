@@ -432,7 +432,14 @@ static void processCustomPads(float* samples, int32_t frames) {
                 position = 0.0;
                 break;
             }
-            const float value = sound->mono[sourceIndex] * 0.72f * drumGain * padGain;
+            // Interpolação linear evita degraus audíveis quando o sample e a saída
+            // trabalham em taxas diferentes (por exemplo 44,1 kHz -> 48 kHz).
+            const size_t nextIndex = std::min(sourceIndex + 1, count - 1);
+            const float fraction = static_cast<float>(position - static_cast<double>(sourceIndex));
+            const float current = sound->mono[sourceIndex];
+            const float next = sound->mono[nextIndex];
+            const float interpolated = current + (next - current) * fraction;
+            const float value = interpolated * 0.72f * drumGain * padGain;
             samples[frame * 2] += value;
             samples[frame * 2 + 1] += value;
             position += step;
@@ -756,11 +763,12 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
         // O segundo barramento é renderizado e processado separadamente.
         renderPadBusInto(mixed, frames, 0);
 
+        renderTestTone(mixed, frames);
+
+        // Master é o último controle de nível: teclado, pads, FX e tom de teste.
         const float masterGain = g_masterGain.load(std::memory_order_acquire);
         for (int i = 0; i < frames * 2; ++i)
             mixed[i] *= masterGain;
-
-        renderTestTone(mixed, frames);
         for (int i = 0; i < frames * 2; ++i)
             mixed[i] = masterSoftLimit(mixed[i]);
 
@@ -798,11 +806,12 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
 
             renderPadBusInto(g_floatBuffer.data(), count, 0);
 
+            renderTestTone(g_floatBuffer.data(), count);
+
+            // Mantém a mesma ordem do backend AAudio: Master após toda a soma.
             const float masterGain = g_masterGain.load(std::memory_order_acquire);
             for (size_t i = 0; i < sampleCount; ++i)
                 g_floatBuffer[i] *= masterGain;
-
-            renderTestTone(g_floatBuffer.data(), count);
 
             for (size_t i = 0; i < sampleCount; ++i)
                 g_floatBuffer[i] = masterSoftLimit(g_floatBuffer[i]);
@@ -1774,6 +1783,10 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_testToneTotalFrames.store(0, std::memory_order_release);
     g_audioPeakPercent.store(0, std::memory_order_release);
     g_masterGain.store(0.55f, std::memory_order_release);
+    g_filterStateLeft = 0.0f;
+    g_filterStateRight = 0.0f;
+    g_toneCutoff.store(1.0f, std::memory_order_release);
+    g_toneDrive.store(0.0f, std::memory_order_release);
     g_drumSampleGain.store(1.0f, std::memory_order_release);
     g_bursts.store(0, std::memory_order_release);
     g_autoBufferBursts.store(1, std::memory_order_release);
