@@ -1285,6 +1285,20 @@ class MainActivity : Activity() {
         }
     }
 
+    /** True when Android currently exposes a USB audio output endpoint. */
+    private fun usbAudioOutputPresent(): Boolean {
+        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+        return try {
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun audioCallbackCount(): Long {
         return try {
             Regex("CB:(\\d+)")
