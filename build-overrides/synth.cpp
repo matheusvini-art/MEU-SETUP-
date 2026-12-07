@@ -107,6 +107,10 @@ static std::atomic<float> g_toneCutoff{1.0f};
 static std::atomic<float> g_toneDrive{0.0f};
 static std::atomic<float> g_toneEqLow{0.5f}, g_toneEqMid{0.5f}, g_toneEqHigh{0.5f};
 static std::atomic<float> g_masterCompressor{0.0f};
+static std::atomic<float> g_chorusAmount{0.0f};
+static std::vector<float> g_chorusL, g_chorusR;
+static size_t g_chorusPos = 0;
+static float g_chorusPhase = 0.0f;
 static float g_compressorEnvelope = 0.0f;
 static float g_filterStateLeft = 0.0f;
 static float g_filterStateRight = 0.0f;
@@ -397,6 +401,11 @@ static bool prepareEffects() {
         g_delayR.assign(static_cast<size_t>(delayFrames), 0.0f);
         g_padDelayL.assign(static_cast<size_t>(delayFrames), 0.0f);
         g_padDelayR.assign(static_cast<size_t>(delayFrames), 0.0f);
+        const int chorusFrames = std::max(1, static_cast<int>(rate * 0.055f));
+        g_chorusL.assign(static_cast<size_t>(chorusFrames), 0.0f);
+        g_chorusR.assign(static_cast<size_t>(chorusFrames), 0.0f);
+        g_chorusPos = 0;
+        g_chorusPhase = 0.0f;
         const float times[4] = {0.0297f, 0.0371f, 0.0411f, 0.0437f};
         for (int i = 0; i < 4; ++i) {
             const int length = std::max(1, static_cast<int>(rate * times[i]));
@@ -501,6 +510,7 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     const float eqLow = padBus ? 0.5f : g_toneEqLow.load(std::memory_order_acquire);
     const float eqMid = padBus ? 0.5f : g_toneEqMid.load(std::memory_order_acquire);
     const float eqHigh = padBus ? 0.5f : g_toneEqHigh.load(std::memory_order_acquire);
+    const float chorusMix = padBus ? 0.0f : g_chorusAmount.load(std::memory_order_acquire);
     const float lowGain = powf(10.0f, (eqLow - 0.5f) * 18.0f / 20.0f);
     const float midGain = powf(10.0f, (eqMid - 0.5f) * 18.0f / 20.0f);
     const float highGain = powf(10.0f, (eqHigh - 0.5f) * 18.0f / 20.0f);
@@ -520,7 +530,7 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     const bool eqNeutral = std::fabs(eqLow - 0.5f) < 0.001f &&
         std::fabs(eqMid - 0.5f) < 0.001f && std::fabs(eqHigh - 0.5f) < 0.001f;
     if (reverbSetting == 0 && delaySetting == 0 && toneCutoff >= 0.999f &&
-        toneDrive <= 0.001f && eqNeutral) {
+        toneDrive <= 0.001f && eqNeutral && chorusMix <= 0.001f) {
         // A proteção final é aplicada depois da soma dos barramentos e do Master.
         return;
     }
@@ -556,6 +566,24 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
             const float highR = dryR - g_eqMidStateRight;
             dryL = lowL * lowGain + midL * midGain + highL * highGain;
             dryR = lowR * lowGain + midR * midGain + highR * highGain;
+        }
+        if (!padBus && chorusMix > 0.001f && !g_chorusL.empty() && !g_chorusR.empty()) {
+            const float rate = static_cast<float>(std::max(8000, g_rate));
+            const float modulation = sinf(g_chorusPhase);
+            const float delayMs = 20.0f + modulation * 5.0f;
+            const size_t delayFrames = static_cast<size_t>(
+                std::max(1.0f, delayMs * rate / 1000.0f));
+            const size_t size = g_chorusL.size();
+            const size_t readIndex = (g_chorusPos + size - std::min(delayFrames, size - 1)) % size;
+            const float delayedL = g_chorusL[readIndex];
+            const float delayedR = g_chorusR[readIndex];
+            g_chorusL[g_chorusPos] = dryL;
+            g_chorusR[g_chorusPos] = dryR;
+            if (++g_chorusPos >= size) g_chorusPos = 0;
+            g_chorusPhase += 6.28318530718f * 0.27f / rate;
+            if (g_chorusPhase >= 6.28318530718f) g_chorusPhase -= 6.28318530718f;
+            dryL += delayedR * chorusMix * 0.28f;
+            dryR += delayedL * chorusMix * 0.28f;
         }
         float wetL = 0.0f;
         float wetR = 0.0f;
@@ -1629,6 +1657,11 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetToneShaping(
     g_toneDrive.store(std::max(0.0f, std::min(1.0f, drive)), std::memory_order_release);
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetChorus(
+        JNIEnv*, jobject, jfloat amount) {
+    g_chorusAmount.store(std::max(0.0f, std::min(1.0f, amount)), std::memory_order_release);
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetMasterCompressor(
         JNIEnv*, jobject, jfloat amount) {
     g_masterCompressor.store(std::max(0.0f, std::min(1.0f, amount)), std::memory_order_release);
@@ -1949,6 +1982,11 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_toneEqMid.store(0.5f, std::memory_order_release);
     g_toneEqHigh.store(0.5f, std::memory_order_release);
     g_masterCompressor.store(0.0f, std::memory_order_release);
+    g_chorusAmount.store(0.0f, std::memory_order_release);
+    g_chorusL.clear();
+    g_chorusR.clear();
+    g_chorusPos = 0;
+    g_chorusPhase = 0.0f;
     g_compressorEnvelope = 0.0f;
     g_eqLowStateLeft = g_eqLowStateRight = 0.0f;
     g_eqMidStateLeft = g_eqMidStateRight = 0.0f;
