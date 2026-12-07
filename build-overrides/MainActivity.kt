@@ -65,6 +65,7 @@ class MainActivity : Activity() {
     private val drumPadGradients = mutableMapOf<Int, GradientDrawable>()
     private val drumPadFlashTokens = IntArray(16)
     private var padAnimationMode = 2
+    private var padAnimationStatusLabel: TextView? = null
     private var padAnimationLoopActive = false
     private var padAnimationEpochMs = 0L
     private var activityVisible = false
@@ -761,8 +762,7 @@ class MainActivity : Activity() {
             val cellWidth = ((width.toFloat() - outer * 2f - gap) / 2f).coerceAtLeast(1f)
             val cellHeight = ((height.toFloat() - outer * 2f - gap) / 2f).coerceAtLeast(1f)
             val colors = intArrayOf(
-                drumPads[0].color, drumPads[2].color,
-                drumPads[4].color, drumPads[7].color
+                padColor(0), padColor(2), padColor(4), padColor(7)
             )
             for (index in 0 until 4) {
                 val x = outer + (index % 2) * (cellWidth + gap)
@@ -781,8 +781,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun padAnimationName(mode: Int = padAnimationMode): String =
+        padAnimationOptions.firstOrNull { it.mode == mode }?.title ?: "Onda horizontal"
+
+    private fun updatePadAnimationStatusLabel() {
+        padAnimationStatusLabel?.text = "VISUAL · " + padAnimationName().uppercase(Locale.ROOT)
+    }
+
     private fun loadPadAnimationMode() {
         padAnimationMode = padPreferences.getInt("pad_animation_mode", 2).coerceIn(0, 5)
+        updatePadAnimationStatusLabel()
     }
 
     private fun canAnimatePadColors(): Boolean =
@@ -914,6 +922,7 @@ class MainActivity : Activity() {
                 padAnimationMode = selectedMode
                 padPreferences.edit().putInt("pad_animation_mode", padAnimationMode).apply()
                 updatePadAnimationLoop()
+                updatePadAnimationStatusLabel()
                 Toast.makeText(
                     this,
                     "Animação aplicada: " + padAnimationOptions.first { it.mode == selectedMode }.title,
@@ -2307,7 +2316,14 @@ class MainActivity : Activity() {
         side.addView(smkAction("✦  ANIMAÇÕES", Color.parseColor("#55C9E8")).apply {
             textSize = 9f
             setOnClickListener { showPadAnimationGallery() }
-        }, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
+        }, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(3) })
+        padAnimationStatusLabel = label("VISUAL · " + padAnimationName().uppercase(Locale.ROOT),
+            8, Color.parseColor("#67D7F0"), true).apply {
+            setPadding(dp(3), 0, dp(3), dp(5))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        side.addView(padAnimationStatusLabel)
 
         side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
         val padVolumeLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
