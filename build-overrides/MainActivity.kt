@@ -428,6 +428,10 @@ class MainActivity : Activity() {
         val delayEnabled: Boolean,
         val padEnabled: Boolean,
         val padVolume: Float,
+        val selectedDrumKit: Int = 0,
+        val selectedPadPackName: String = "WORSHIP GERAL",
+        val drumLevel: Float = 1f,
+        val drumMode: Boolean = false,
         val velocityCurve: Int,
         val transpose: Int = 0,
         val padReverb: Float = 0f,
@@ -2847,6 +2851,10 @@ class MainActivity : Activity() {
         delayEnabled = delayEnabled,
         padEnabled = padEnabled,
         padVolume = padVolume,
+        selectedDrumKit = selectedDrumKit,
+        selectedPadPackName = selectedPadPackName,
+        drumLevel = drumLevel,
+        drumMode = drumMode,
         velocityCurve = velocityCurve,
         transpose = transposeSemitones,
         padReverb = padReverbLevel,
@@ -6653,6 +6661,10 @@ class MainActivity : Activity() {
                         delayEnabled = item.optBoolean("delayEnabled", true),
                         padEnabled = item.optBoolean("padEnabled", false),
                         padVolume = item.optDouble("padVolume", 0.45).toFloat().coerceIn(0f, 1f),
+                        selectedDrumKit = item.optInt("selectedDrumKit", 0).coerceIn(0, drumKits.lastIndex),
+                        selectedPadPackName = item.optString("selectedPadPackName", "WORSHIP GERAL").take(36),
+                        drumLevel = item.optDouble("drumLevel", 1.0).toFloat().coerceIn(0f, 1f),
+                        drumMode = item.optBoolean("drumMode", false),
                         velocityCurve = item.optInt("velocityCurve", 0).coerceIn(0, 2),
                         transpose = item.optInt("transpose", 0).coerceIn(-12, 12),
                         padReverb = item.optDouble("padReverb", 0.0).toFloat().coerceIn(0f, 1f),
@@ -6708,6 +6720,10 @@ class MainActivity : Activity() {
                     .put("delayEnabled", preset.delayEnabled)
                     .put("padEnabled", preset.padEnabled)
                     .put("padVolume", preset.padVolume.toDouble())
+                    .put("selectedDrumKit", preset.selectedDrumKit)
+                    .put("selectedPadPackName", preset.selectedPadPackName)
+                    .put("drumLevel", preset.drumLevel.toDouble())
+                    .put("drumMode", preset.drumMode)
                     .put("velocityCurve", preset.velocityCurve)
                     .put("transpose", preset.transpose)
                     .put("padReverb", preset.padReverb.toDouble())
@@ -7284,6 +7300,10 @@ class MainActivity : Activity() {
                         delayEnabled = delayEnabled,
                         padEnabled = padEnabled,
                         padVolume = padVolume,
+                        selectedDrumKit = selectedDrumKit,
+                        selectedPadPackName = selectedPadPackName,
+                        drumLevel = drumLevel,
+                        drumMode = drumMode,
                         velocityCurve = velocityCurve,
                         transpose = transposeSemitones,
                         padReverb = padReverbLevel,
@@ -7416,6 +7436,10 @@ class MainActivity : Activity() {
         setDelayEnabled(preset.delayEnabled)
         setPadVolume(preset.padVolume)
         setPadEnabled(preset.padEnabled)
+        if (selectedPadPackName != preset.selectedPadPackName) selectPadPack(preset.selectedPadPackName)
+        selectedDrumKit = preset.selectedDrumKit.coerceIn(0, drumKits.lastIndex)
+        setDrumLevel(preset.drumLevel)
+        setMode(preset.drumMode, persistProfile = false)
         setPadReverbLevel(preset.padReverb)
         setPadDelayLevel(preset.padDelay)
         setPadReverbEnabled(preset.padReverbEnabled)
