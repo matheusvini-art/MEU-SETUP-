@@ -3909,6 +3909,7 @@ class MainActivity : Activity() {
         renderGrid()
         Toast.makeText(this, preset.name + " carregado · " + preset.collection, Toast.LENGTH_SHORT).show()
         status("Preset de performance ativo · " + preset.name, true)
+        refreshStageScreen()
     }
 
     private fun toneCategoryRange(category: String, synthFamily: String = selectedSynthFamily): IntRange? =
@@ -4614,6 +4615,7 @@ class MainActivity : Activity() {
             updatePadMeter()
         }
         updateMasterUi()
+        refreshStageScreen()
     }
     private fun sendTouchPitchBend(value14: Int) {
         if (!ready) return
@@ -7523,6 +7525,7 @@ class MainActivity : Activity() {
         updateDrumLibraryHeader()
         renderGrid()
         status("Timbre personalizado carregado · ${preset.name}", true)
+        refreshStageScreen()
     }
 
     private fun diagnosticReport(): String {
@@ -7775,6 +7778,7 @@ class MainActivity : Activity() {
         toneNameLabel?.text = activeToneName
         updateDrumLibraryHeader()
         renderGrid()
+        refreshStageScreen()
     }
 
     private fun markBurst(row: LinearLayout, selected: Int) {
