@@ -1002,6 +1002,7 @@ class MainActivity : Activity() {
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
         outputChoices = queryOutputChoices()
+        lastDetectedSmkAudioOutputId = preferredKeyboardOutputId() ?: -1
         // A arquitetura de áudio não depende do tamanho da tela: todos os aparelhos
         // tentam AAudio primeiro e usam AudioTrack somente se o stream não iniciar
         // ou se o callback nativo não começar a processar áudio.
@@ -1285,10 +1286,8 @@ class MainActivity : Activity() {
             // USB de áudio, ele alimenta fisicamente o P2 do teclado; por isso
             // pedimos essa rota especificamente para o AudioTrack do tablet.
             // Uma escolha manual continua tendo prioridade sobre o SMK automático.
-            val automaticTabletTarget = if (
-                resources.configuration.smallestScreenWidthDp >= 600 &&
-                !outputManuallySelected
-            ) preferredKeyboardOutputId() ?: -1 else -1
+            val automaticTabletTarget = if (!outputManuallySelected)
+                preferredKeyboardOutputId() ?: -1 else -1
             val targetDeviceId = when {
                 selectedOutputDeviceId > 0 -> selectedOutputDeviceId
                 automaticTabletTarget > 0 -> automaticTabletTarget
@@ -1431,6 +1430,58 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestAutomaticAudioRoute(deviceId: Int, reason: String) {
+        if (activityDestroyed || !ready || outputManuallySelected) return
+        if (useAudioTrackBackend) {
+            scheduleTabletAudioRouteRefresh()
+            return
+        }
+
+        val requestId = outputRouteRequest.incrementAndGet()
+        try {
+            outputRouteExecutor.execute routeTask@{
+                if (activityDestroyed || requestId != outputRouteRequest.get()) return@routeTask
+                val target = if (deviceId > 0) deviceId else -1
+                var routeOk = try { NativeSynth.setOutputDevice(target) } catch (_: Exception) { false }
+                if (!routeOk && target > 0) {
+                    // Se o endpoint USB desaparecer entre a consulta e a abertura,
+                    // não preserve um ID morto: reabra imediatamente a rota padrão.
+                    routeOk = try { NativeSynth.setOutputDevice(-1) } catch (_: Exception) { false }
+                }
+                if (!routeOk && target <= 0) {
+                    val speakerId = internalSpeakerDeviceId()
+                    if (speakerId > 0) {
+                        routeOk = try { NativeSynth.setOutputDevice(speakerId) } catch (_: Exception) { false }
+                    }
+                }
+                val activeId = try { NativeSynth.activeOutputDeviceId() } catch (_: Exception) { 0 }
+                val requestedId = try { NativeSynth.requestedOutputDeviceId() } catch (_: Exception) { -1 }
+                if (routeOk && activeId > 0) lastWorkingOutputDeviceId = activeId
+                ui.post {
+                    if (activityDestroyed || requestId != outputRouteRequest.get() ||
+                        outputManuallySelected) return@post
+                    val actuallyOnSmk = deviceId > 0 && activeId == deviceId
+                    when {
+                        !routeOk -> status("Não foi possível recuperar a saída de áudio · verifique o áudio do Android", false)
+                        deviceId > 0 && !actuallyOnSmk ->
+                            status("SMK conectado, mas o Android manteve a rota padrão. Confira a saída USB no sistema.", false)
+                        deviceId > 0 -> status("Áudio direcionado para a saída P2 do SMK-37", true)
+                        else -> status(reason, true)
+                    }
+                    if (::info.isInitialized) {
+                        info.text = lastAudioDiagnostics + " · rota solicitada: " +
+                            (if (requestedId > 0) requestedId.toString() else "AUTO") +
+                            " · rota ativa: " + activeId
+                    }
+                    updateOutputButton()
+                    updateLivePerformanceInfo()
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            status("Não foi possível renegociar a saída de áudio", false)
+        }
+    }
+
     private fun queryOutputChoices(): List<OutputChoice> {
         val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
         val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
@@ -1479,20 +1530,22 @@ class MainActivity : Activity() {
      * É essa saída USB que alimenta o conector P2 físico do teclado.
      * Em AUTO, priorizamos esse endpoint enquanto ele estiver conectado.
      */
+    private fun isSmkUsbAudioDevice(device: AudioDeviceInfo): Boolean {
+        val usbAudio = device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+        val product = device.productName.toString()
+        return usbAudio && (
+            product.contains("SMK", true) ||
+            product.contains("M-VAVE", true) ||
+            product.contains("M VAVE", true)
+        )
+    }
+
     private fun preferredKeyboardOutputId(): Int? {
         val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
         return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { device ->
-                val usbAudio = device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
-                val product = device.productName.toString()
-                usbAudio && (
-                    product.contains("SMK", true) ||
-                    product.contains("M-VAVE", true) ||
-                    product.contains("M VAVE", true)
-                )
-            }?.id
+            .firstOrNull { isSmkUsbAudioDevice(it) }?.id
     }
 
     private fun internalSpeakerDeviceId(): Int {
@@ -1619,7 +1672,11 @@ class MainActivity : Activity() {
     }
 
     private fun onAudioDevicesChanged() {
+        val previousSmkId = lastDetectedSmkAudioOutputId
         outputChoices = queryOutputChoices()
+        val currentSmkId = preferredKeyboardOutputId() ?: -1
+        val smkEndpointChanged = currentSmkId != previousSmkId
+        lastDetectedSmkAudioOutputId = currentSmkId
 
         var manualRouteWasLost = false
         if (outputManuallySelected) {
@@ -1632,17 +1689,28 @@ class MainActivity : Activity() {
             }
         }
 
-        // AUTO acompanha o roteamento nativo do Android. Só limpamos uma rota
-        // manual quando o dispositivo selecionado realmente foi desconectado.
-        if (!outputManuallySelected && ready) {
+        if (!outputManuallySelected) {
             selectedOutputDeviceId = -1
-            if (manualRouteWasLost) {
-                requestOutputRoute(-1, "Rota automática Android restaurada")
+            if (ready && (smkEndpointChanged || manualRouteWasLost)) {
+                val targetId = currentSmkId
+                val reason = if (targetId > 0)
+                    "SMK-37 conectado · renegociando saída USB/P2"
+                else
+                    "SMK-37 removido · alto-falante/saída padrão restaurada"
+                if (useAudioTrackBackend) {
+                    scheduleTabletAudioRouteRefresh()
+                } else {
+                    requestAutomaticAudioRoute(targetId, reason)
+                }
+            } else if (ready && useAudioTrackBackend &&
+                (tabletAudioTrack == null || !tabletTrackRunning)) {
+                // Um erro de escrita pode parar o AudioTrack sem um evento USB
+                // correspondente. Não deixamos o motor ficar mudo indefinidamente.
+                scheduleTabletAudioRouteRefresh()
             }
         }
 
         updateOutputButton()
-        if (useAudioTrackBackend) scheduleTabletAudioRouteRefresh()
     }
 
     private fun scheduleTabletAudioRouteRefresh() {
