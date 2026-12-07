@@ -104,7 +104,8 @@ object NativeSynth {
     fun setDelayTimeMs(milliseconds: Int) = nativeSetDelayTimeMs(milliseconds.coerceIn(20, 1550))
     fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
         nativeLoadCustomPad(pad, samples, sampleRate)
-    fun playCustomPad(pad: Int) = nativeEvent(PAD_PLAY, pad, 0, 0)
+    fun playCustomPad(pad: Int, velocity: Int = 100) =
+        nativeEvent(PAD_PLAY, pad, velocity.coerceIn(1, 127), 0)
     fun clearCustomPad(pad: Int) = nativeClearCustomPad(pad)
     fun startRecording(fileDescriptor: Int): Boolean = nativeStartRecording(fileDescriptor)
     fun stopRecording(): Long = nativeStopRecording()
