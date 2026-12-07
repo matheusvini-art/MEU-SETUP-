@@ -163,6 +163,8 @@ class MainActivity : Activity() {
     @Volatile private var toneEqHigh = 0.5f
     @Volatile private var masterCompressor = 0.0f
     @Volatile private var toneChorus = 0.0f
+    @Volatile private var delaySyncMode = 0
+    @Volatile private var delayManualMs = 340
     private data class PerformanceHeldNote(val channel: Int, val notes: IntArray, val velocity: Int)
     private val performanceHeldNotes = linkedMapOf<Int, PerformanceHeldNote>()
     private val directPerformanceNotes = mutableMapOf<Int, IntArray>()
@@ -758,6 +760,7 @@ class MainActivity : Activity() {
                     NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
                     NativeSynth.setMasterCompressor(masterCompressor)
                     NativeSynth.setChorus(toneChorus)
+                    NativeSynth.setDelayTimeMs(currentDelayTimeMs())
                     restoreSavedPadSamples()
 
                     if (!outputManuallySelected) {
@@ -2399,6 +2402,7 @@ class MainActivity : Activity() {
         addPerformanceSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
             performanceTempo = it
             savePerformanceControlSettings()
+            applyDelayTime()
         }
         addPerformanceSlider("GATE / DURAÇÃO", performanceGate, 100, "%", 10) {
             performanceGate = it
@@ -4820,8 +4824,27 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun currentDelayTimeMs(): Int {
+        if (delaySyncMode == 0) return delayManualMs.coerceIn(20, 1550)
+        val beatMs = 60000.0 / performanceTempo.coerceIn(30, 240)
+        val multiplier = when (delaySyncMode) {
+            1 -> 1.0
+            2 -> 0.5
+            3 -> 0.75
+            4 -> 0.25
+            5 -> 1.5
+            else -> 0.5
+        }
+        return (beatMs * multiplier).toInt().coerceIn(20, 1550)
+    }
+
+    private fun applyDelayTime() {
+        if (ready) NativeSynth.setDelayTimeMs(currentDelayTimeMs())
+    }
+
     private fun syncEffects() {
         if (ready) {
+            NativeSynth.setDelayTimeMs(currentDelayTimeMs())
             NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
             NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
             NativeSynth.setToneShaping(toneCutoff, toneDrive)
@@ -5521,6 +5544,8 @@ class MainActivity : Activity() {
         toneEqHigh = p.getFloat("eq_high", 0.5f).coerceIn(0f, 1f)
         masterCompressor = p.getFloat("master_compressor", 0f).coerceIn(0f, 1f)
         toneChorus = p.getFloat("tone_chorus", 0f).coerceIn(0f, 1f)
+        delaySyncMode = p.getInt("delay_sync_mode", 0).coerceIn(0, 5)
+        delayManualMs = p.getInt("delay_manual_ms", 340).coerceIn(20, 1550)
     }
 
     private fun savePerformanceControlSettings() {
@@ -5546,6 +5571,8 @@ class MainActivity : Activity() {
             .putFloat("eq_high", toneEqHigh)
             .putFloat("master_compressor", masterCompressor)
             .putFloat("tone_chorus", toneChorus)
+            .putInt("delay_sync_mode", delaySyncMode)
+            .putInt("delay_manual_ms", delayManualMs)
             .apply()
     }
 
@@ -5870,7 +5897,7 @@ class MainActivity : Activity() {
 
         section("ARPEGIADOR E REPETIÇÃO", "Os parâmetros são salvos e compartilhados pelos dois modos.")
         addSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
-            performanceTempo = it; savePerformanceControlSettings()
+            performanceTempo = it; savePerformanceControlSettings(); applyDelayTime()
         }
         addSlider("DURAÇÃO / GATE", performanceGate, 100, "%", 10) {
             performanceGate = it; savePerformanceControlSettings()
@@ -5967,6 +5994,20 @@ class MainActivity : Activity() {
         }
         addSlider("DELAY", (delayLevel * 100).toInt(), 100) {
             setDelayLevel(it / 100f); if (it > 0 && !delayEnabled) setDelayEnabled(true)
+        }
+        val delayDivisions = arrayOf("MANUAL", "1/4 · SEMÍNIMA", "1/8 · COLCHEIA",
+            "1/8 PONTUADA", "1/16 · SEMICOLCHEIA", "1/4 PONTUADA")
+        choiceButton("DELAY SYNC · " + delayDivisions[delaySyncMode], delayDivisions, delaySyncMode) {
+            delaySyncMode = it
+            savePerformanceControlSettings()
+            applyDelayTime()
+        }
+        if (delaySyncMode == 0) {
+            addSlider("TEMPO DO DELAY", delayManualMs, 1550, " ms", 20) {
+                delayManualMs = it
+                savePerformanceControlSettings()
+                applyDelayTime()
+            }
         }
 
         section("FADERS DO APP · MAPA DO SMK", "F1 Master · F2 Ambiente · F3 Reverb · F4 Delay. Vincule os controles físicos em Configurações → Controles físicos.")
