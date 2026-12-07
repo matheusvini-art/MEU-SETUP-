@@ -19,6 +19,9 @@ object NativeSynth {
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeScheduleNoteOff(channel: Int, note: Int, delayFrames: Int)
     private external fun nativeScheduleNoteOn(channel: Int, note: Int, velocity: Int, delayFrames: Int)
+    private external fun nativeScheduleNotePair(
+        channel: Int, note: Int, velocity: Int, startDelayFrames: Int, releaseFrames: Int
+    )
     private external fun nativeAudioFramePosition(): Long
     private external fun nativeTestTone()
     private external fun nativeActivateAudioTrackOutput(): Boolean
@@ -62,6 +65,9 @@ object NativeSynth {
         nativeScheduleNoteOff(ch, key, delayFrames.coerceAtLeast(1))
     fun scheduleNoteOn(ch: Int, key: Int, velocity: Int, delayFrames: Int) =
         nativeScheduleNoteOn(ch, key, velocity.coerceIn(1, 127), delayFrames.coerceAtLeast(0))
+    fun scheduleNotePair(ch: Int, key: Int, velocity: Int, startDelayFrames: Int, releaseFrames: Int) =
+        nativeScheduleNotePair(ch, key, velocity.coerceIn(1, 127),
+            startDelayFrames.coerceAtLeast(0), releaseFrames.coerceAtLeast(1))
     fun audioFramePosition(): Long = nativeAudioFramePosition()
     fun cc(ch: Int, num: Int, value: Int) = nativeEvent(CC, ch, num, value)
     fun bend(ch: Int, value14: Int) = nativeEvent(BEND, ch, value14, 0)
