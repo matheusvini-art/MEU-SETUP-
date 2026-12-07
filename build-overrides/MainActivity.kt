@@ -1127,13 +1127,22 @@ class MainActivity : Activity() {
                             "Saída solicitada · ${selectedOutputLabel()}"
                         )
                     } else {
-                        status(
-                            if (useAudioTrackBackend)
-                                "Áudio preparado · AudioTrack · rota automática Android"
-                            else
-                                "Áudio preparado · AAudio · rota automática Android",
-                            true
-                        )
+                        val smkOutputId = preferredKeyboardOutputId()
+                        lastDetectedSmkAudioOutputId = smkOutputId ?: -1
+                        if (!useAudioTrackBackend && smkOutputId != null) {
+                            requestAutomaticAudioRoute(
+                                smkOutputId,
+                                "SMK-37 detectado · direcionando áudio para a saída P2"
+                            )
+                        } else {
+                            status(
+                                if (useAudioTrackBackend)
+                                    "Áudio preparado · mixer Android · rota automática"
+                                else
+                                    "Áudio preparado · AAudio · rota automática",
+                                true
+                            )
+                        }
                     }
                     // As animações são visuais e não podem depender do backend de áudio.
                     updatePadAnimationLoop()
@@ -10658,6 +10667,38 @@ class MainActivity : Activity() {
             NativeSynth.gain(if (audioFocusScale > 0f) masterLevel * audioFocusScale else 0f)
             val audioState = NativeSynth.info()
             if (::info.isInitialized) info.text = audioState
+
+            // Uma troca de cabo pode acontecer enquanto o app está em segundo plano.
+            // Ao voltar, reconcilia MIDI e rota sem reiniciar os SoundFonts.
+            scheduleMidiReconnect()
+            val smkOutputId = preferredKeyboardOutputId()
+            if (!outputManuallySelected) {
+                if (useAudioTrackBackend) {
+                    val track = tabletAudioTrack
+                    val currentRouteId = track?.routedDevice?.id ?: 0
+                    val routeStillExists = outputChoices.any { it.deviceId == currentRouteId }
+                    if (!tabletTrackRunning || track == null ||
+                        (smkOutputId != null && currentRouteId != smkOutputId) ||
+                        (smkOutputId == null && currentRouteId > 0 && !routeStillExists)) {
+                        scheduleTabletAudioRouteRefresh()
+                    }
+                } else {
+                    val requestedId = NativeSynth.requestedOutputDeviceId()
+                    val activeId = NativeSynth.activeOutputDeviceId()
+                    when {
+                        smkOutputId != null && requestedId != smkOutputId && activeId != smkOutputId ->
+                            requestAutomaticAudioRoute(
+                                smkOutputId,
+                                "SMK-37 reconectado · saída P2 restaurada"
+                            )
+                        smkOutputId == null && requestedId > 0 ->
+                            requestAutomaticAudioRoute(
+                                -1,
+                                "Sem USB de áudio · alto-falante/saída padrão restaurada"
+                            )
+                    }
+                }
+            }
         }
     }
 
