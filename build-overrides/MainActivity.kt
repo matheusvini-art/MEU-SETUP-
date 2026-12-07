@@ -2698,8 +2698,8 @@ class MainActivity : Activity() {
                     ?: transformVirtualNote(inputNote)
                 if (ready) NativeSynth.noteOff(0, outputNote)
             },
-            baseMidiNote = 48,
-            octaveCount = 2
+            baseMidiNote = 36,
+            octaveCount = 3
         ).apply {
             setTouchEnabled(virtualKeyboardTouchEnabled)
             setBackgroundColor(Color.TRANSPARENT)
