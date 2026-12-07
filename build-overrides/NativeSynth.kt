@@ -26,6 +26,7 @@ object NativeSynth {
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
     private external fun nativeSetDrumVolume(volume: Float)
     private external fun nativeSetEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
+    private external fun nativeSetPadEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
     private external fun nativeClearCustomPad(pad: Int)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
@@ -57,8 +58,12 @@ object NativeSynth {
         nativeSetDrumVolume(level)
         nativeEvent(CC, 9, 7, (level * 127f).toInt().coerceIn(0, 127))
     }
+    /** Efeitos exclusivos do barramento do teclado. */
     fun setEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
         nativeSetEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f), reverbEnabled, delayEnabled)
+    /** Efeitos exclusivos do barramento dos pads e bateria. */
+    fun setPadEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
+        nativeSetPadEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f), reverbEnabled, delayEnabled)
     fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
         nativeLoadCustomPad(pad, samples, sampleRate)
     fun playCustomPad(pad: Int) = nativeEvent(PAD_PLAY, pad, 0, 0)
