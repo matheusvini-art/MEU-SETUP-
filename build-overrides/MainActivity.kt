@@ -3310,7 +3310,7 @@ class MainActivity : Activity() {
         selectedDrumKit = selectedDrumKit,
         selectedPadPackName = selectedPadPackName,
         drumLevel = drumLevel,
-        drumMode = drumMode,
+        drumMode = false,
         velocityCurve = velocityCurve,
         transpose = transposeSemitones,
         padReverb = padReverbLevel,
@@ -3405,6 +3405,7 @@ class MainActivity : Activity() {
 
     private fun recallStageSetlistEntry(entry: StageSetlistEntry) {
         if (!ready) return
+        ensureMelodicMode()
         currentStageSong = entry.songName
         clearPerformanceState()
         releasePhysicalMidiState()
@@ -4334,6 +4335,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyFactoryTonePreset(preset: FactoryTonePreset) {
+        ensureMelodicMode()
         if (!ready) {
             Toast.makeText(this, "O áudio ainda está carregando.", Toast.LENGTH_SHORT).show()
             return
@@ -4889,6 +4891,11 @@ class MainActivity : Activity() {
         updateDrumLibraryHeader()
         renderGrid()
     }
+
+    private fun ensureMelodicMode() {
+        if (drumMode) setMode(false, persistProfile = true)
+    }
+
     private fun setUiProfile(live: Boolean) {
         val profileChanged = liveProfile != live
         if (profileChanged) {
@@ -7440,6 +7447,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyImportedSoundFont(pack: SoundFontPack, preset: SoundFontPreset) {
+        ensureMelodicMode()
         activeToneName = "${pack.name} · ${preset.name}"
         activeToneSf = pack.slot
         activeToneBank = preset.bank.coerceIn(0, 16383)
@@ -7783,6 +7791,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyUserTonePreset(preset: UserTonePreset) {
+        ensureMelodicMode()
         if (!ready) {
             Toast.makeText(this, "O áudio ainda está carregando", Toast.LENGTH_SHORT).show()
             return
@@ -7809,7 +7818,7 @@ class MainActivity : Activity() {
         if (selectedPadPackName != preset.selectedPadPackName) selectPadPack(preset.selectedPadPackName)
         selectedDrumKit = preset.selectedDrumKit.coerceIn(0, drumKits.lastIndex)
         setDrumVolume(preset.drumLevel)
-        setMode(preset.drumMode, persistProfile = false)
+        setMode(false, persistProfile = false)
         setPadReverbLevel(preset.padReverb)
         setPadDelayLevel(preset.padDelay)
         setPadReverbEnabled(preset.padReverbEnabled)
@@ -8097,6 +8106,7 @@ class MainActivity : Activity() {
     }
 
     private fun choose(i: Int) {
+        ensureMelodicMode()
         // Troca segura de timbre: nenhuma nota antiga atravessa a mudança de programa.
         clearPerformanceState()
         releasePhysicalMidiState()
