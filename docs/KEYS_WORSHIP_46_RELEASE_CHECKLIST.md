@@ -19,7 +19,7 @@
 ## Setlist e cenas
 - [x] 13. Setlist persistente para repertório ao vivo.
 - [x] 14. Captura de uma cena completa ao adicionar música.
-- [x] 15. Cena salva inclui timbre, níveis, efeitos e performance.
+- [x] 15. Cena salva inclui timbre, mixer, kit, pack de pads, níveis, efeitos e performance.
 - [x] 16. Reordenação de músicas na setlist.
 - [x] 17. Renomeação de músicas.
 - [x] 18. Remoção de músicas com limpeza de cenas órfãs.
@@ -62,7 +62,7 @@
 - Tap Tempo com mediana de vários toques e reancoragem do relógio.
 - Delay manual ou sincronizado ao BPM, com divisão rítmica.
 - EQ de três bandas com valores em dB, Chorus estéreo e compressor Master.
-- Parâmetros de FX incluídos nos presets e nas cenas.
+- Parâmetros de FX, kit, pack de pads e modo de bateria incluídos nos presets e nas cenas.
 - Samples de pads em estéreo, com interpolação de taxa de amostragem, fades anti-click e resposta à velocidade.
 - Polifonia FluidSynth ajustada para 96 vozes por instância, buscando equilíbrio de sustain e CPU móvel.
 - Serviço Android em primeiro plano para melhorar a continuidade da sessão ao alternar aplicativos.
