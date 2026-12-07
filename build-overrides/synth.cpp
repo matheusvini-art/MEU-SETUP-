@@ -97,6 +97,10 @@ static std::atomic<bool> g_recoveryPending{false};
 static std::atomic<int32_t> g_audioPeakPercent{0};
 // Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
 static std::atomic<float> g_masterGain{0.55f};
+static std::atomic<float> g_toneCutoff{1.0f};
+static std::atomic<float> g_toneDrive{0.0f};
+static float g_filterStateLeft = 0.0f;
+static float g_filterStateRight = 0.0f;
 static std::atomic<float> g_drumSampleGain{1.0f};
 static std::atomic<float> g_customPadVolume[16] = {
     1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
@@ -471,6 +475,11 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
         ? (padBus ? g_padReverbAmount : g_reverbAmount).load(std::memory_order_acquire) : 0;
     const int delaySetting = (padBus ? g_padDelayEnabled : g_delayEnabled).load(std::memory_order_acquire)
         ? (padBus ? g_padDelayAmount : g_delayAmount).load(std::memory_order_acquire) : 0;
+    const float toneCutoff = padBus ? 1.0f : g_toneCutoff.load(std::memory_order_acquire);
+    const float toneDrive = padBus ? 0.0f : g_toneDrive.load(std::memory_order_acquire);
+    const float cutoffHz = 120.0f + toneCutoff * toneCutoff * 17880.0f;
+    const float filterAlpha = 1.0f - expf(-6.28318530718f * cutoffHz /
+        static_cast<float>(std::max(8000, g_rate)));
 
     auto& delayL = padBus ? g_padDelayL : g_delayL;
     auto& delayR = padBus ? g_padDelayR : g_delayR;
@@ -479,7 +488,7 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     auto* reverbPos = padBus ? g_padReverbPos : g_reverbPos;
     auto* reverbDamp = padBus ? g_padReverbDamp : g_reverbDamp;
 
-    if (reverbSetting == 0 && delaySetting == 0) {
+    if (reverbSetting == 0 && delaySetting == 0 && toneCutoff >= 0.999f && toneDrive <= 0.001f) {
         for (int i = 0; i < frames * 2; ++i)
             samples[i] = std::max(-1.0f, std::min(1.0f, samples[i]));
         return;
@@ -489,8 +498,20 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     const float delayMix = delaySetting / 1000.0f;
     const float feedback = 0.70f;
     for (int frame = 0; frame < frames; ++frame) {
-        const float dryL = samples[frame * 2];
-        const float dryR = samples[frame * 2 + 1];
+        float dryL = samples[frame * 2];
+        float dryR = samples[frame * 2 + 1];
+        if (!padBus && toneCutoff < 0.999f) {
+            g_filterStateLeft += filterAlpha * (dryL - g_filterStateLeft);
+            g_filterStateRight += filterAlpha * (dryR - g_filterStateRight);
+            dryL = g_filterStateLeft;
+            dryR = g_filterStateRight;
+        }
+        if (!padBus && toneDrive > 0.001f) {
+            const float driveGain = 1.0f + toneDrive * 11.0f;
+            const float normalizer = tanhf(driveGain);
+            dryL = tanhf(dryL * driveGain) / normalizer;
+            dryR = tanhf(dryR * driveGain) / normalizer;
+        }
         float wetL = 0.0f;
         float wetR = 0.0f;
 
@@ -1442,6 +1463,12 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
             static_cast<int>(std::max(0.0f, std::min(1.0f, reverb)) * 1000.0f),
             static_cast<int>(std::max(0.0f, std::min(1.0f, delay)) * 1000.0f)});
     }
+}
+
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetToneShaping(
+        JNIEnv*, jobject, jfloat cutoff, jfloat drive) {
+    g_toneCutoff.store(std::max(0.0f, std::min(1.0f, cutoff)), std::memory_order_release);
+    g_toneDrive.store(std::max(0.0f, std::min(1.0f, drive)), std::memory_order_release);
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPadEffects(
