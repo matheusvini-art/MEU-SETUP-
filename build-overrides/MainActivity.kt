@@ -5580,9 +5580,10 @@ class MainActivity : Activity() {
                         val nowFrame = NativeSynth.audioFramePosition()
                         val intervalFrames = (sampleRate.toLong() * interval / 1000L).coerceAtLeast(1L)
                         if (performanceNextFrame == 0L) performanceNextFrame = nowFrame + sampleRate / 100L
-                        // Se a thread acordar atrasada, pula batidas perdidas e preserva a grade musical.
-                        while (performanceNextFrame <= nowFrame + sampleRate / 200L)
-                            performanceNextFrame += intervalFrames
+                        // Pequenos atrasos do Handler não descartam a batida: ela entra no próximo bloco.
+                        // Se perdeu mais de um ciclo inteiro, reancora sem tentar "correr atrás" em rajadas.
+                        if (performanceNextFrame < nowFrame - intervalFrames)
+                            performanceNextFrame = nowFrame
                         val startDelayFrames = (performanceNextFrame - nowFrame)
                             .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
                         val releaseFrames = (sampleRate.toLong() * duration / 1000L)
