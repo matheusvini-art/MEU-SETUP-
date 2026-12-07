@@ -3098,6 +3098,11 @@ class MainActivity : Activity() {
                             else {
                                 val currentIndex = stageSetlist.indexOf(entry)
                                 if (currentIndex >= 0) stageSetlist.removeAt(currentIndex)
+                                if (entry.custom && entry.toneName.startsWith("SETLIST ") &&
+                                    stageSetlist.none { it.custom && it.toneName == entry.toneName }) {
+                                    userTonePresets.removeAll { it.name == entry.toneName }
+                                    persistUserTonePresets()
+                                }
                                 saveStageSetlist()
                                 showStageSetlist()
                             }
