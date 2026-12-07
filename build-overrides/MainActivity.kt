@@ -970,7 +970,7 @@ class MainActivity : Activity() {
         // Comportamento original: o Android escolhe automaticamente a saída de mídia.
         // Com o SMK USB conectado, o sistema pode encaminhar o áudio para a saída AUDIO
         // do teclado; o alto-falante continua disponível no seletor.
-        selectedOutputDeviceId = -1
+        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
         outputManuallySelected = false
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, ui)
         @Suppress("DEPRECATION")
@@ -1005,7 +1005,10 @@ class MainActivity : Activity() {
                 // rota USB muda e o fluxo deixa de chegar à saída física. Neles usamos
                 // AudioTrack desde o início: o mixer do Android administra USB, P2 e alto-falantes.
                 val preferTabletMixer = resources.configuration.smallestScreenWidthDp >= 600
-                val aaudioStarted = if (preferTabletMixer) false else NativeSynth.start(gm, kw, -1)
+                // Em AUTO, o SMK USB tem prioridade porque sua saída USB alimenta o P2 físico.
+                // Sem o teclado conectado, -1 mantém a rota padrão do Android.
+                val startupOutputId = if (selectedOutputDeviceId > 0) selectedOutputDeviceId else -1
+                val aaudioStarted = if (preferTabletMixer) false else NativeSynth.start(gm, kw, startupOutputId)
                 var aaudioHealthy = false
                 if (aaudioStarted) {
                     val callbacksBefore = audioCallbackCount()
@@ -1070,22 +1073,22 @@ class MainActivity : Activity() {
 
                     if (!outputManuallySelected) {
                         outputChoices = queryOutputChoices()
-                        // AUTO precisa deixar a decisão com o Android. Não força a USB
-                        // do SMK: em alguns aparelhos isso prende a reprodução numa rota
-                        // que está enumerada, mas não é a saída ativa desejada.
-                        selectedOutputDeviceId = -1
+                        selectedOutputDeviceId = preferredKeyboardOutputId() ?: -1
                     }
-                    if (outputManuallySelected && selectedOutputDeviceId > 0) {
+                    if (selectedOutputDeviceId > 0) {
                         requestOutputRoute(
                             selectedOutputDeviceId,
-                            "Saída solicitada · ${selectedOutputLabel()}"
+                            if (outputManuallySelected)
+                                "Saída solicitada · ${selectedOutputLabel()}"
+                            else
+                                "Saída AUDIO do SMK · P2 selecionada automaticamente"
                         )
                     } else {
                         status(
                             if (useAudioTrackBackend)
-                                "Áudio preparado · compatibilidade Android (AudioTrack)"
+                                "Áudio preparado · AudioTrack · rota padrão Android (sem SMK USB)"
                             else
-                                "Áudio preparado · baixa latência (AAudio)",
+                                "Áudio preparado · AAudio · rota padrão Android (sem SMK USB)",
                             true
                         )
                     }
@@ -1239,7 +1242,14 @@ class MainActivity : Activity() {
                 manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                     .firstOrNull { it.id == selectedOutputDeviceId }
             } else null
-            if (preferred != null) track.setPreferredDevice(preferred)
+            if (selectedOutputDeviceId > 0 && preferred == null) {
+                try { track.release() } catch (_: Exception) { }
+                return false
+            }
+            if (preferred != null && !track.setPreferredDevice(preferred)) {
+                try { track.release() } catch (_: Exception) { }
+                return false
+            }
             track.play()
         } catch (_: Exception) {
             try { track.release() } catch (_: Exception) { }
@@ -1373,7 +1383,28 @@ class MainActivity : Activity() {
             }
             OutputChoice(device.id, label)
         }
-        return listOf(OutputChoice(-1, "Automático · Android (saída ativa)")) + found
+        return listOf(OutputChoice(-1, "Automático · SMK P2 quando conectado; senão Android")) + found
+    }
+
+    /**
+     * O SMK-37 Pro expõe uma saída USB de áudio separada da entrada/saída MIDI.
+     * É essa saída USB que alimenta o conector P2 físico do teclado.
+     * Em AUTO, priorizamos esse endpoint enquanto ele estiver conectado.
+     */
+    private fun preferredKeyboardOutputId(): Int? {
+        val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
+        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .firstOrNull { device ->
+                val usbAudio = device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                val product = device.productName.toString()
+                usbAudio && (
+                    product.contains("SMK", true) ||
+                    product.contains("M-VAVE", true) ||
+                    product.contains("M VAVE", true)
+                )
+            }?.id
     }
 
     private fun internalSpeakerDeviceId(): Int {
@@ -1383,18 +1414,21 @@ class MainActivity : Activity() {
             ?.id ?: 0
     }
 
-    private fun selectedOutputLabel(): String =
-        outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
-            ?: if (selectedOutputDeviceId <= 0) "Automático · Android"
-            else "Saída externa"
+    private fun selectedOutputLabel(): String {
+        val deviceLabel = outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
+        if (selectedOutputDeviceId > 0 && !deviceLabel.isNullOrBlank()) {
+            return if (outputManuallySelected) deviceLabel else "Automático · $deviceLabel"
+        }
+        return "Automático · Android (sem SMK USB)"
+    }
 
     private fun updateOutputButton() {
         if (!::outputButton.isInitialized) return
         val full = selectedOutputLabel()
         outputButton.contentDescription = full
         outputButton.text = when {
-            full.contains("Automático", true) -> "AUTO"
             full.contains("SMK", true) -> "P2"
+            full.contains("Automático", true) -> "AUTO"
             full.contains("Bluetooth", true) -> "BT"
             full.contains("Alto-falante", true) -> "SPK"
             full.contains("Fone", true) -> "HP"
@@ -1501,7 +1535,7 @@ class MainActivity : Activity() {
 
         var manualRouteWasLost = false
         if (outputManuallySelected) {
-            val selectedStillAvailable = selectedOutputDeviceId <= 0 ||
+            val selectedStillAvailable = selectedOutputDeviceId > 0 &&
                 outputChoices.any { it.deviceId == selectedOutputDeviceId }
             if (!selectedStillAvailable) {
                 selectedOutputDeviceId = -1
@@ -1510,18 +1544,25 @@ class MainActivity : Activity() {
             }
         }
 
-        // Em AUTO, não fixa um dispositivo. O Android administra a rota ativa.
-        // Se a rota manual sumiu, limpa a preferência anterior do motor.
-        if (!outputManuallySelected && ready) {
-            selectedOutputDeviceId = -1
-            if (manualRouteWasLost) {
-                requestOutputRoute(-1, "Rota automática Android restaurada")
+        if (!outputManuallySelected) {
+            val automaticTarget = preferredKeyboardOutputId() ?: -1
+            val routeChanged = selectedOutputDeviceId != automaticTarget || manualRouteWasLost
+            selectedOutputDeviceId = automaticTarget
+            if (ready && routeChanged) {
+                requestOutputRoute(
+                    automaticTarget,
+                    if (automaticTarget > 0)
+                        "Saída AUDIO do SMK · P2 selecionada automaticamente"
+                    else
+                        "SMK desconectado · rota padrão Android restaurada"
+                )
             }
         }
 
         updateOutputButton()
-        // Renegocia o mixer em celulares e tablets após alterações USB/Bluetooth.
-        if (useAudioTrackBackend) scheduleTabletAudioRouteRefresh()
+        // AAudio e AudioTrack recebem a mesma mudança de rota via requestOutputRoute.
+        // A renegociação também reinicia o mixer após uma alteração de dispositivos USB.
+        if (useAudioTrackBackend && !ready) scheduleTabletAudioRouteRefresh()
     }
 
     private fun scheduleTabletAudioRouteRefresh() {
@@ -1565,18 +1606,25 @@ class MainActivity : Activity() {
         val labels = outputChoices.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Escolher saída de áudio")
-            .setMessage("Comece em Automático. O Android encaminha o som para a saída ativa; escolha outra rota somente se precisar.")
+            .setMessage("Automático prioriza a saída USB do SMK-37 Pro (P2 do teclado) quando conectada. Sem o SMK, usa a rota padrão do Android.")
             .setItems(labels) { _, which ->
                 val choice = outputChoices[which]
-                selectedOutputDeviceId = choice.deviceId
                 outputManuallySelected = choice.deviceId > 0
-                updateOutputButton()
-                val message = if (choice.deviceId <= 0)
-                    "Rota automática Android ativa"
+                selectedOutputDeviceId = if (choice.deviceId > 0)
+                    choice.deviceId
                 else
+                    preferredKeyboardOutputId() ?: -1
+                updateOutputButton()
+                val message = if (choice.deviceId <= 0) {
+                    if (selectedOutputDeviceId > 0)
+                        "Automático · saída AUDIO do SMK P2 selecionada"
+                    else
+                        "Automático · rota padrão Android (SMK não conectado)"
+                } else {
                     "Saída solicitada · ${choice.label}"
+                }
                 if (ready) {
-                    requestOutputRoute(choice.deviceId, message)
+                    requestOutputRoute(selectedOutputDeviceId, message)
                 } else {
                     status("Saída selecionada · será aplicada quando o áudio iniciar", true)
                 }
