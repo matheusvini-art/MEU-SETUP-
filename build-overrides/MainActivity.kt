@@ -692,8 +692,8 @@ class MainActivity : Activity() {
         uiCreated = true
         loadKnobSettings()
         loadFaderSettings()
-        validatePhysicalControlBindings()
         loadPerformanceActionBindings()
+        validatePhysicalControlBindings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
 
