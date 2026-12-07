@@ -97,8 +97,11 @@ static std::atomic<int32_t> g_audioPeakPercent{0};
 static std::atomic<float> g_masterGain{0.55f};
 static std::atomic<float> g_toneCutoff{1.0f};
 static std::atomic<float> g_toneDrive{0.0f};
+static std::atomic<float> g_toneEqLow{0.5f}, g_toneEqMid{0.5f}, g_toneEqHigh{0.5f};
 static float g_filterStateLeft = 0.0f;
 static float g_filterStateRight = 0.0f;
+static float g_eqLowStateLeft = 0.0f, g_eqLowStateRight = 0.0f;
+static float g_eqMidStateLeft = 0.0f, g_eqMidStateRight = 0.0f;
 static std::atomic<float> g_drumSampleGain{1.0f};
 static std::atomic<float> g_customPadVolume[16] = {
     1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
@@ -480,9 +483,17 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
         ? (padBus ? g_padDelayAmount : g_delayAmount).load(std::memory_order_acquire) : 0;
     const float toneCutoff = padBus ? 1.0f : g_toneCutoff.load(std::memory_order_acquire);
     const float toneDrive = padBus ? 0.0f : g_toneDrive.load(std::memory_order_acquire);
+    const float eqLow = padBus ? 0.5f : g_toneEqLow.load(std::memory_order_acquire);
+    const float eqMid = padBus ? 0.5f : g_toneEqMid.load(std::memory_order_acquire);
+    const float eqHigh = padBus ? 0.5f : g_toneEqHigh.load(std::memory_order_acquire);
+    const float lowGain = powf(10.0f, (eqLow - 0.5f) * 18.0f / 20.0f);
+    const float midGain = powf(10.0f, (eqMid - 0.5f) * 18.0f / 20.0f);
+    const float highGain = powf(10.0f, (eqHigh - 0.5f) * 18.0f / 20.0f);
+    const float sampleRate = static_cast<float>(std::max(8000, g_rate));
     const float cutoffHz = 120.0f + toneCutoff * toneCutoff * 17880.0f;
-    const float filterAlpha = 1.0f - expf(-6.28318530718f * cutoffHz /
-        static_cast<float>(std::max(8000, g_rate)));
+    const float filterAlpha = 1.0f - expf(-6.28318530718f * cutoffHz / sampleRate);
+    const float eqLowAlpha = 1.0f - expf(-6.28318530718f * 180.0f / sampleRate);
+    const float eqMidAlpha = 1.0f - expf(-6.28318530718f * 2800.0f / sampleRate);
 
     auto& delayL = padBus ? g_padDelayL : g_delayL;
     auto& delayR = padBus ? g_padDelayR : g_delayR;
@@ -491,7 +502,10 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     auto* reverbPos = padBus ? g_padReverbPos : g_reverbPos;
     auto* reverbDamp = padBus ? g_padReverbDamp : g_reverbDamp;
 
-    if (reverbSetting == 0 && delaySetting == 0 && toneCutoff >= 0.999f && toneDrive <= 0.001f) {
+    const bool eqNeutral = std::fabs(eqLow - 0.5f) < 0.001f &&
+        std::fabs(eqMid - 0.5f) < 0.001f && std::fabs(eqHigh - 0.5f) < 0.001f;
+    if (reverbSetting == 0 && delaySetting == 0 && toneCutoff >= 0.999f &&
+        toneDrive <= 0.001f && eqNeutral) {
         // A proteção final é aplicada depois da soma dos barramentos e do Master.
         return;
     }
@@ -513,6 +527,20 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
             const float normalizer = tanhf(driveGain);
             dryL = tanhf(dryL * driveGain) / normalizer;
             dryR = tanhf(dryR * driveGain) / normalizer;
+        }
+        if (!padBus && !eqNeutral) {
+            g_eqLowStateLeft += eqLowAlpha * (dryL - g_eqLowStateLeft);
+            g_eqLowStateRight += eqLowAlpha * (dryR - g_eqLowStateRight);
+            g_eqMidStateLeft += eqMidAlpha * (dryL - g_eqMidStateLeft);
+            g_eqMidStateRight += eqMidAlpha * (dryR - g_eqMidStateRight);
+            const float lowL = g_eqLowStateLeft;
+            const float lowR = g_eqLowStateRight;
+            const float midL = g_eqMidStateLeft - lowL;
+            const float midR = g_eqMidStateRight - lowR;
+            const float highL = dryL - g_eqMidStateLeft;
+            const float highR = dryR - g_eqMidStateRight;
+            dryL = lowL * lowGain + midL * midGain + highL * highGain;
+            dryR = lowR * lowGain + midR * midGain + highR * highGain;
         }
         float wetL = 0.0f;
         float wetR = 0.0f;
@@ -1483,6 +1511,13 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetToneShaping(
     g_toneDrive.store(std::max(0.0f, std::min(1.0f, drive)), std::memory_order_release);
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetToneEq(
+        JNIEnv*, jobject, jfloat low, jfloat mid, jfloat high) {
+    g_toneEqLow.store(std::max(0.0f, std::min(1.0f, low)), std::memory_order_release);
+    g_toneEqMid.store(std::max(0.0f, std::min(1.0f, mid)), std::memory_order_release);
+    g_toneEqHigh.store(std::max(0.0f, std::min(1.0f, high)), std::memory_order_release);
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPadEffects(
         JNIEnv*, jobject, jfloat reverb, jfloat delay,
         jboolean reverbEnabled, jboolean delayEnabled) {
@@ -1787,6 +1822,11 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_filterStateRight = 0.0f;
     g_toneCutoff.store(1.0f, std::memory_order_release);
     g_toneDrive.store(0.0f, std::memory_order_release);
+    g_toneEqLow.store(0.5f, std::memory_order_release);
+    g_toneEqMid.store(0.5f, std::memory_order_release);
+    g_toneEqHigh.store(0.5f, std::memory_order_release);
+    g_eqLowStateLeft = g_eqLowStateRight = 0.0f;
+    g_eqMidStateLeft = g_eqMidStateRight = 0.0f;
     g_drumSampleGain.store(1.0f, std::memory_order_release);
     g_bursts.store(0, std::memory_order_release);
     g_autoBufferBursts.store(1, std::memory_order_release);
