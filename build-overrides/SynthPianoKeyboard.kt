@@ -30,29 +30,30 @@ class SynthPianoKeyboard(
     )
     private val pointerNotes = mutableMapOf<Int, Int>()
     private val noteHolders = mutableMapOf<Int, Int>()
+    private val externalNotes = mutableSetOf<Pair<Int, Int>>()
 
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF101A27.toInt()
+        color = 0xFF0F151D.toInt()
     }
     private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF2F5F9.toInt()
+        color = 0xFFE9EEF4.toInt()
     }
     private val whitePressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF70A7FF.toInt()
+        color = 0xFF5FE1D0.toInt()
     }
     private val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF172233.toInt()
+        color = 0xFF202A36.toInt()
     }
     private val blackPressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF477DD1.toInt()
+        color = 0xFF239F91.toInt()
     }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF8D9BAC.toInt()
+        color = 0xFF9AA8B8.toInt()
         style = Paint.Style.STROKE
         strokeWidth = dp(1f)
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF48576A.toInt()
+        color = 0xFF536273.toInt()
         textSize = dp(10f)
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
@@ -76,6 +77,23 @@ class SynthPianoKeyboard(
         val lastOctave = (baseMidiNote + octaveCount * 12) / 12 - 1
         return "C" + firstOctave + " – C" + lastOctave
     }
+
+    fun setExternalNotePressed(note: Int, channel: Int, pressed: Boolean) {
+        if (note !in 0..127 || channel !in 0..15) return
+        val key = channel to note
+        if (pressed) externalNotes.add(key) else externalNotes.remove(key)
+        invalidate()
+    }
+
+    fun clearExternalNotes() {
+        if (externalNotes.isNotEmpty()) {
+            externalNotes.clear()
+            invalidate()
+        }
+    }
+
+    private fun isNoteHighlighted(note: Int): Boolean =
+        isNoteHighlighted(note) || externalNotes.any { it.second == note }
 
     fun releaseAll() {
         val notes = noteHolders.keys.toList()
@@ -195,6 +213,7 @@ class SynthPianoKeyboard(
 
     override fun onDetachedFromWindow() {
         releaseAll()
+        clearExternalNotes()
         super.onDetachedFromWindow()
     }
 
