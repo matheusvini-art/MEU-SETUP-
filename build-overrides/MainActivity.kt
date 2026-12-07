@@ -9658,7 +9658,10 @@ class MainActivity : Activity() {
 
     private fun setSmkHardwarePadColor(index: Int, color: Int) {
         if (index !in 0 until 16) return
-        midiLedPreferences.edit().putInt("physical_pad_${index}_color", color).apply()
+        midiLedPreferences.edit().putInt("physical_pad_" + index + "_color", color).apply()
+        customPadColors[index] = color
+        padPreferences.edit().putInt("pad_" + index + "_color", color).apply()
+        renderGrid()
         requestPhysicalPadColor(index, color)
     }
 
@@ -9914,6 +9917,49 @@ class MainActivity : Activity() {
             }
         }
         drainSmkRgbQueue()
+    }
+
+    private fun applyVirtualPadColorsToSmk() {
+        if (!supportsSmkPhysicalRgb()) {
+            AlertDialog.Builder(this)
+                .setTitle("RGB DO SMK-37 INDISPONÍVEL")
+                .setMessage(
+                    midiConnectionDetails + "\n\nConecte o SMK-37 por USB e confirme que a porta privada RGB está disponível."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        confirmSmkRgbAndRun {
+            midiLedQueue.clear()
+            val preferences = midiLedPreferences.edit()
+            for (pad in 0 until 16) {
+                val color = padColor(pad)
+                preferences.putInt("physical_pad_" + pad + "_color", color)
+                val rgb = intArrayOf(Color.red(color), Color.green(color), Color.blue(color))
+                for (component in 0..2) {
+                    midiLedQueue.addLast(encodeSmkRgbMessage(pad, component, rgb[component]))
+                }
+            }
+            preferences.apply()
+            drainSmkRgbQueue()
+            Toast.makeText(
+                this,
+                "Enviando as 16 cores-base ao SMK-37. A atualização leva alguns segundos.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun syncVirtualPadColorToSmk(index: Int, color: Int) {
+        if (index !in 0 until 16 ||
+            !midiLedPreferences.getBoolean("sync_virtual_pad_colors", false)) return
+        midiLedPreferences.edit()
+            .putInt("physical_pad_" + index + "_color", color)
+            .apply()
+        if (supportsSmkPhysicalRgb()) {
+            confirmSmkRgbAndRun { enqueueSmkPadColor(index, color) }
+        }
     }
 
     private fun drainSmkRgbQueue() {
