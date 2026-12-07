@@ -42,19 +42,22 @@ object InstrumentCatalog {
         "Telephone Ring", "Helicopter", "Applause", "Gunshot"
     )
 
+    // Grupos de 8 programas conforme a organização General MIDI.
     private fun family(program: Int): String = when (program / 8) {
-        in 0..1 -> "Pianos e teclas"
+        in 0..1 -> "Pianos"
         2 -> "Órgãos"
         3 -> "Guitarras"
         4 -> "Baixos"
-        5, 6 -> "Cordas e orquestra"
-        7, 8 -> "Metais"
-        9 -> "Saxofones e madeiras"
-        10 -> "Flautas"
-        11 -> "Leads"
-        12 -> "Pads"
-        13 -> "Efeitos"
-        else -> "Percussão e outros"
+        5, 6 -> "Cordas"
+        7 -> "Metais"
+        8 -> "Sax e madeiras"
+        9 -> "Flautas e tubos"
+        10 -> "Synth Leads"
+        11 -> "Synth Pads"
+        12 -> "Synth FX"
+        13 -> "Étnicos"
+        14 -> "Percussão"
+        else -> "Efeitos sonoros"
     }
 
     val all: List<InstrumentPreset> = names.dropLast(1).mapIndexed { index, name ->

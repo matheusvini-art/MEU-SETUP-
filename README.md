@@ -29,9 +29,13 @@ O SMK envia eventos MIDI pelo USB. O som produzido pelo app é uma saída separa
 
 A seleção de rota é apenas uma solicitação ao Android; ela não prova que o áudio está chegando fisicamente ao P2. Isso exige teste no aparelho, cabo e teclado reais.
 
-## RGB físico
+## RGB físico e MIDI Learn
 
-A tela RGB atual é apenas uma pré-visualização da interface. O controle dos LEDs físicos não está implementado nesta versão porque o protocolo SysEx e a compatibilidade com firmware V016 ainda não foram confirmados no equipamento real.
+A tela RGB permite selecionar a cor de cada pad e escolher os modos Estático, Reativo, Onda, Rainbow e Pulso BPM. O envio físico usa uma fila MIDI/SysEx serializada, com 105 ms entre componentes R/G/B e substituição de cores antigas ainda pendentes.
+
+**Compatibilidade:** o formato SysEx foi observado por engenharia reversa em um SMK-37 Pro stock v15. Não é protocolo oficial da M-VAVE. A compatibilidade com V016, Elite e BLE MIDI deve ser confirmada no teclado real. Faça primeiro o teste de uma cor estática; as animações físicas são mais lentas que a prévia da tela e podem ser voláteis após desligar o teclado.
+
+A aba **Controles** oferece MIDI Learn para associar mensagens CC, Note-On ou Program Change a Volume Master, Reverb, Chorus, Delay, próximo/anterior timbre e Panic. Os mapeamentos são salvos localmente.
 
 ## Gerar o APK
 

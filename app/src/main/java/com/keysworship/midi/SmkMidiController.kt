@@ -9,6 +9,8 @@ import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
 import android.os.Handler
 import android.os.HandlerThread
+import com.keysworship.Smk37RgbProtocol
+import java.util.LinkedHashMap
 
 data class MidiDeviceItem(
     val id: Int,
@@ -32,6 +34,13 @@ class SmkMidiController(
     private var openedDevice: MidiDevice? = null
     private var deviceInputPort: MidiInputPort? = null
     private val outputPorts = mutableListOf<Pair<MidiOutputPort, MidiReceiver>>()
+
+    // Fila serializada: cores ainda pendentes do mesmo pad são substituídas
+    // pelo valor mais recente, evitando atrasar as animações com mensagens antigas.
+    private val pendingRgbColors = LinkedHashMap<Int, Int>()
+    private var activeRgbPad = -1
+    private var activeRgbComponents = IntArray(3)
+    private var activeRgbComponent = 0
 
     fun devices(): List<MidiDeviceItem> =
         manager?.devices?.map { info ->
@@ -108,12 +117,85 @@ class SmkMidiController(
         }
     }
 
+    /**
+     * Agenda a cor de um pad na entrada MIDI do SMK. Cada cor é composta por
+     * R, G e B em mensagens independentes, com 105 ms de intervalo mínimo.
+     */
+    fun sendPadColor(pad: Int, argb: Int) {
+        if (pad !in 0..15) return
+        midiHandler.post {
+            if (deviceInputPort == null) {
+                mainHandler.post { onStatus("RGB físico indisponível: conecte o SMK por USB MIDI.") }
+                return@post
+            }
+            pendingRgbColors.remove(pad)
+            pendingRgbColors[pad] = argb
+            if (activeRgbPad < 0) sendNextRgbComponent()
+        }
+    }
+
+    private fun sendNextRgbComponent() {
+        if (activeRgbPad < 0) {
+            val next = pendingRgbColors.entries.firstOrNull() ?: return
+            activeRgbPad = next.key
+            val color = next.value
+            pendingRgbColors.remove(next.key)
+            activeRgbComponents = intArrayOf(
+                (color ushr 16) and 0xFF,
+                (color ushr 8) and 0xFF,
+                color and 0xFF
+            )
+            activeRgbComponent = 0
+        }
+
+        val port = deviceInputPort
+        if (port == null) {
+            activeRgbPad = -1
+            activeRgbComponent = 0
+            pendingRgbColors.clear()
+            return
+        }
+
+        val message = Smk37RgbProtocol.encodeComponent(
+            activeRgbPad,
+            activeRgbComponent,
+            activeRgbComponents[activeRgbComponent]
+        )
+        val sent = runCatching {
+            port.send(message, 0, message.size, System.nanoTime())
+        }.isSuccess
+
+        if (!sent) {
+            activeRgbPad = -1
+            activeRgbComponent = 0
+            pendingRgbColors.clear()
+            mainHandler.post { onStatus("Falha ao enviar SysEx RGB ao SMK-37 Pro.") }
+            return
+        }
+
+        activeRgbComponent++
+        if (activeRgbComponent < 3) {
+            midiHandler.postDelayed({ sendNextRgbComponent() }, Smk37RgbProtocol.MIN_COMPONENT_INTERVAL_MS)
+        } else {
+            activeRgbPad = -1
+            activeRgbComponent = 0
+            if (pendingRgbColors.isNotEmpty()) {
+                midiHandler.postDelayed({ sendNextRgbComponent() }, Smk37RgbProtocol.MIN_COMPONENT_INTERVAL_MS)
+            }
+        }
+    }
+
     fun disconnect() {
         outputPorts.forEach { (port, receiver) ->
             runCatching { port.disconnect(receiver) }
             runCatching { port.close() }
         }
         outputPorts.clear()
+        midiHandler.post {
+            pendingRgbColors.clear()
+            activeRgbPad = -1
+            activeRgbComponent = 0
+        }
         runCatching { deviceInputPort?.close() }
         deviceInputPort = null
         runCatching { openedDevice?.close() }
