@@ -90,6 +90,8 @@ static int32_t g_rate = 0, g_burst = 0;
 static std::atomic<int32_t> g_outputDeviceId{-1}; // -1 = rota padrão do Android.
 static std::atomic<int32_t> g_activeDeviceId{0};
 static std::atomic<bool> g_activeSharedOutput{false};
+static std::atomic<bool> g_safeRoutingMode{false};
+static std::atomic<int32_t> g_activePerformanceMode{AAUDIO_PERFORMANCE_MODE_NONE};
 // Tablet backend: same FluidSynth renderer, delivered through Android AudioTrack.
 static std::atomic<bool> g_trackBackendRequested{false};
 static std::atomic<bool> g_trackFallbackActive{false};
@@ -1041,12 +1043,13 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
 }
 static int32_t setBufferBursts(int bursts) {
     if (!g_stream || g_burst <= 0) return 0;
-    const int requested = std::max(1, std::min(4, bursts));
+    const int minimumBursts = g_safeRoutingMode.load(std::memory_order_acquire) ? 3 : 1;
+    const int requested = std::max(minimumBursts, std::min(4, bursts));
     return AAudioStream_setBufferSizeInFrames(g_stream, g_burst * requested);
 }
 
 static void resetAdaptiveBufferState() {
-    g_autoBufferBursts.store(1, std::memory_order_release);
+    g_autoBufferBursts.store(g_safeRoutingMode.load(std::memory_order_acquire) ? 3 : 1, std::memory_order_release);
     g_stableXRunPolls.store(0, std::memory_order_release);
     g_lastXRunCount.store(g_stream ? AAudioStream_getXRunCount(g_stream) : -1,
                           std::memory_order_release);
@@ -1076,7 +1079,8 @@ static void adaptBufferFromXruns(int xruns) {
 
     // Após 12 segundos sem novos XRuns, tenta reduzir um nível para recuperar latência.
     const int stable = g_stableXRunPolls.fetch_add(1, std::memory_order_acq_rel) + 1;
-    if (stable >= 12 && desired > 1) {
+    const int minimumBursts = g_safeRoutingMode.load(std::memory_order_acquire) ? 3 : 1;
+    if (stable >= 12 && desired > minimumBursts) {
         const int next = desired - 1;
         const int32_t actual = setBufferBursts(next);
         if (actual >= 0) {
@@ -1117,9 +1121,10 @@ static bool openStreamForDevice(int32_t deviceId) {
 
     // A mesma política de áudio é usada em celulares e tablets.
     const aaudio_format_t formats[] = { AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_FORMAT_PCM_I16 };
+    const bool safeRouting = g_safeRoutingMode.load(std::memory_order_acquire);
     const aaudio_performance_mode_t performanceModes[] = {
-        AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
-        AAUDIO_PERFORMANCE_MODE_NONE
+        safeRouting ? AAUDIO_PERFORMANCE_MODE_NONE : AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+        safeRouting ? AAUDIO_PERFORMANCE_MODE_LOW_LATENCY : AAUDIO_PERFORMANCE_MODE_NONE
     };
     aaudio_result_t result = AAUDIO_ERROR_UNAVAILABLE;
 
@@ -1169,6 +1174,7 @@ static bool openStreamForDevice(int32_t deviceId) {
     g_rate = AAudioStream_getSampleRate(g_stream);
     g_burst = AAudioStream_getFramesPerBurst(g_stream);
     g_activeDeviceId = AAudioStream_getDeviceId(g_stream);
+    g_activePerformanceMode.store(AAudioStream_getPerformanceMode(g_stream), std::memory_order_release);
     g_activeSharedOutput.store(
         AAudioStream_getSharingMode(g_stream) == AAUDIO_SHARING_MODE_SHARED,
         std::memory_order_release);
@@ -1181,8 +1187,10 @@ static bool openStreamForDevice(int32_t deviceId) {
         : g_bursts.load(std::memory_order_acquire);
     const int32_t acceptedFrames = setBufferBursts(requestedBursts);
     g_lastXRunCount.store(AAudioStream_getXRunCount(g_stream), std::memory_order_release);
-    LOG("AAudio pronto: %d Hz, formato=%d, burst=%d, capacity=%d, buffer solicitado=%dx aceito=%d, destino pedido=%d, destino ativo=%d, compartilhado=%d",
-        g_rate, static_cast<int>(g_format), g_burst, capacity, requestedBursts,
+    LOG("AAudio pronto: %d Hz, formato=%d, perf=%s, safe=%d, burst=%d, capacity=%d, buffer pedido=%dx aceito=%d, destino pedido=%d ativo=%d shared=%d",
+        g_rate, static_cast<int>(g_format),
+        g_activePerformanceMode.load() == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY ? "LOW_LATENCY" : "NONE",
+        safeRouting ? 1 : 0, g_burst, capacity, requestedBursts,
         acceptedFrames, deviceId, g_activeDeviceId.load(),
         g_activeSharedOutput.load() ? 1 : 0);
     return true;
@@ -1272,7 +1280,11 @@ static void scheduleAudioRecovery(uint64_t expectedGeneration, const char* reaso
                 return;
             }
 
-            LOG("Recuperando motor de áudio: %s", reasonText.c_str());
+            LOG("Recuperando motor de áudio: %s (geração=%llu)", reasonText.c_str(),
+                static_cast<unsigned long long>(expectedGeneration));
+            if (reasonText.find("DISCONNECTED") != std::string::npos) {
+                g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+            }
             g_outputMuted.store(true, std::memory_order_release);
             closeStream();
             if (!openStream()) {
@@ -1320,7 +1332,9 @@ static void onError(AAudioStream*, void* userData, aaudio_result_t err) {
     // Um ID USB deixa de ser válido quando o SMK é removido. Não tente reabrir
     // a rota antiga: a nova sessão deve usar a política padrão do Android
     // (alto-falante interno/fone disponível), preservando o motor e os SoundFonts.
-    g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+    // O callback não altera o ID solicitado: pode ser um callback atrasado de
+    // um stream antigo. A rota só será limpa depois da validação da geração sob g_mx.
+    g_safeRoutingMode.store(true, std::memory_order_release);
 
     // O callback só agenda a recuperação; fechar/reabrir acontece fora da thread de áudio.
     const uint64_t failedGeneration =
@@ -1831,6 +1845,23 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeClearCustomPad(
     collectUnusedCustomPadSamples();
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetSafeRouting(
+        JNIEnv*, jobject, jboolean enabled) {
+    const bool wanted = enabled == JNI_TRUE;
+    uint64_t generation = 0;
+    bool shouldRecover = false;
+    {
+        std::lock_guard<std::mutex> lock(g_mx);
+        const bool previous = g_safeRoutingMode.exchange(wanted, std::memory_order_acq_rel);
+        if (previous == wanted) return;
+        shouldRecover = g_stream && g_syn && g_padSyn;
+        generation = g_routeGeneration.load(std::memory_order_acquire);
+    }
+    if (shouldRecover) {
+        scheduleAudioRecovery(generation, wanted ? "modo seguro ativado" : "modo seguro desativado");
+    }
+}
+
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jint deviceId) {
     if (deviceId < -1) return JNI_FALSE;
     const int32_t requestedDevice = deviceId > 0 ? deviceId : AAUDIO_UNSPECIFIED;
@@ -2017,12 +2048,14 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeInfo(JNIEnv* en
         }
 
         snprintf(buffer, sizeof(buffer),
-                 "%dkHz %s %s · %s %dx · buf:%df/%.1fms · XR:%d · PK:%d%% · CB:%llu · MIDI drop:%llu · dev:%d/%d · %s %s%s",
+                 "%dkHz %s %s · %s %dx · buf:%df/%.1fms · XR:%d · PK:%d%% · CB:%llu · MIDI drop:%llu · dev:%d/%d · PERF:%s SAFE:%d · %s %s%s",
                  g_rate / 1000, format, route, modeName, burstLevel,
                  size, bufferMs, std::max(0, xruns), peak,
                  static_cast<unsigned long long>(callbacks),
                  static_cast<unsigned long long>(dropped),
                  g_activeDeviceId.load(), g_outputDeviceId.load(),
+                 g_activePerformanceMode.load() == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY ? "LOW_LATENCY" : "NONE",
+                 g_safeRoutingMode.load(std::memory_order_acquire) ? 1 : 0,
                  routeMode, audioStateName(state), rec);
     }
     return env->NewStringUTF(buffer);
