@@ -5012,7 +5012,7 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity).setTitle("MODO DO ARPEGIADOR")
                     .setSingleChoiceItems(arpModes, performanceArpMode) { d, which ->
                         performanceArpMode = which; savePerformanceControlSettings()
-                        d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
+                        d.dismiss(); dialog.dismiss(); showAdvancedPerformanceControls()
                     }.setNegativeButton("FECHAR", null).show()
             }
         }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
@@ -5044,7 +5044,7 @@ class MainActivity : Activity() {
                     AlertDialog.Builder(this@MainActivity).setTitle(text)
                         .setSingleChoiceItems(choices, initial) { d, which ->
                             apply(which); savePerformanceControlSettings()
-                            d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
+                            d.dismiss(); dialog.dismiss(); showAdvancedPerformanceControls()
                         }.setNegativeButton("FECHAR", null).show()
                 }
             }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
@@ -5877,6 +5877,9 @@ class MainActivity : Activity() {
             "Saídas Android:\n$outputs",
             "AudioTrack: estado=${track?.state ?: "não criado"} · playState=${track?.playState ?: "não criado"} · worker ativo=${tabletTrackThread?.isAlive == true}",
             "Foco de áudio: escala $audioFocusScale",
+            "Performance: ARP=$softwareArpEnabled · Repeat=$softwareRepeatEnabled · Scale=$softwareScaleEnabled · Chord=$softwareChordEnabled",
+            "Performance clock: thread ativa=${performanceClockThread?.isAlive == true} · notas seguradas=${synchronized(performanceHeldNotes) { performanceHeldNotes.size }} · vozes agendadas=${synchronized(performanceActiveNotes) { performanceActiveNotes.size }}",
+            "Performance settings: BPM=$performanceTempo · Gate=$performanceGate% · Swing=$performanceSwing% · divisão=1/$performanceRate",
             "MIDI: $midiConnectionDetails",
             "Memória: $usedMb MB usados / $maxMb MB máximo",
             "Recuperações AudioTrack: $audioTrackRecoveryAttempts",
