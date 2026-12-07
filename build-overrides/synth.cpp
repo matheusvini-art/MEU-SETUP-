@@ -804,11 +804,13 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
 
             renderTestTone(g_floatBuffer.data(), count);
 
+            for (size_t i = 0; i < sampleCount; ++i)
+                g_floatBuffer[i] = masterSoftLimit(g_floatBuffer[i]);
+
             recordFloatSamples(g_floatBuffer.data(), count);
             for (size_t i = 0; i < sampleCount; ++i) {
-                const float sample = masterSoftLimit(g_floatBuffer[i]);
                 out[static_cast<size_t>(offset) * 2 + i] =
-                    static_cast<int16_t>(lrintf(sample * 32767.0f));
+                    static_cast<int16_t>(lrintf(g_floatBuffer[i] * 32767.0f));
             }
             offset += count;
         }
