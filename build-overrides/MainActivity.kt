@@ -2279,33 +2279,57 @@ class MainActivity : Activity() {
     }
 
     private fun showBassLibrary() {
-        val packs = listOf(SoundFontPack(0, "GM INTERNO", gmSoundFontPath)) +
-            soundFontPacks.sortedBy { it.slot }
+        val packs = listOf(
+            SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
+        ) + soundFontPacks.sortedBy { it.slot }
         val names = packs.map { pack ->
-            if (pack.slot == 0) "GENERAL MIDI · BANCO INTERNO"
-            else pack.name + " · " + detectSoundFontBrand(pack.name)
+            if (pack.slot == 0) "GENERALUSER GS · 8 BAIXOS COM SAMPLES"
+            else "${pack.name} · ${detectSoundFontBrand(pack.name)}"
         }.toTypedArray()
+
         AlertDialog.Builder(this)
             .setTitle("BIBLIOTECA DE BAIXOS")
             .setItems(names) { _, selected ->
-                packs.getOrNull(selected)?.let { showBassFamilyPicker(it) }
+                packs.getOrNull(selected)?.let {
+                    showSoundFontProgramPicker(
+                        it,
+                        GmFamily("BAIXOS · 8 TIMBRES", 32..39)
+                    )
+                }
             }
+            .setNeutralButton("IMPORTAR PACK") { _, _ -> showSoundFontManager() }
             .setNegativeButton("FECHAR", null)
             .show()
     }
 
-    private fun showBassFamilyPicker(pack: SoundFontPack) {
-        val families = soundFontFamilies.filter {
-            it.name == "BAIXOS ELÉTRICOS" ||
-                it.name == "SLAP / FRETLESS" ||
-                it.name == "SYNTH BASS"
-        }
+    private fun showSynthSoundLibrary() {
+        val internalPack = SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath)
+        val builtInChoices = listOf(
+            GmFamily("SYNTH LEADS · 8 TIMBRES", 80..87),
+            GmFamily("SYNTH PADS · 8 TIMBRES", 88..95),
+            GmFamily("SYNTH FX · 8 TIMBRES", 96..103),
+            GmFamily("TODOS OS SYNTHS · 24 TIMBRES", 80..103)
+        )
+        val imported = soundFontPacks.sortedBy { it.slot }
+        val labels = builtInChoices.map { "${it.name} · GENERALUSER GS" } +
+            imported.map { "${it.name} · ${detectSoundFontBrand(it.name)}" } +
+            listOf("＋  GERENCIAR / IMPORTAR PACKS")
+
         AlertDialog.Builder(this)
-            .setTitle(pack.name + " · ESCOLHA O BAIXO")
-            .setItems(families.map { it.name }.toTypedArray()) { _, selected ->
-                families.getOrNull(selected)?.let { showSoundFontProgramPicker(pack, it) }
+            .setTitle("SYNTH · SONS REAIS")
+            .setItems(labels.toTypedArray()) { _, selected ->
+                when {
+                    selected in builtInChoices.indices -> {
+                        showSoundFontProgramPicker(internalPack, builtInChoices[selected])
+                    }
+                    selected < builtInChoices.size + imported.size -> {
+                        imported.getOrNull(selected - builtInChoices.size)
+                            ?.let { showSoundFontFamilyPicker(it) }
+                    }
+                    else -> showSoundFontManager()
+                }
             }
-            .setNegativeButton("VOLTAR") { _, _ -> showBassLibrary() }
+            .setNegativeButton("FECHAR", null)
             .show()
     }
 
@@ -2446,7 +2470,11 @@ class MainActivity : Activity() {
                     } else {
                         selectedToneCategory = category
                         updateCategoryStrip()
-                        if (category == "BAIXOS") showBassLibrary() else showToneCategoryPicker()
+                        when (category) {
+                            "BAIXOS" -> showBassLibrary()
+                            "SYNTH" -> showSynthSoundLibrary()
+                            else -> showToneCategoryPicker()
+                        }
                     }
                 }
             }
@@ -3860,10 +3888,14 @@ class MainActivity : Activity() {
     private fun showSoundFontManager() {
         val brandOrder = listOf("YAMAHA", "ROLAND", "KORG", "NORD", "MOOG", "KAWAI", "OUTRAS")
         val counts = soundFontPacks.groupingBy { detectSoundFontBrand(it.name) }.eachCount()
-        val options = mutableListOf("＋  IMPORTAR SOUNDFONT · SF2 / SF3")
-        options.add("TODOS OS PACKS · " + soundFontPacks.size)
+        val options = mutableListOf(
+            "＋  IMPORTAR PACK EXTERNO · SF2 / SF3",
+            "GENERALUSER GS · BANCO COMPLETO · INCLUSO",
+            "KAWAI STEREO GRAND · PIANO SAMPLEADO · INCLUSO",
+            "TODOS OS PACKS IMPORTADOS · ${soundFontPacks.size}"
+        )
         brandOrder.forEach { brand ->
-            options.add(brand + " · " + (counts[brand] ?: 0))
+            options.add(brand + " · " + (counts[brand] ?: 0) + " packs")
         }
 
         AlertDialog.Builder(this)
@@ -3871,18 +3903,26 @@ class MainActivity : Activity() {
             .setItems(options.toTypedArray()) { _, selected ->
                 when {
                     selected == 0 -> requestSoundFontImport()
-                    selected == 1 -> showSoundFontBrandPacks("TODOS")
-                    selected >= 2 -> showSoundFontBrandPacks(brandOrder[selected - 2])
+                    selected == 1 -> showSoundFontFamilyPicker(
+                        SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath)
+                    )
+                    selected == 2 -> showSoundFontProgramPicker(
+                        SoundFontPack(1, "KAWAI STEREO GRAND", kawaiSoundFontPath),
+                        GmFamily("PIANO KAWAI", 0..0)
+                    )
+                    selected == 3 -> showSoundFontBrandPacks("TODOS")
+                    selected >= 4 -> showSoundFontBrandPacks(brandOrder[selected - 4])
                 }
             }
             .setNeutralButton("COMO FUNCIONA") { _, _ ->
                 AlertDialog.Builder(this)
-                    .setTitle("PACKS DE TECLADO")
+                    .setTitle("SONS E PACKS")
                     .setMessage(
-                        "Organize os seus bancos por marca: Yamaha, Roland, Korg, Nord, Moog e Kawai. " +
-                        "Importe arquivos SF2 ou SF3 que você tenha direito de usar. " +
-                        "A marca é identificada pelo nome do arquivo; ela não indica que o pack seja oficial. " +
-                        "O app não inclui samples proprietários extraídos de instrumentos comerciais."
+                        "O GeneralUser GS e o Kawai Stereo Grand são bancos internos com áudio sampleado. " +
+                        "Na área SYNTH e em BAIXOS, os programas agora aparecem pelo nome do som para você escolher e tocar. " +
+                        "Packs específicos de teclados Yamaha, Roland, Korg, Nord, Moog e outros aparecem aqui quando você importa um arquivo SF2 ou SF3 autorizado. " +
+                        "O nome do fabricante identifica o arquivo importado; não significa que seja um pack oficial. " +
+                        "O app não redistribui ROMs ou samples proprietários de teclados comerciais."
                     )
                     .setPositiveButton("ENTENDI", null)
                     .show()
@@ -4034,11 +4074,16 @@ class MainActivity : Activity() {
         }
 
     private fun showSoundFontFamilyPicker(pack: SoundFontPack) {
-        val families = soundFontFamilies.map { it.name }.toTypedArray()
+        val availableFamilies = if (pack.slot == 1) {
+            listOf(soundFontFamilies.first { it.name == "PIANOS" })
+        } else {
+            soundFontFamilies
+        }
+        val families = availableFamilies.map { it.name }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("${pack.name} · ESCOLHA UMA FAMÍLIA")
             .setItems(families) { _, selected ->
-                soundFontFamilies.getOrNull(selected)?.let {
+                availableFamilies.getOrNull(selected)?.let {
                     showSoundFontProgramPicker(pack, it)
                 }
             }
@@ -4046,10 +4091,46 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun gmDisplayName(program: Int): String = when (program) {
+        32 -> "Baixo acústico"
+        33 -> "Baixo elétrico · Finger"
+        34 -> "Baixo elétrico · Pick"
+        35 -> "Baixo fretless"
+        36 -> "Slap bass 1"
+        37 -> "Slap bass 2"
+        38 -> "Synth bass 1"
+        39 -> "Synth bass 2"
+        80 -> "Synth Lead · Square"
+        81 -> "Synth Lead · Saw"
+        82 -> "Synth Lead · Calliope"
+        83 -> "Synth Lead · Chiff"
+        84 -> "Synth Lead · Charang"
+        85 -> "Synth Lead · Voice"
+        86 -> "Synth Lead · Fifths"
+        87 -> "Synth Lead · Bass + Lead"
+        88 -> "Synth Pad · New Age"
+        89 -> "Synth Pad · Warm"
+        90 -> "Synth Pad · Polysynth"
+        91 -> "Synth Pad · Choir"
+        92 -> "Synth Pad · Bowed"
+        93 -> "Synth Pad · Metallic"
+        94 -> "Synth Pad · Halo"
+        95 -> "Synth Pad · Sweep"
+        96 -> "Synth FX · Rain"
+        97 -> "Synth FX · Soundtrack"
+        98 -> "Synth FX · Crystal"
+        99 -> "Synth FX · Atmosphere"
+        100 -> "Synth FX · Brightness"
+        101 -> "Synth FX · Goblins"
+        102 -> "Synth FX · Echoes"
+        103 -> "Synth FX · Sci-fi"
+        else -> gmInstrumentNames[program.coerceIn(0, 127)]
+    }
+
     private fun showSoundFontProgramPicker(pack: SoundFontPack, family: GmFamily) {
         val programs = gmProgramsForFamily(family)
         val names = programs.map { program ->
-            "${(program + 1).toString().padStart(3, '0')} · ${gmInstrumentNames[program]}"
+            "${(program + 1).toString().padStart(3, '0')} · ${gmDisplayName(program)}"
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("${pack.name} · ${family.name}")
@@ -4062,7 +4143,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyImportedSoundFont(pack: SoundFontPack, program: Int) {
-        activeToneName = "${pack.name} · ${gmInstrumentNames[program]}"
+        activeToneName = "${pack.name} · ${gmDisplayName(program)}"
         activeToneSf = pack.slot
         activeToneProgram = program.coerceIn(0, 127)
         activeToneCustom = true
