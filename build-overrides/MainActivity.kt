@@ -2316,6 +2316,10 @@ class MainActivity : Activity() {
             return
         }
         val names = indices.map { Presets.list[it].name }.toTypedArray()
+        if (selectedToneCategory == "BAIXOS") {
+            showBassLibrary()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("ESCOLHER TIMBRE · " + selectedToneCategory)
             .setItems(names) { _, selected -> indices.getOrNull(selected)?.let { choose(it) } }
@@ -4772,8 +4776,15 @@ class MainActivity : Activity() {
         if (customPadSamples.containsKey(index)) {
             actions.add("REMOVER SAMPLE E VOLTAR AO KIT" to { removeCustomPad(index) })
         }
+        val bindingDescription = if (physicalBinding != null) {
+            "Pad físico associado: canal " + (physicalBinding.key / 128 + 1) +
+                " · nota MIDI " + (physicalBinding.key % 128) + "."
+        } else {
+            "Pad físico ainda não associado. Use APRENDER PAD FÍSICO DO SMK-37."
+        }
         AlertDialog.Builder(this)
             .setTitle("PAD ${index + 1} · ${drumPadTitle(index)}")
+            .setMessage(bindingDescription)
             .setItems(actions.map { it.first }.toTypedArray()) { _, selected ->
                 actions.getOrNull(selected)?.second?.invoke()
             }
@@ -5596,7 +5607,7 @@ class MainActivity : Activity() {
                         physicalHeldNotes[9][activeOutput] = false
                     }
                     if (activeIndex >= 0) {
-                        if (::grid.isInitialized && drumMode) {
+                        if (::grid.isInitialized && mainScreen == 0) {
                             ui.post { animateDrumPad(activeIndex, false) }
                         }
                     }
@@ -5656,7 +5667,7 @@ class MainActivity : Activity() {
                 val velocity = if (padIndex >= 0) shapePadVelocityForIndex(padIndex, b) else shapePadVelocity(b)
                 if (padIndex >= 0) {
                     ui.post {
-                        if (drumMode) animateDrumPad(padIndex, true, 520L)
+                        if (mainScreen == 0) animateDrumPad(padIndex, true, 520L)
                         if (drumEditMode) configureDrumPad(padIndex)
                     }
                     if (!drumEditMode) {
