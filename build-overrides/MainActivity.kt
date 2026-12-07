@@ -5310,6 +5310,41 @@ class MainActivity : Activity() {
             content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
 
+        content.addView(tile("REDEFINIR MAPEAMENTOS DE KNOBS, FADERS E BOTÕES", 10).apply {
+            background = rounded(Color.parseColor("#33252A"), Color.parseColor("#A44D5B"), 1, 10)
+            minHeight = dp(44)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("REDEFINIR CONTROLES MIDI?")
+                    .setMessage("Isso apaga os aprendizados de K1–K8, F1–F4, Pitch, Mod e botões de performance. Os pads físicos não serão apagados.")
+                    .setPositiveButton("REDEFINIR") { _, _ ->
+                        knobBindings.fill(null)
+                        faderBindings.fill(null)
+                        performanceActionBindings.fill(null)
+                        faderPickupArmed.fill(false)
+                        faderLastMidiValues.fill(-1)
+                        knobPreferences.edit().clear().apply()
+                        faderPreferences.edit().clear().apply()
+                        performanceActionPreferences.edit().clear().apply()
+                        wheelPreferences.edit().clear().apply()
+                        pitchWheelChannel = -1
+                        pitchWheelController = -1
+                        modulationWheelChannel = -1
+                        modulationWheelController = 1
+                        pendingPerformanceActionLearn = -1
+                        pendingFaderLearn = -1
+                        pendingKnobLearn = -1
+                        pendingWheelLearn = 0
+                        for (i in 0 until 4) faderTargetStatus[i]?.text = "MIDI não aprendido"
+                        for (i in 0 until 8) knobTargetStatus[i]?.text = "MIDI não aprendido"
+                        for (i in performanceActionStatus.indices) performanceActionStatus[i]?.text = "MIDI não aprendido"
+                        Toast.makeText(this@MainActivity, "Mapeamentos MIDI redefinidos", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("CANCELAR", null)
+                    .show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             addView(content)
