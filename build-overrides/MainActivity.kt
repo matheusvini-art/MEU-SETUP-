@@ -113,7 +113,8 @@ class MainActivity : Activity() {
     private var liveProfile = false
     private var velocityCurve = 1 // 0 = natural, 1 = expressiva, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
-    private var selectedToneCategory = "TODOS"
+    private var selectedToneCategory = "PIANO"
+    private var selectedSynthFamily = "LEADS"
     private var selectedDrumCategory = "TODOS"
     private var categoryStrip: LinearLayout? = null
     private var categoryScroll: HorizontalScrollView? = null
@@ -125,6 +126,9 @@ class MainActivity : Activity() {
     private val soundFontPacks = mutableListOf<SoundFontPack>()
     private val soundFontLibraryPreferences by lazy {
         getSharedPreferences("soundfont_library", MODE_PRIVATE)
+    }
+    private val toneUiPreferences by lazy {
+        getSharedPreferences("tone_library_navigation", MODE_PRIVATE)
     }
     private var velocityCurveRow: LinearLayout? = null
     private var pitchWheelLearnStatus: TextView? = null
@@ -214,6 +218,11 @@ class MainActivity : Activity() {
     )
     private data class SoundFontPack(val slot: Int, val name: String, val path: String)
     private data class SoundFontPreset(val bank: Int, val program: Int, val name: String)
+    private data class ToneLibrarySection(
+        val pack: SoundFontPack,
+        val presets: List<SoundFontPreset>,
+        val showsFullPack: Boolean = false
+    )
     private data class GmFamily(val name: String, val programs: IntRange)
     private val MAX_SOUND_FONT_SLOTS = 10
     private val soundFontFamilies = listOf(
@@ -517,6 +526,12 @@ class MainActivity : Activity() {
         super.onCreate(s)
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
+        selectedToneCategory = toneUiPreferences.getString("last_category", "PIANO")
+            ?.takeIf { it in setOf("PIANO", "ELÉTRICOS", "ÓRGÃOS", "GUITARRAS", "BAIXOS", "CORDAS", "METAIS", "SOPROS", "SYNTH", "OUTROS", "TODOS") }
+            ?: "PIANO"
+        selectedSynthFamily = toneUiPreferences.getString("last_synth_family", "LEADS")
+            ?.takeIf { it in setOf("LEADS", "PADS", "FX", "TODOS") }
+            ?: "LEADS"
         ensurePadBankInitialized(liveProfile, migrateLegacy = true)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         padSensitivity = responsePreferences.getFloat("pad_sensitivity", 1.0f).coerceIn(0.25f, 1.5f)
@@ -2373,91 +2388,319 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun saveToneNavigationState() {
+        toneUiPreferences.edit()
+            .putString("last_category", selectedToneCategory)
+            .putString("last_synth_family", selectedSynthFamily)
+            .apply()
+    }
+
+    private fun toneCategoryRange(category: String, synthFamily: String = selectedSynthFamily): IntRange? =
+        when (category) {
+            "PIANO" -> 0..3
+            "ELÉTRICOS" -> 4..7
+            "ÓRGÃOS" -> 16..23
+            "GUITARRAS" -> 24..31
+            "BAIXOS" -> 32..39
+            "CORDAS" -> 40..55
+            "METAIS" -> 56..63
+            "SOPROS" -> 64..79
+            "SYNTH" -> when (synthFamily) {
+                "LEADS" -> 80..87
+                "PADS" -> 88..95
+                "FX" -> 96..103
+                else -> 80..103
+            }
+            "OUTROS" -> 104..119
+            "TODOS" -> 0..127
+            else -> null
+        }
+
+    private fun toneCategoryKeywords(category: String, synthFamily: String = selectedSynthFamily): List<String> =
+        when (category) {
+            "PIANO" -> listOf("piano", "grand", "upright", "acoustic")
+            "ELÉTRICOS" -> listOf("electric piano", "e.piano", "epiano", "clav", "harpsichord")
+            "ÓRGÃOS" -> listOf("organ", "órgão", "church", "drawbar", "percussive")
+            "GUITARRAS" -> listOf("guitar", "guitarra", "nylon", "steel", "clean")
+            "BAIXOS" -> listOf("bass", "baixo", "slap", "fretless", "finger")
+            "CORDAS" -> listOf("violin", "viola", "cello", "string", "harp", "timpani")
+            "METAIS" -> listOf("brass", "trumpet", "trombone", "tuba", "horn")
+            "SOPROS" -> listOf("sax", "flute", "clarinet", "oboe", "bassoon", "piccolo", "recorder")
+            "SYNTH" -> when (synthFamily) {
+                "LEADS" -> listOf("lead", "solo", "square", "saw", "chiff", "charang")
+                "PADS" -> listOf("pad", "warm", "polysynth", "choir", "halo", "sweep", "bowed")
+                "FX" -> listOf("fx", "effect", "rain", "crystal", "atmosphere", "echo", "sci-fi")
+                else -> listOf("synth", "lead", "pad", "fx", "ambient")
+            }
+            "OUTROS" -> listOf("sitar", "banjo", "shamisen", "koto", "kalimba", "bag pipe", "bell", "agogo")
+            else -> emptyList()
+        }
+
     private fun showBassLibrary() {
+        selectedToneCategory = "BAIXOS"
+        saveToneNavigationState()
         val packs = listOf(
             SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
         ) + soundFontPacks.sortedBy { it.slot }
-        val names = packs.map { pack ->
-            if (pack.slot == 0) "GENERALUSER GS · BAIXOS COM SAMPLES"
-            else "${pack.name} · ${detectSoundFontBrand(pack.name)}"
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("BIBLIOTECA DE BAIXOS")
-            .setItems(names) { _, selected ->
-                val pack = packs.getOrNull(selected) ?: return@setItems
-                loadSoundFontPresets(pack) { presets ->
-                    val bassPresets = presets.filter { preset ->
-                        preset.program in 32..39 ||
-                            preset.name.contains(Regex("\\b(bass|baixo|slap|fretless)\\b", RegexOption.IGNORE_CASE))
-                    }
-                    val visible = bassPresets.ifEmpty { presets }
-                    val heading = if (bassPresets.isEmpty()) {
-                        "${pack.name} · PRESETS DO PACK (SEM CATEGORIA DE BAIXO IDENTIFICADA)"
-                    } else {
-                        "${pack.name} · ${bassPresets.size} TIMBRES DE BAIXO"
-                    }
-                    showSoundFontPresetPicker(pack, visible, heading)
-                }
-            }
-            .setNeutralButton("＋ IMPORTAR PACK") { _, _ -> showSoundFontManager() }
-            .setNegativeButton("FECHAR", null)
-            .show()
+        showToneCategoryBrowser("BAIXOS", packs)
     }
 
     private fun showSynthSoundLibrary() {
-        val internalPack = SoundFontPack(0, "GENERALUSER GS", gmSoundFontPath)
-        val builtInChoices = listOf(
-            "SYNTH LEADS · LEADS E SOLOS" to (80..87),
-            "SYNTH PADS · CAMADAS E AMBIENTES" to (88..95),
-            "SYNTH FX · TEXTURAS E EFEITOS" to (96..103),
-            "TODOS OS SYNTHS · BANCO INTERNO" to (80..103)
-        )
-        val imported = soundFontPacks.sortedBy { it.slot }
-        val labels = builtInChoices.map { it.first } +
-            imported.map { "${it.name} · ${detectSoundFontBrand(it.name)} · VER SONS" } +
-            listOf("＋  GERENCIAR / IMPORTAR PACKS")
-
-        AlertDialog.Builder(this)
-            .setTitle("SYNTH · TIMBRES REAIS")
-            .setItems(labels.toTypedArray()) { _, selected ->
-                when {
-                    selected in builtInChoices.indices -> {
-                        val (heading, range) = builtInChoices[selected]
-                        loadSoundFontPresets(internalPack) { presets ->
-                            val actual = presets.filter {
-                                it.bank == 0 && it.program in range
-                            }
-                            showSoundFontPresetPicker(internalPack, actual, heading)
-                        }
-                    }
-                    selected < builtInChoices.size + imported.size -> {
-                        imported.getOrNull(selected - builtInChoices.size)
-                            ?.let { showSoundFontFamilyPicker(it) }
-                    }
-                    else -> showSoundFontManager()
-                }
-            }
-            .setNegativeButton("FECHAR", null)
-            .show()
+        selectedToneCategory = "SYNTH"
+        saveToneNavigationState()
+        val packs = listOf(
+            SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
+        ) + soundFontPacks.sortedBy { it.slot }
+        showToneCategoryBrowser("SYNTH", packs, selectedSynthFamily)
     }
 
     private fun showToneCategoryPicker() {
-        val indices = Presets.list.indices.filter { toneMatchesCategory(Presets.list[it].prog) }
-        if (indices.isEmpty()) {
-            showSoundFontManager()
+        val category = selectedToneCategory
+        val packs = mutableListOf(
+            SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
+        )
+        // O Kawai Stereo Grand já vem no aplicativo; agora ele aparece de forma
+        // explícita na categoria Piano, em vez de ficar escondido como banco interno.
+        if (category == "PIANO") {
+            packs.add(SoundFontPack(1, "KAWAI STEREO GRAND", kawaiSoundFontPath))
+        }
+        packs.addAll(soundFontPacks.sortedBy { it.slot })
+        showToneCategoryBrowser(category, packs)
+    }
+
+    private fun showToneCategoryBrowser(
+        category: String,
+        packs: List<SoundFontPack>,
+        synthFamily: String = selectedSynthFamily
+    ) {
+        if (!ready) {
+            Toast.makeText(this, "A biblioteca de áudio ainda está carregando.", Toast.LENGTH_SHORT).show()
             return
         }
-        val names = indices.map { Presets.list[it].name }.toTypedArray()
-        if (selectedToneCategory == "BAIXOS") {
-            showBassLibrary()
+        if (category == "SYNTH" && synthFamily in setOf("LEADS", "PADS", "FX", "TODOS")) {
+            selectedSynthFamily = synthFamily
+        }
+
+        val sections = mutableListOf<ToneLibrarySection>()
+        val remaining = AtomicInteger(packs.size.coerceAtLeast(1))
+        if (packs.isEmpty()) {
+            showToneLibraryDialog(category, emptyList(), synthFamily)
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("ESCOLHER TIMBRE · " + selectedToneCategory)
-            .setItems(names) { _, selected -> indices.getOrNull(selected)?.let { choose(it) } }
-            .setNeutralButton("IMPORTAR PACK") { _, _ -> showSoundFontManager() }
+
+        packs.forEach { pack ->
+            loadSoundFontPresets(pack) { available ->
+                val range = toneCategoryRange(category, synthFamily)
+                val keywords = toneCategoryKeywords(category, synthFamily)
+                val matched = when {
+                    pack.slot == 1 -> {
+                        if (category == "PIANO") available else emptyList()
+                    }
+                    pack.slot == 0 -> available.filter { preset ->
+                        range?.contains(preset.program) == true
+                    }
+                    else -> available.filter { preset ->
+                        range?.contains(preset.program) == true ||
+                            keywords.any { keyword -> preset.name.contains(keyword, ignoreCase = true) }
+                    }
+                }
+                val useWholePack = pack.slot >= 2 && matched.isEmpty() && available.isNotEmpty()
+                sections.add(
+                    ToneLibrarySection(
+                        pack = pack,
+                        presets = if (useWholePack) available else matched,
+                        showsFullPack = useWholePack
+                    )
+                )
+                if (remaining.decrementAndGet() == 0) {
+                    showToneLibraryDialog(category, sections.sortedBy { it.pack.slot }, synthFamily)
+                }
+            }
+        }
+    }
+
+    private fun showToneLibraryDialog(
+        category: String,
+        sections: List<ToneLibrarySection>,
+        synthFamily: String
+    ) {
+        val accent = when (category) {
+            "BAIXOS" -> Color.parseColor("#36C9A5")
+            "SYNTH" -> Color.parseColor("#A78BFA")
+            "CORDAS" -> Color.parseColor("#E58AB8")
+            "ÓRGÃOS" -> Color.parseColor("#45B9E8")
+            else -> Color.parseColor("#FFB020")
+        }
+        val categoryTitle = when (category) {
+            "PIANO" -> "PIANOS"
+            "ELÉTRICOS" -> "PIANOS ELÉTRICOS"
+            "ÓRGÃOS" -> "ÓRGÃOS"
+            "GUITARRAS" -> "GUITARRAS"
+            "BAIXOS" -> "BAIXOS"
+            "CORDAS" -> "CORDAS E ORQUESTRA"
+            "METAIS" -> "METAIS"
+            "SOPROS" -> "SOPROS"
+            "SYNTH" -> when (synthFamily) {
+                "LEADS" -> "LEADS E SOLOS"
+                "PADS" -> "PADS E CAMADAS"
+                "FX" -> "SYNTH FX"
+                else -> "TODOS OS SYNTHS"
+            }
+            "OUTROS" -> "OUTROS INSTRUMENTOS"
+            else -> "BIBLIOTECA DE TIMBRES"
+        }
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(10), dp(13), dp(12))
+        }
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#17212D"), Color.parseColor("#34465B"), 1, 13)
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+        }
+        hero.addView(label("BIBLIOTECA DE TIMBRES", 8, accent, true))
+        hero.addView(label(categoryTitle, 17, Color.WHITE, true).apply {
+            setPadding(0, dp(3), 0, dp(2))
+        })
+        val soundCount = sections.sumOf { it.presets.size }
+        hero.addView(label(
+            soundCount.toString() + " sons disponíveis · selecione um cartão para carregar",
+            9, Color.parseColor("#A9B8C9"), false
+        ))
+        body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+
+        lateinit var dialog: AlertDialog
+
+        if (category == "SYNTH") {
+            body.addView(label("FAMÍLIA DE SYNTH", 9, Color.parseColor("#A9B8C9"), true).apply {
+                setPadding(dp(2), dp(3), 0, dp(5))
+            })
+            val familyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf("LEADS" to "LEADS", "PADS" to "PADS", "FX" to "FX", "TODOS" to "TODOS")
+                .forEachIndexed { index, option ->
+                    val button = tile(option.first, 8).apply {
+                        isAllCaps = false
+                        minHeight = dp(34)
+                        background = if (synthFamily == option.second)
+                            rounded(accent, accent, 1, 9)
+                        else rounded(Color.parseColor("#202A36"), Color.parseColor("#3A4A5F"), 1, 9)
+                        setTextColor(if (synthFamily == option.second) Color.BLACK else Color.WHITE)
+                        setOnClickListener {
+                            selectedSynthFamily = option.second
+                            selectedToneCategory = "SYNTH"
+                            saveToneNavigationState()
+                            dialog.dismiss()
+                            showSynthSoundLibrary()
+                        }
+                    }
+                    familyRow.addView(button, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                        if (index < 3) rightMargin = dp(4)
+                    })
+                }
+            body.addView(familyRow, LinearLayout.LayoutParams(-1, dp(34)).apply {
+                bottomMargin = dp(8)
+            })
+        }
+
+        if (sections.none { it.presets.isNotEmpty() }) {
+            body.addView(label(
+                "Não encontrei timbres nesta família nos bancos carregados. Importe outro SoundFont ou abra a biblioteca completa do pack.",
+                11, Color.parseColor("#C1CBD8"), false
+            ).apply { setPadding(dp(4), dp(15), dp(4), dp(15)) })
+        }
+
+        val columns = if (compactLayout) 2 else 3
+        sections.forEach { section ->
+            if (section.presets.isEmpty()) return@forEach
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(label(section.pack.name, 10, Color.WHITE, true),
+                LinearLayout.LayoutParams(0, dp(26), 1f))
+            titleRow.addView(label(section.presets.size.toString() + " SONS", 8, accent, true))
+            body.addView(titleRow, LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(5) })
+            if (section.showsFullPack) {
+                body.addView(label(
+                    "Este pack não usa a numeração GM padrão; mostrando os timbres que ele contém.",
+                    8, Color.parseColor("#9AA8B8"), false
+                ).apply { setPadding(0, 0, 0, dp(4)) })
+            }
+
+            section.presets.chunked(columns).forEach { rowPresets ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                rowPresets.forEach { preset ->
+                    val active = activeToneSf == section.pack.slot &&
+                        activeToneBank == preset.bank && activeToneProgram == preset.program
+                    val card = tile(
+                        preset.name + "\nPROG " + (preset.program + 1) + " · BANCO " + preset.bank,
+                        9
+                    ).apply {
+                        isAllCaps = false
+                        gravity = Gravity.CENTER
+                        maxLines = 3
+                        minHeight = dp(62)
+                        setPadding(dp(5), dp(6), dp(5), dp(6))
+                        setTextColor(Color.WHITE)
+                        background = if (active)
+                            rounded(accent, accent, 2, 11)
+                        else rounded(Color.parseColor("#202A36"), Color.parseColor("#3A4A5F"), 1, 11)
+                        contentDescription = preset.name + ", programa " + (preset.program + 1) + ", banco " + preset.bank
+                        setOnClickListener {
+                            dialog.dismiss()
+                            applyImportedSoundFont(section.pack, preset)
+                        }
+                    }
+                    row.addView(card, LinearLayout.LayoutParams(0, dp(66), 1f).apply {
+                        setMargins(dp(3), dp(3), dp(3), dp(3))
+                    })
+                }
+                repeat(columns - rowPresets.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(66), 1f))
+                }
+                body.addView(row, LinearLayout.LayoutParams(-1, dp(72)))
+            }
+            if (section.pack.slot >= 2 && !section.showsFullPack) {
+                body.addView(tile("VER TODOS OS SONS DE " + section.pack.name, 8).apply {
+                    isAllCaps = false
+                    setTextColor(Color.parseColor("#C5D5E8"))
+                    background = rounded(Color.parseColor("#182432"), Color.parseColor("#34465B"), 1, 9)
+                    setOnClickListener {
+                        dialog.dismiss()
+                        showSoundFontFamilyPicker(section.pack)
+                    }
+                }, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(3) })
+            }
+        }
+
+        val importButton = tile("＋  IMPORTAR / GERENCIAR PACKS DE SONS", 9).apply {
+            isAllCaps = false
+            minHeight = dp(42)
+            setTextColor(Color.WHITE)
+            background = rounded(Color.parseColor("#243D53"), Color.parseColor("#3CA7F5"), 1, 10)
+            setOnClickListener {
+                dialog.dismiss()
+                showSoundFontManager()
+            }
+        }
+        body.addView(importButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(10) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(body, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("KEYS WORSHIP · TIMBRES")
+            .setView(scroll)
             .setNegativeButton("FECHAR", null)
-            .show()
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.80f).toInt()
+        )
     }
 
     private fun showPerformanceSettings() {
@@ -2531,8 +2774,9 @@ class MainActivity : Activity() {
             "BAIXOS" -> p in 32..39
             "CORDAS" -> p in 40..55
             "METAIS" -> p in 56..63
-            "SYNTH" -> p in 80..87
-            "AMBIENTES" -> p in 88..103
+            "SOPROS" -> p in 64..79
+            "SYNTH" -> p in 80..103
+            "OUTROS" -> p in 104..119
             "JAZZ" -> p in 0..7 || p in 16..23 || p in 32..39 ||
                 p in 56..63 || p in 64..71
             else -> false
@@ -2549,7 +2793,10 @@ class MainActivity : Activity() {
             drumMode && drumPresetLibraryVisible ->
                 listOf("TODOS", "WORSHIP", "ELETRÔNICA", "JAZZ", "CINEMA / FX")
             mainScreen == 2 && !drumMode ->
-                listOf("PIANO", "ÓRGÃOS", "CORDAS", "SYNTH", "BAIXOS")
+                listOf(
+                    "PIANO", "ELÉTRICOS", "ÓRGÃOS", "GUITARRAS", "BAIXOS",
+                    "CORDAS", "METAIS", "SOPROS", "SYNTH", "OUTROS"
+                )
             else -> emptyList()
         }
         if (categories.isEmpty()) {
@@ -2577,6 +2824,7 @@ class MainActivity : Activity() {
                         renderGrid()
                     } else {
                         selectedToneCategory = category
+                        saveToneNavigationState()
                         updateCategoryStrip()
                         when (category) {
                             "BAIXOS" -> showBassLibrary()
@@ -4252,10 +4500,11 @@ class MainActivity : Activity() {
         activeToneSf = pack.slot
         activeToneBank = preset.bank.coerceIn(0, 16383)
         activeToneProgram = preset.program.coerceIn(0, 127)
-        activeToneCustom = true
-        selectedToneCategory = "TODOS"
+        activeToneCustom = pack.slot >= 2
+        saveToneNavigationState()
         if (ready) NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
         saveProfilePerformance()
+        toneNameLabel?.text = activeToneName
         updateDrumLibraryHeader()
         renderGrid()
         Toast.makeText(this, "Timbre ${preset.name} carregado.", Toast.LENGTH_SHORT).show()
