@@ -734,6 +734,16 @@ static void renderPadBusInto(float* destination, int32_t frames, int32_t destina
     }
 }
 
+// Limitador suave no master: mantém o nível normal intacto e arredonda picos
+// para evitar clipping duro quando timbre, pads e efeitos são somados.
+static inline float masterSoftLimit(float sample) {
+    const float magnitude = std::fabs(sample);
+    if (magnitude <= 0.90f) return sample;
+    const float compressed = 0.90f + 0.10f *
+        ((magnitude - 0.90f) / (magnitude - 0.80f));
+    return sample < 0.0f ? -compressed : compressed;
+}
+
 static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, int32_t frames) {
     if (!g_syn || !g_padSyn || !audio || frames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
     drainEvents();
@@ -757,7 +767,7 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
 
         renderTestTone(mixed, frames);
         for (int i = 0; i < frames * 2; ++i)
-            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i]));
+            mixed[i] = masterSoftLimit(mixed[i]);
 
         recordFloatSamples(mixed, frames);
         if (g_outputMuted.load(std::memory_order_acquire))
@@ -803,7 +813,7 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
 
             recordFloatSamples(g_floatBuffer.data(), count);
             for (size_t i = 0; i < sampleCount; ++i) {
-                const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
+                const float sample = masterSoftLimit(g_floatBuffer[i]);
                 out[static_cast<size_t>(offset) * 2 + i] =
                     static_cast<int16_t>(lrintf(sample * 32767.0f));
             }
