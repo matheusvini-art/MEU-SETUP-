@@ -405,6 +405,7 @@ class MainActivity : Activity() {
     private data class OutputChoice(val deviceId: Int, val label: String)
     private data class DrumPad(val name: String, val note: Int, val color: Int)
     private data class KnobBinding(val channel: Int, val controller: Int)
+    private data class MidiActionBinding(val channel: Int, val statusType: Int, val number: Int)
     private data class CustomPad(val title: String, val path: String)
     private data class StageSetlistEntry(
         val songName: String, val toneName: String, val soundFont: Int,
@@ -511,6 +512,13 @@ class MainActivity : Activity() {
     private val faderPickupArmed = BooleanArray(4)
     private val faderLastMidiValues = IntArray(4) { -1 }
     private val faderTargetStatus = arrayOfNulls<TextView>(4)
+    private val performanceActionNames = arrayOf("ARP", "NOTE REPEAT", "SCALE", "CHORD", "LATCH", "PANIC")
+    private val performanceActionBindings = arrayOfNulls<MidiActionBinding>(6)
+    private val performanceActionStatus = arrayOfNulls<TextView>(6)
+    private val performanceActionPreferences by lazy {
+        getSharedPreferences("smk_performance_action_midi", MODE_PRIVATE)
+    }
+    @Volatile private var pendingPerformanceActionLearn = -1
     @Volatile private var pendingFaderLearn = -1
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
@@ -680,6 +688,7 @@ class MainActivity : Activity() {
         uiCreated = true
         loadKnobSettings()
         loadFaderSettings()
+        loadPerformanceActionBindings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
 
@@ -5263,6 +5272,35 @@ class MainActivity : Activity() {
             })
         }
 
+        content.addView(label("BOTÕES FÍSICOS · APRENDIZADO MIDI", 10, Color.WHITE, true).apply {
+            setPadding(0, dp(8), 0, dp(5))
+        })
+        content.addView(label(
+            "Se os botões ARP, Scale, Chord, Note Repeat ou FX enviarem MIDI, associe-os aqui. O app não presume números CC ou notas.",
+            9, muted, false
+        ).apply { setPadding(0, 0, 0, dp(6)) })
+        for (index in performanceActionBindings.indices) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            column.addView(label(performanceActionNames[index], 10, Color.WHITE, true))
+            val binding = performanceActionBindings[index]
+            val statusText = if (binding == null) "MIDI não aprendido" else
+                (if (binding.statusType == 0xB0) "CC " else "Nota ") +
+                    binding.number + " · Canal " + (binding.channel + 1)
+            val statusView = label(statusText, 9, muted, false)
+            performanceActionStatus[index] = statusView
+            column.addView(statusView)
+            row.addView(column, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(tile("APRENDER", 9).apply {
+                background = rounded(Color.parseColor("#1D3544"), Color.parseColor("#A78BFA"), 1, 9)
+                setOnClickListener { armPerformanceActionLearn(index) }
+            }, LinearLayout.LayoutParams(dp(88), dp(36)))
+            content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
+
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             addView(content)
@@ -5274,8 +5312,107 @@ class MainActivity : Activity() {
             .show()
     }
 
+
+    private fun loadPerformanceActionBindings() {
+        for (index in performanceActionBindings.indices) {
+            val channel = performanceActionPreferences.getInt("a\${index}_channel", -1)
+            val type = performanceActionPreferences.getInt("a\${index}_type", -1)
+            val number = performanceActionPreferences.getInt("a\${index}_number", -1)
+            performanceActionBindings[index] =
+                if (channel in 0..15 && type in intArrayOf(0x90, 0xB0) && number in 0..127)
+                    MidiActionBinding(channel, type, number) else null
+        }
+    }
+
+    private fun savePerformanceActionBinding(index: Int, binding: MidiActionBinding?) {
+        if (index !in performanceActionBindings.indices) return
+        performanceActionBindings[index] = binding
+        val edit = performanceActionPreferences.edit()
+        if (binding == null) {
+            edit.remove("a\${index}_channel").remove("a\${index}_type").remove("a\${index}_number")
+        } else {
+            edit.putInt("a\${index}_channel", binding.channel)
+                .putInt("a\${index}_type", binding.statusType)
+                .putInt("a\${index}_number", binding.number)
+        }
+        edit.apply()
+    }
+
+    private fun armPerformanceActionLearn(index: Int) {
+        if (index !in performanceActionBindings.indices) return
+        pendingWheelLearn = 0
+        pendingFaderLearn = -1
+        pendingKnobLearn = -1
+        pendingPerformanceActionLearn = index
+        performanceActionStatus[index]?.text = "Pressione o botão físico agora..."
+        Toast.makeText(this, "Pressione somente o botão que deseja associar a \${performanceActionNames[index]}.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun capturePerformanceAction(index: Int, channel: Int, statusType: Int, number: Int) {
+        if (index !in performanceActionBindings.indices) return
+        if (statusType == 0xB0) removeDuplicatePhysicalBinding(channel, number)
+        performanceActionBindings.indices.forEach { other ->
+            val binding = performanceActionBindings[other]
+            if (other != index && binding != null && binding.channel == channel &&
+                binding.statusType == statusType && binding.number == number) {
+                savePerformanceActionBinding(other, null)
+                performanceActionStatus[other]?.text = "MIDI não aprendido"
+            }
+        }
+        savePerformanceActionBinding(index, MidiActionBinding(channel, statusType, number))
+        pendingPerformanceActionLearn = -1
+        ui.post {
+            performanceActionStatus[index]?.text =
+                (if (statusType == 0xB0) "CC " else "Nota ") + number + " · Canal " + (channel + 1)
+            Toast.makeText(this, "\${performanceActionNames[index]} aprendido", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun findPerformanceAction(channel: Int, statusType: Int, number: Int): Int =
+        performanceActionBindings.indexOfFirst {
+            it != null && it.channel == channel && it.statusType == statusType && it.number == number
+        }
+
+    private fun applyPerformanceAction(index: Int) {
+        when (index) {
+            0 -> setSoftwareArp(!softwareArpEnabled)
+            1 -> setSoftwareRepeat(!softwareRepeatEnabled)
+            2 -> { softwareScaleEnabled = !softwareScaleEnabled; savePerformanceControlSettings() }
+            3 -> { softwareChordEnabled = !softwareChordEnabled; savePerformanceControlSettings() }
+            4 -> { softwareLatchEnabled = !softwareLatchEnabled; savePerformanceControlSettings() }
+            5 -> {
+                releasePhysicalMidiState()
+                synthPianoKeyboard?.releaseAll()
+                if (ready) NativeSynth.panic()
+            }
+        }
+        ui.post {
+            performanceScreenRefresh?.invoke()
+            val state = when (index) {
+                0 -> if (softwareArpEnabled) "ON" else "OFF"
+                1 -> if (softwareRepeatEnabled) "ON" else "OFF"
+                2 -> if (softwareScaleEnabled) "ON" else "OFF"
+                3 -> if (softwareChordEnabled) "ON" else "OFF"
+                4 -> if (softwareLatchEnabled) "ON" else "OFF"
+                else -> "acionado"
+            }
+            Toast.makeText(this, "\${performanceActionNames[index]} · $state", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun handleMidiControlChange(channel: Int, controller: Int, value: Int): Boolean {
         if (controller !in 0..127 || value !in 0..127 || channel !in 0..15) return false
+
+        val actionLearning = pendingPerformanceActionLearn
+        if (actionLearning in performanceActionBindings.indices) {
+            capturePerformanceAction(actionLearning, channel, 0xB0, controller)
+            return true
+        }
+        val mappedAction = findPerformanceAction(channel, 0xB0, controller)
+        if (mappedAction >= 0) {
+            if (value >= 64) applyPerformanceAction(mappedAction)
+            return true
+        }
 
         when (pendingWheelLearn) {
             1 -> {
@@ -8320,6 +8457,21 @@ class MainActivity : Activity() {
         val inputChannel = statusByte and 0x0F
         val command = statusByte and 0xF0
         val isNoteOff = command == 0x80 || (command == 0x90 && b == 0)
+
+        if (command == 0x90 && b > 0) {
+            val actionLearning = pendingPerformanceActionLearn
+            if (actionLearning in performanceActionBindings.indices) {
+                capturePerformanceAction(actionLearning, inputChannel, 0x90, a)
+                return
+            }
+            val mappedAction = findPerformanceAction(inputChannel, 0x90, a)
+            if (mappedAction >= 0) {
+                applyPerformanceAction(mappedAction)
+                return
+            }
+        } else if (isNoteOff) {
+            if (findPerformanceAction(inputChannel, 0x90, a) >= 0) return
+        }
 
         if (command == 0x80 || command == 0x90) {
             if (isNoteOff) {
