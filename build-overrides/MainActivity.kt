@@ -523,6 +523,8 @@ class MainActivity : Activity() {
     @Volatile private var pendingPerformanceActionLearn = -1
     @Volatile private var pendingFaderLearn = -1
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
+    private val knobPickupArmed = BooleanArray(8)
+    private val knobLastMidiValues = IntArray(8) { -1 }
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
     @Volatile private var pendingKnobLearn = -1
     private val drumPads = listOf(
@@ -4357,6 +4359,7 @@ class MainActivity : Activity() {
             loadProfilePerformance(live)
             loadUserTonePresets(live)
             loadProfileEffects(live)
+            armAllPhysicalControlsPickup()
         }
 
         getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
@@ -5095,7 +5098,11 @@ class MainActivity : Activity() {
             }
             val cc = knobPreferences.getInt("k${index + 1}_cc", -1)
             val channel = knobPreferences.getInt("k${index + 1}_channel", -1)
-            if (cc in 0..127 && channel in 0..15) knobBindings[index] = KnobBinding(channel, cc)
+            if (cc in 0..127 && channel in 0..15) {
+                knobBindings[index] = KnobBinding(channel, cc)
+                knobPickupArmed[index] = true
+            }
+            knobLastMidiValues[index] = -1
         }
     }
 
@@ -5134,6 +5141,8 @@ class MainActivity : Activity() {
         synchronized(this) {
             knobTargets[index] = target
         }
+        knobPickupArmed[index] = true
+        knobLastMidiValues[index] = -1
         knobPreferences.edit().putString("k${index + 1}_target", target).apply()
     }
 
@@ -5321,6 +5330,8 @@ class MainActivity : Activity() {
                     .setMessage("Isso apaga os aprendizados de K1–K8, F1–F4, Pitch, Mod e botões de performance. Os pads físicos não serão apagados.")
                     .setPositiveButton("REDEFINIR") { _, _ ->
                         knobBindings.fill(null)
+                        knobPickupArmed.fill(false)
+                        knobLastMidiValues.fill(-1)
                         val defaultKnobTargets = arrayOf(
                             "CUTOFF", "DELAY", "REVERB", "PAD_VOLUME",
                             "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "EXPRESSION"
@@ -5553,6 +5564,8 @@ class MainActivity : Activity() {
             val binding = KnobBinding(channel, controller)
             removeDuplicatePhysicalBinding(channel, controller, keepKnob = learning)
             knobBindings[learning] = binding
+            knobPickupArmed[learning] = true
+            knobLastMidiValues[learning] = -1
             knobPreferences.edit()
                 .putInt("k${learning + 1}_cc", controller)
                 .putInt("k${learning + 1}_channel", channel)
@@ -5656,10 +5669,47 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun armAllPhysicalControlsPickup() {
+        for (index in 0 until 4) {
+            if (faderBindings[index] != null) {
+                faderPickupArmed[index] = true
+                faderLastMidiValues[index] = -1
+            }
+        }
+        for (index in 0 until 8) {
+            if (knobBindings[index] != null && knobTargets[index] in
+                setOf("CUTOFF", "DELAY", "REVERB", "PAD_VOLUME")) {
+                knobPickupArmed[index] = true
+                knobLastMidiValues[index] = -1
+            }
+        }
+    }
+
     private fun applyKnobValue(index: Int, midiValue: Int) {
         if (index !in 0 until 8) return
-        val amount = midiValue.coerceIn(0, 127) / 127f
-        when (knobTargets[index]) {
+        val safeValue = midiValue.coerceIn(0, 127)
+        val amount = safeValue / 127f
+        val target = knobTargets[index]
+        if (target in setOf("CUTOFF", "DELAY", "REVERB", "PAD_VOLUME") && knobPickupArmed[index]) {
+            val current = when (target) {
+                "CUTOFF" -> toneCutoff
+                "DELAY" -> delayLevel
+                "REVERB" -> reverbLevel
+                "PAD_VOLUME" -> padVolume
+                else -> 0f
+            }.coerceIn(0f, 1f)
+            val previous = knobLastMidiValues[index]
+            val closeEnough = kotlin.math.abs(amount - current) <= 0.035f
+            val crossed = previous >= 0 &&
+                ((previous / 127f - current) * (amount - current) <= 0f)
+            knobLastMidiValues[index] = safeValue
+            if (!closeEnough && !crossed) return
+            knobPickupArmed[index] = false
+            ui.post { knobTargetStatus[index]?.text = "Controle assumido · CC ${knobBindings[index]?.controller ?: "-"}" }
+        } else {
+            knobLastMidiValues[index] = safeValue
+        }
+        when (target) {
             "CUTOFF" -> setToneCutoff(amount)
             // Os knobs de nível também ativam o efeito ao sair do zero.
             // Assim o usuário não precisa mapear outro knob apenas para ligar delay/reverb/pad.
@@ -7161,6 +7211,7 @@ class MainActivity : Activity() {
         NativeSynth.setMasterCompressor(masterCompressor)
         NativeSynth.setChorus(toneChorus)
         NativeSynth.setDelayTimeMs(currentDelayTimeMs())
+        armAllPhysicalControlsPickup()
         savePerformanceControlSettings()
         saveProfileEffects()
         saveProfilePerformance()
