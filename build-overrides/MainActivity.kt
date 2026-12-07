@@ -2856,6 +2856,154 @@ class MainActivity : Activity() {
         editor.putBoolean("_bank_initialized", true).apply()
     }
 
+    private fun padPackNames(): List<String> =
+        (listOf("WORSHIP GERAL", "MORADA · WORSHIP FX", "ESTAÇÕES · DUNAMIS FX") +
+            userPadPackNames).distinct()
+
+    private fun userPadPackPreferenceKey(live: Boolean) =
+        if (live) "live_user_packs" else "home_user_packs"
+
+    private fun loadUserPadPackNames(live: Boolean) {
+        val prefs = getSharedPreferences("drum_pad_pack_library", MODE_PRIVATE)
+        userPadPackNames.clear()
+        userPadPackNames.addAll(
+            prefs.getStringSet(userPadPackPreferenceKey(live), emptySet()) ?: emptySet()
+        )
+    }
+
+    private fun saveUserPadPackNames() {
+        val prefs = getSharedPreferences("drum_pad_pack_library", MODE_PRIVATE)
+        prefs.edit().putStringSet(
+            userPadPackPreferenceKey(liveProfile),
+            userPadPackNames.toSet()
+        ).apply()
+    }
+
+    private fun selectPadPack(name: String) {
+        val clean = name.trim().take(36)
+        if (clean.isBlank() || clean == selectedPadPackName) return
+        selectedPadPackName = clean
+        profilePerformancePreferences.edit()
+            .putString(profilePerformanceKey("pad_pack"), selectedPadPackName)
+            .apply()
+        clearRuntimePadBank()
+        ensurePadBankInitialized(liveProfile, migrateLegacy = false)
+        restoreSavedPadSamples()
+        updateDrumLibraryHeader()
+        renderGrid()
+        Toast.makeText(this, "Pack " + selectedPadPackName + " carregado", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showDrumPadPackManager() {
+        val packs = padPackNames()
+        val options = packs.map { name ->
+            val suffix = if (name == "WORSHIP GERAL") " · banco principal"
+                else if (name in userPadPackNames) " · personalizado"
+                else " · modelo vazio para importar seus sons"
+            (if (name == selectedPadPackName) "✓  " else "") + name + suffix
+        }.toMutableList()
+        options.add("＋  CRIAR PACK DE MÚSICA")
+        AlertDialog.Builder(this)
+            .setTitle("BIBLIOTECA DE PACKS DE PADS")
+            .setItems(options.toTypedArray()) { _, which ->
+                if (which < packs.size) {
+                    selectPadPack(packs[which])
+                } else {
+                    createUserPadPack()
+                }
+            }
+            .setNeutralButton("SOBRE OS PACKS") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("PACKS DE MÚSICAS")
+                    .setMessage(
+                        "MORADA · WORSHIP FX e ESTAÇÕES · DUNAMIS FX são modelos de organização, " +
+                        "não contêm gravações extraídas das músicas. Entre no pack e importe sons " +
+                        "que você criou ou tem autorização para usar. Cada pack guarda seus próprios " +
+                        "16 pads, nomes, notas e samples."
+                    )
+                    .setPositiveButton("ENTENDI", null)
+                    .show()
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    private fun createUserPadPack() {
+        val field = EditText(this).apply {
+            hint = "Ex.: Minha música · versão ao vivo"
+            setSingleLine(true)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("CRIAR PACK PERSONALIZADO")
+            .setMessage("Crie um banco independente com 16 posições para seus próprios samples.")
+            .setView(field)
+            .setPositiveButton("CRIAR") { _, _ ->
+                val name = field.text.toString().trim().take(36)
+                if (name.isBlank()) {
+                    Toast.makeText(this, "Digite um nome para o pack.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (padPackNames().any { it.equals(name, ignoreCase = true) }) {
+                    Toast.makeText(this, "Já existe um pack com esse nome.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                userPadPackNames.add(name)
+                saveUserPadPackNames()
+                selectPadPack(name)
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    private fun physicalPadMapPreferenceKey(live: Boolean) =
+        if (live) "live_pad_map" else "home_pad_map"
+
+    private fun midiPadInputKey(channel: Int, note: Int): Int =
+        channel.coerceIn(0, 15) * 128 + note.coerceIn(0, 127)
+
+    private fun loadPhysicalPadBindings(live: Boolean) {
+        physicalPadBindings.clear()
+        val raw = getSharedPreferences("physical_pad_midi", MODE_PRIVATE)
+            .getStringSet(physicalPadMapPreferenceKey(live), emptySet()) ?: emptySet()
+        raw.forEach { item ->
+            val parts = item.split(":")
+            if (parts.size != 3) return@forEach
+            val channel = parts[0].toIntOrNull() ?: return@forEach
+            val note = parts[1].toIntOrNull() ?: return@forEach
+            val pad = parts[2].toIntOrNull() ?: return@forEach
+            if (channel in 0..15 && note in 0..127 && pad in 0..15) {
+                physicalPadBindings[midiPadInputKey(channel, note)] = pad
+            }
+        }
+    }
+
+    private fun savePhysicalPadBindings() {
+        val serialized = physicalPadBindings.map { (key, pad) ->
+            val channel = key / 128
+            val note = key % 128
+            "$channel:$note:$pad"
+        }.toSet()
+        getSharedPreferences("physical_pad_midi", MODE_PRIVATE)
+            .edit().putStringSet(physicalPadMapPreferenceKey(liveProfile), serialized).apply()
+    }
+
+    private fun startPhysicalPadLearn(index: Int) {
+        if (index !in 0..15) return
+        pendingPhysicalPadLearn = index
+        Toast.makeText(
+            this,
+            "APRENDER PAD " + (index + 1) + ": pressione agora o pad físico do SMK-37.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun mappedPhysicalPadIndex(channel: Int, note: Int): Int? =
+        physicalPadBindings[midiPadInputKey(channel, note)]
+            ?: if (channel == 9) {
+                (0 until 16).firstOrNull { drumPadNote(it) == note }
+            } else null
+
     private fun clearRuntimePadBank() {
         padBankGeneration++
         for (i in 0 until 16) {
