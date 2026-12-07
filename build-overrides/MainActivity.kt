@@ -512,9 +512,9 @@ class MainActivity : Activity() {
     private val faderPickupArmed = BooleanArray(4)
     private val faderLastMidiValues = IntArray(4) { -1 }
     private val faderTargetStatus = arrayOfNulls<TextView>(4)
-    private val performanceActionNames = arrayOf("ARP", "NOTE REPEAT", "SCALE", "CHORD", "LATCH", "PANIC")
-    private val performanceActionBindings = arrayOfNulls<MidiActionBinding>(6)
-    private val performanceActionStatus = arrayOfNulls<TextView>(6)
+    private val performanceActionNames = arrayOf("ARP", "NOTE REPEAT", "SCALE", "CHORD", "LATCH", "PANIC", "FX")
+    private val performanceActionBindings = arrayOfNulls<MidiActionBinding>(7)
+    private val performanceActionStatus = arrayOfNulls<TextView>(7)
     private val performanceActionPreferences by lazy {
         getSharedPreferences("smk_performance_action_midi", MODE_PRIVATE)
     }
@@ -5395,6 +5395,11 @@ class MainActivity : Activity() {
                 synthPianoKeyboard?.releaseAll()
                 if (ready) NativeSynth.panic()
             }
+            6 -> {
+                val enabled = !(reverbEnabled && delayEnabled)
+                setReverbEnabled(enabled)
+                setDelayEnabled(enabled)
+            }
         }
         ui.post {
             performanceScreenRefresh?.invoke()
@@ -5404,6 +5409,7 @@ class MainActivity : Activity() {
                 2 -> if (softwareScaleEnabled) "ON" else "OFF"
                 3 -> if (softwareChordEnabled) "ON" else "OFF"
                 4 -> if (softwareLatchEnabled) "ON" else "OFF"
+                6 -> if (reverbEnabled && delayEnabled) "ON" else "OFF"
                 else -> "acionado"
             }
             Toast.makeText(this, "\${performanceActionNames[index]} · $state", Toast.LENGTH_SHORT).show()
