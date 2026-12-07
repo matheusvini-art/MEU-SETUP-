@@ -81,6 +81,8 @@ class MainActivity : Activity() {
     private var stageScreen: View? = null
     private var performanceScreenRefresh: (() -> Unit)? = null
     private var stageScreenRefresh: (() -> Unit)? = null
+    private var stageSongStatusLabel: TextView? = null
+    @Volatile private var currentStageSong = ""
     private var masterFader: VerticalFader? = null
     private var masterValueLabel: TextView? = null
     private var masterMuteButton: TextView? = null
@@ -2897,6 +2899,7 @@ class MainActivity : Activity() {
                     return@setPositiveButton
                 }
                 loadStageSetlist()
+                currentStageSong = name
                 val snapshotName = ("SETLIST " + name.take(12) + " " +
                     Integer.toHexString(name.lowercase(Locale.ROOT).hashCode())).take(28)
                 val snapshotIndex = userTonePresets.indexOfFirst { it.name == snapshotName }
@@ -2933,6 +2936,7 @@ class MainActivity : Activity() {
 
     private fun recallStageSetlistEntry(entry: StageSetlistEntry) {
         if (!ready) return
+        currentStageSong = entry.songName
         clearPerformanceState()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
@@ -3112,6 +3116,8 @@ class MainActivity : Activity() {
                         return@setPositiveButton
                     }
                     stageSetlist[index] = entry.copy(songName = name)
+                    if (currentStageSong == entry.songName) currentStageSong = name
+                    stageScreenRefresh?.invoke()
                     saveStageSetlist()
                     showStageSetlist()
                 }
@@ -3275,6 +3281,12 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         val toneInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val songStatus = label(
+            "MÚSICA: " + currentStageSong.ifBlank { "NÃO SELECIONADA" },
+            10, amber, true
+        )
+        stageSongStatusLabel = songStatus
+        toneInfo.addView(songStatus)
         toneInfo.addView(label("TIMBRE ATIVO", 10, amber, true))
         val toneTitle = label(activeToneName.ifBlank { "Piano acústico" }, 19, Color.WHITE, true)
         toneInfo.addView(toneTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
@@ -3366,6 +3378,7 @@ class MainActivity : Activity() {
             statusDetail.text = (if (openId >= 0) openName else "Conecte o SMK-37") +
                 "  ·  " + (if (useAudioTrackBackend) "AudioTrack" else "AAudio") +
                 "  ·  " + outputButton.text
+            stageSongStatusLabel?.text = "MÚSICA: " + currentStageSong.ifBlank { "NÃO SELECIONADA" }
             toneTitle.text = activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name }
             toneSub.text = "Perfil " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO") +
                 (if (padEnabled) "  ·  CAMADA AMBIENTE ATIVA" else "  ·  CAMADA AMBIENTE OFF")
