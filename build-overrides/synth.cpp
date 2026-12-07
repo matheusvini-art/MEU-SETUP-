@@ -163,6 +163,7 @@ static std::atomic<int> g_customPadReaders{0};
 // These playback cursors are only accessed by the AAudio callback thread.
 static bool g_customPadPlaying[16] = {};
 static double g_customPadPosition[16] = {};
+static float g_customPadVelocity[16] = {};
 
 // Gravador WAV: o callback só copia amostras para uma fila fixa; a escrita em disco
 // acontece nesta thread separada para preservar o buffer mínimo de áudio.
@@ -378,6 +379,7 @@ static void apply(const Ev& e) {
             if (e.ch >= 0 && e.ch < 16 &&
                 g_customPadSamples[e.ch].load(std::memory_order_acquire)) {
                 g_customPadPosition[e.ch] = 0.0;
+                g_customPadVelocity[e.ch] = std::max(1, std::min(127, e.a)) / 127.0f;
                 g_customPadPlaying[e.ch] = true;
             }
             break;
@@ -385,6 +387,7 @@ static void apply(const Ev& e) {
             if (e.ch >= 0 && e.ch < 16) {
                 g_customPadPlaying[e.ch] = false;
                 g_customPadPosition[e.ch] = 0.0;
+                g_customPadVelocity[e.ch] = 0.0f;
             }
             break;
         case EV_PANIC:
@@ -479,7 +482,8 @@ static void processCustomPads(float* samples, int32_t frames) {
             const double remainingFrames = static_cast<double>(count - 1 - sourceIndex);
             const float releaseGain = static_cast<float>(
                 std::min(1.0, std::max(0.0, remainingFrames / releaseFrames)));
-            const float gain = 0.72f * drumGain * padGain *
+            const float velocityGain = g_customPadVelocity[pad];
+            const float gain = 0.72f * drumGain * padGain * velocityGain *
                 std::min(attackGain, releaseGain);
             samples[frame * 2] += left * gain;
             samples[frame * 2 + 1] += right * gain;
@@ -2087,6 +2091,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
         g_customPadSamples[i].store(nullptr, std::memory_order_release);
         g_customPadPlaying[i] = false;
         g_customPadPosition[i] = 0.0;
+        g_customPadVelocity[i] = 0.0f;
     }
     {
         std::lock_guard<std::mutex> sampleLock(g_customPadMutex);
