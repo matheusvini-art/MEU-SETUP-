@@ -25,6 +25,7 @@ object NativeSynth {
     private external fun nativeSetBursts(n: Int)
     private external fun nativeSetPad(enabled: Boolean, volume: Float)
     private external fun nativeSetDrumVolume(volume: Float)
+    private external fun nativeSetCustomPadVolume(pad: Int, volume: Float)
     private external fun nativeSetEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeSetPadEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
@@ -57,6 +58,9 @@ object NativeSynth {
         val level = volume.coerceIn(0f, 1f)
         nativeSetDrumVolume(level)
         nativeEvent(CC, 9, 7, (level * 127f).toInt().coerceIn(0, 127))
+    }
+    fun setCustomPadVolume(pad: Int, volume: Float) {
+        if (pad in 0..15) nativeSetCustomPadVolume(pad, volume.coerceIn(0f, 1f))
     }
     /** Efeitos exclusivos do barramento do teclado. */
     fun setEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
