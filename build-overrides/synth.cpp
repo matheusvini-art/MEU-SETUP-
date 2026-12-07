@@ -106,6 +106,8 @@ static std::atomic<float> g_masterGain{0.55f};
 static std::atomic<float> g_toneCutoff{1.0f};
 static std::atomic<float> g_toneDrive{0.0f};
 static std::atomic<float> g_toneEqLow{0.5f}, g_toneEqMid{0.5f}, g_toneEqHigh{0.5f};
+static std::atomic<float> g_masterCompressor{0.0f};
+static float g_compressorEnvelope = 0.0f;
 static float g_filterStateLeft = 0.0f;
 static float g_filterStateRight = 0.0f;
 static float g_eqLowStateLeft = 0.0f, g_eqLowStateRight = 0.0f;
@@ -839,6 +841,35 @@ static inline float masterSoftLimit(float sample) {
     return sample < 0.0f ? -compressed : compressed;
 }
 
+static void processMasterCompressor(float* samples, int32_t frames) {
+    if (!samples || frames <= 0) return;
+    const float amount = g_masterCompressor.load(std::memory_order_acquire);
+    if (amount <= 0.001f) {
+        g_compressorEnvelope = 0.0f;
+        return;
+    }
+    const float rate = static_cast<float>(std::max(8000, g_rate));
+    const float attack = expf(-1.0f / (0.005f * rate));
+    const float release = expf(-1.0f / (0.120f * rate));
+    const float threshold = 0.90f - 0.35f * amount;
+    const float ratio = 1.0f + 3.5f * amount;
+    for (int frame = 0; frame < frames; ++frame) {
+        const float left = samples[frame * 2];
+        const float right = samples[frame * 2 + 1];
+        const float peak = std::max(std::fabs(left), std::fabs(right));
+        const float coefficient = peak > g_compressorEnvelope ? attack : release;
+        g_compressorEnvelope = coefficient * g_compressorEnvelope + (1.0f - coefficient) * peak;
+        float gain = 1.0f;
+        if (g_compressorEnvelope > threshold && g_compressorEnvelope > 0.00001f) {
+            const float compressed = threshold +
+                (g_compressorEnvelope - threshold) / ratio;
+            gain = compressed / g_compressorEnvelope;
+        }
+        samples[frame * 2] *= gain;
+        samples[frame * 2 + 1] *= gain;
+    }
+}
+
 static void renderFloatSegment(float* mixed, int32_t frames) {
     if (!mixed || frames <= 0 || !g_syn || !g_padSyn) return;
     const int keyRc = fluid_synth_write_float(g_syn, frames, mixed, 0, 2, mixed, 1, 2);
@@ -850,10 +881,9 @@ static void renderFloatSegment(float* mixed, int32_t frames) {
     renderPadBusInto(mixed, frames, 0);
     renderTestTone(mixed, frames);
     const float masterGain = g_masterGain.load(std::memory_order_acquire);
-    for (int i = 0; i < frames * 2; ++i) {
-        mixed[i] *= masterGain;
-        mixed[i] = masterSoftLimit(mixed[i]);
-    }
+    for (int i = 0; i < frames * 2; ++i) mixed[i] *= masterGain;
+    processMasterCompressor(mixed, frames);
+    for (int i = 0; i < frames * 2; ++i) mixed[i] = masterSoftLimit(mixed[i]);
     recordFloatSamples(mixed, frames);
 }
 
@@ -1599,6 +1629,11 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetToneShaping(
     g_toneDrive.store(std::max(0.0f, std::min(1.0f, drive)), std::memory_order_release);
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetMasterCompressor(
+        JNIEnv*, jobject, jfloat amount) {
+    g_masterCompressor.store(std::max(0.0f, std::min(1.0f, amount)), std::memory_order_release);
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetToneEq(
         JNIEnv*, jobject, jfloat low, jfloat mid, jfloat high) {
     g_toneEqLow.store(std::max(0.0f, std::min(1.0f, low)), std::memory_order_release);
@@ -1913,6 +1948,8 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_toneEqLow.store(0.5f, std::memory_order_release);
     g_toneEqMid.store(0.5f, std::memory_order_release);
     g_toneEqHigh.store(0.5f, std::memory_order_release);
+    g_masterCompressor.store(0.0f, std::memory_order_release);
+    g_compressorEnvelope = 0.0f;
     g_eqLowStateLeft = g_eqLowStateRight = 0.0f;
     g_eqMidStateLeft = g_eqMidStateRight = 0.0f;
     g_drumSampleGain.store(1.0f, std::memory_order_release);
