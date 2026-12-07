@@ -1309,10 +1309,15 @@ static void onError(AAudioStream*, void* userData, aaudio_result_t err) {
     LOGE("AAudio callback error: %d", err);
     if (err != AAUDIO_ERROR_DISCONNECTED || !userData) return;
 
+    // Um ID USB deixa de ser válido quando o SMK é removido. Não tente reabrir
+    // a rota antiga: a nova sessão deve usar a política padrão do Android
+    // (alto-falante interno/fone disponível), preservando o motor e os SoundFonts.
+    g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+
     // O callback só agenda a recuperação; fechar/reabrir acontece fora da thread de áudio.
     const uint64_t failedGeneration =
         static_cast<StreamErrorContext*>(userData)->generation;
-    scheduleAudioRecovery(failedGeneration, "AAudio DISCONNECTED");
+    scheduleAudioRecovery(failedGeneration, "AAudio DISCONNECTED · rota automática");
 }
 
 extern "C" {
