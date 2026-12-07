@@ -3017,16 +3017,20 @@ class MainActivity : Activity() {
                         JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]")
                     } catch (_: Exception) { JSONArray() }
                     val scenesByName = linkedMapOf<String, JSONObject>()
-                    fun keepScene(item: JSONObject) {
+                    fun keepScene(item: JSONObject, requireSetlistName: Boolean) {
                         val sceneName = item.optString("name").trim()
                         val sf = item.optInt("sf", -1)
                         val program = item.optInt("program", -1)
                         val bank = item.optInt("bank", 0)
-                        if (sceneName.startsWith("SETLIST ") && sf in 0 until MAX_SOUND_FONT_SLOTS &&
+                        if (sceneName.isNotBlank() &&
+                            (!requireSetlistName || sceneName.startsWith("SETLIST ")) &&
+                            sf in 0 until MAX_SOUND_FONT_SLOTS &&
                             program in 0..127 && bank in 0..16383) scenesByName[sceneName] = item
                     }
-                    for (i in 0 until currentScenes.length()) currentScenes.optJSONObject(i)?.let(::keepScene)
-                    for (i in 0 until scenesToImport.length()) scenesToImport.optJSONObject(i)?.let(::keepScene)
+                    for (i in 0 until currentScenes.length())
+                        currentScenes.optJSONObject(i)?.let { keepScene(it, false) }
+                    for (i in 0 until scenesToImport.length())
+                        scenesToImport.optJSONObject(i)?.let { keepScene(it, true) }
                     val mergedScenes = JSONArray()
                     scenesByName.values.take(MAX_USER_TONE_PRESETS).forEach { mergedScenes.put(it) }
                     userTonePreferences.edit().putString(toneLibraryKey(), mergedScenes.toString()).apply()
