@@ -1508,6 +1508,7 @@ class MainActivity : Activity() {
                 val options = arrayOf(
                     "Performance ao vivo",
                     "Meus timbres",
+                    "Biblioteca de SoundFonts",
                     "Resposta e latência",
                     "Testar áudio",
                     "Silenciar tudo",
@@ -1522,13 +1523,14 @@ class MainActivity : Activity() {
                         when (which) {
                             0 -> showLivePerformancePanel()
                             1 -> showTonePresetManager()
-                            2 -> showPerformanceSettings()
-                            3 -> testAudio()
-                            4 -> if (ready) NativeSynth.panic()
-                            5 -> launchVideoCapture()
-                            6 -> showDiagnosticsDialog()
-                            7 -> showSmkPhysicalColorsDialog()
-                            8 -> showHelpDialog(false)
+                            2 -> showSoundFontManager()
+                            3 -> showPerformanceSettings()
+                            4 -> testAudio()
+                            5 -> if (ready) NativeSynth.panic()
+                            6 -> launchVideoCapture()
+                            7 -> showDiagnosticsDialog()
+                            8 -> showSmkPhysicalColorsDialog()
+                            9 -> showHelpDialog(false)
                         }
                     }
                     .show()
@@ -1947,10 +1949,14 @@ class MainActivity : Activity() {
         dialogContent.addView(label("RESPOSTA DAS TECLAS", 10, Color.WHITE, true).apply {
             setPadding(0, dp(17), 0, dp(7))
         })
+        dialogContent.addView(label(
+            "A curva expressiva preserva as notas suaves e aumenta gradualmente o volume conforme a força.",
+            9, Color.parseColor("#93A3B5"), false
+        ).apply { setPadding(0, 0, 0, dp(7)) })
         val responseRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        listOf("LEVE" to 0, "NORMAL" to 1, "FIRME" to 2).forEachIndexed { index, option ->
+        listOf("NATURAL" to 0, "EXPRESSIVA" to 1, "FIRME" to 2).forEachIndexed { index, option ->
             val button = tile(option.first, 9)
             button.setOnClickListener { setVelocityCurve(option.second) }
             responseRow.addView(button, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
@@ -2256,6 +2262,7 @@ class MainActivity : Activity() {
             rounded(Color.parseColor("#173F55"), Color.parseColor("#39B9E8"), 1, 11)
         else
             rounded(Color.parseColor("#182432"), Color.parseColor("#293B4F"), 1, 11)
+        updateCategoryStrip()
     }
     private fun setMode(drums: Boolean, persistProfile: Boolean = true) {
         drumMode = drums
@@ -2338,12 +2345,14 @@ class MainActivity : Activity() {
     private fun shapeVelocity(input: Int): Int {
         if (input <= 0) return 0
         val exponent = when (velocityCurve) {
-            0 -> 0.62 // LEVE: facilita tocar baixo sem perder a faixa forte
-            1 -> 1.0  // NORMAL: curva linear
-            else -> 1.42 // FIRME: exige mais velocidade para atingir o máximo
+            0 -> 1.0  // NATURAL: mantém a velocidade recebida
+            1 -> 1.32 // EXPRESSIVA: amplia a diferença entre toque leve e forte
+            else -> 1.68 // FIRME: pede mais força para chegar ao volume máximo
         }
         val normalized = input.coerceIn(1, 127) / 127.0
-        return (1.0 + 126.0 * Math.pow(normalized, exponent)).toInt().coerceIn(1, 127)
+        // Pequeno piso para a nota suave continuar audível, sem achatar a dinâmica.
+        return (4.0 + 123.0 * Math.pow(normalized, exponent))
+            .toInt().coerceIn(4, 127)
     }
 
     private fun setVelocityCurve(curve: Int) {
@@ -4150,6 +4159,11 @@ class MainActivity : Activity() {
             pendingPadPickerIndex = -1
             val uri = data?.data
             if (resultCode == RESULT_OK && index in 0..15 && uri != null) importPadAudio(index, uri)
+            return
+        }
+        if (requestCode == REQUEST_SOUNDFONT_IMPORT) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) importSoundFont(uri)
             return
         }
         if (requestCode == REQUEST_VIDEO_CAPTURE) {
