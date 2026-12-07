@@ -10016,23 +10016,32 @@ class MainActivity : Activity() {
     private val midiCallback = object : MidiManager.DeviceCallback() {
         override fun onDeviceAdded(device: MidiDeviceInfo) {
             triedDevices.remove(device.id)
-            connectAvailableMidi()
-            // Alguns controladores aparecem primeiro como MIDI USB. Atualiza também
-            // a negociação de áudio do tablet, mesmo sem um evento USB-audio separado.
-            scheduleTabletAudioRouteRefresh()
+            scheduleMidiReconnect()
+            // O MIDI e o USB Audio são interfaces independentes. Reconsulta as
+            // duas listas sem depender de uma reinicialização do aplicativo.
+            ui.postDelayed({ if (!activityDestroyed) onAudioDevicesChanged() }, 180L)
         }
 
         override fun onDeviceRemoved(device: MidiDeviceInfo) {
+            midiConnectionGeneration += 1
             if (device.id == openId) {
                 closeMidi()
                 firstMidiNote.set(false)
-                status("Teclado USB desconectado", false)
-                connectAvailableMidi()
-            } else {
-                triedDevices.remove(device.id)
+                status("SMK desconectado · áudio interno continua ativo", true)
+            } else if (device.id == openingId) {
+                openingId = -1
             }
-            scheduleTabletAudioRouteRefresh()
+            triedDevices.remove(device.id)
+            scheduleMidiReconnect()
+            ui.postDelayed({ if (!activityDestroyed) onAudioDevicesChanged() }, 180L)
         }
+    }
+
+    private fun scheduleMidiReconnect() {
+        if (activityDestroyed || !midiStarted) return
+        midiReconnectAttempts = 0
+        ui.removeCallbacks(midiReconnectTask)
+        ui.postDelayed(midiReconnectTask, 350L)
     }
 
     private fun startMidi() {
@@ -10046,6 +10055,7 @@ class MainActivity : Activity() {
         midi = manager
         manager.registerDeviceCallback(midiCallback, ui)
         connectAvailableMidi()
+        scheduleMidiReconnect()
     }
 
     private fun connectAvailableMidi() {
@@ -10080,16 +10090,17 @@ class MainActivity : Activity() {
 
     private fun openMidi(deviceInfo: MidiDeviceInfo) {
         if (openId >= 0 || openingId >= 0 || deviceInfo.outputPortCount == 0) return
+        val attemptGeneration = midiConnectionGeneration
         openingId = deviceInfo.id
         midi?.openDevice(deviceInfo, { device ->
-            if (openingId != deviceInfo.id) {
+            if (attemptGeneration != midiConnectionGeneration || openingId != deviceInfo.id) {
                 device?.close()
                 return@openDevice
             }
             if (device == null) {
                 triedDevices.add(deviceInfo.id)
                 openingId = -1
-                connectAvailableMidi()
+                scheduleMidiReconnect()
                 return@openDevice
             }
             var port: MidiOutputPort? = null
@@ -10101,7 +10112,7 @@ class MainActivity : Activity() {
                 device.close()
                 triedDevices.add(deviceInfo.id)
                 openingId = -1
-                connectAvailableMidi()
+                scheduleMidiReconnect()
                 return@openDevice
             }
             var ledInput: MidiInputPort? = null
@@ -10126,6 +10137,8 @@ class MainActivity : Activity() {
                 midiLedOutputPortCount = deviceInfo.outputPortCount
                 openId = deviceInfo.id
                 openingId = -1
+                midiReconnectAttempts = 0
+                ui.removeCallbacks(midiReconnectTask)
                 openName = deviceInfo.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI"
                 updateMidiConnectionDetails(deviceInfo)
                 status(openName + " conectado · aguardando notas", true)
@@ -10150,7 +10163,7 @@ class MainActivity : Activity() {
                 device.close()
                 triedDevices.add(deviceInfo.id)
                 openingId = -1
-                connectAvailableMidi()
+                scheduleMidiReconnect()
             }
         }, ui)
     }
@@ -10189,7 +10202,7 @@ class MainActivity : Activity() {
         val target = candidates.firstOrNull() ?: return false
 
         manager.openDevice(target, { device ->
-            if (device == null || openId < 0) {
+            if (device == null || openId != mainDeviceId) {
                 device?.close()
                 return@openDevice
             }
@@ -10607,6 +10620,8 @@ class MainActivity : Activity() {
     }
 
     private fun closeMidi() {
+        midiConnectionGeneration += 1
+        ui.removeCallbacks(midiReconnectTask)
         releasePhysicalMidiState()
         try {
             openPort?.disconnect(receiver)
@@ -10675,6 +10690,7 @@ class MainActivity : Activity() {
         sendTouchPitchBend(8192)
         sendTouchModulation(0)
         closeMidi()
+        ui.removeCallbacks(midiReconnectTask)
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
         ui.removeCallbacks(tabletRouteRefreshTask)
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
