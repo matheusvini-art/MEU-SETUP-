@@ -73,8 +73,17 @@ class MainActivity : Activity() {
     private var tabletTrackThread: Thread? = null
     private val tabletRouteRefreshTask = Runnable { refreshTabletAudioRouteNow() }
     private var liveProfile = false
-    private var velocityCurve = 0 // 0 = resposta leve, 1 = normal, 2 = firme
+    private var velocityCurve = 1 // 0 = natural, 1 = expressiva, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
+    private var selectedToneCategory = "TODOS"
+    private var selectedDrumCategory = "TODOS"
+    private var categoryStrip: LinearLayout? = null
+    private var categoryScroll: HorizontalScrollView? = null
+    private val categoryButtons = mutableListOf<Pair<String, TextView>>()
+    private val soundFontPacks = mutableListOf<SoundFontPack>()
+    private val soundFontLibraryPreferences by lazy {
+        getSharedPreferences("soundfont_library", MODE_PRIVATE)
+    }
     private var velocityCurveRow: LinearLayout? = null
     private var pitchWheelLearnStatus: TextView? = null
     private var modWheelLearnStatus: TextView? = null
@@ -142,17 +151,64 @@ class MainActivity : Activity() {
     private var drumPresetLibraryVisible = false
     private var drumEditMode = false
     private var padBankGeneration = 0
-    private data class DrumKitChoice(val name: String, val program: Int, val description: String)
+    private data class DrumKitChoice(
+        val name: String,
+        val program: Int,
+        val description: String,
+        val category: String
+    )
+    private data class SoundFontPack(val slot: Int, val name: String, val path: String)
+    private data class GmFamily(val name: String, val programs: IntRange)
+    private val MAX_SOUND_FONT_SLOTS = 10
+    private val soundFontFamilies = listOf(
+        GmFamily("PIANOS", 0..3),
+        GmFamily("ELÉTRICOS", 4..7),
+        GmFamily("ÓRGÃOS", 16..23),
+        GmFamily("GUITARRAS", 24..31),
+        GmFamily("BAIXOS", 32..39),
+        GmFamily("CORDAS", 40..55),
+        GmFamily("METAIS", 56..63),
+        GmFamily("SOPROS", 64..79),
+        GmFamily("SYNTH LEADS", 80..87),
+        GmFamily("AMBIENTES", 88..103),
+        GmFamily("JAZZ", 0..127)
+    )
+    private val gmInstrumentNames = arrayOf(
+        "Acoustic Grand Piano", "Bright Acoustic Piano", "Electric Grand Piano", "Honky-tonk Piano",
+        "Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavinet",
+        "Celesta", "Glockenspiel", "Music Box", "Vibraphone", "Marimba", "Xylophone", "Tubular Bells", "Dulcimer",
+        "Drawbar Organ", "Percussive Organ", "Rock Organ", "Church Organ", "Reed Organ", "Accordion", "Harmonica", "Tango Accordion",
+        "Acoustic Guitar (nylon)", "Acoustic Guitar (steel)", "Electric Guitar (jazz)", "Electric Guitar (clean)",
+        "Electric Guitar (muted)", "Overdriven Guitar", "Distortion Guitar", "Guitar Harmonics",
+        "Acoustic Bass", "Electric Bass (finger)", "Electric Bass (pick)", "Fretless Bass",
+        "Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Synth Bass 2",
+        "Violin", "Viola", "Cello", "Contrabass", "Tremolo Strings", "Pizzicato Strings", "Orchestral Harp", "Timpani",
+        "String Ensemble 1", "String Ensemble 2", "Synth Strings 1", "Synth Strings 2",
+        "Choir Aahs", "Voice Oohs", "Synth Voice", "Orchestra Hit",
+        "Trumpet", "Trombone", "Tuba", "Muted Trumpet", "French Horn", "Brass Section", "Synth Brass 1", "Synth Brass 2",
+        "Soprano Sax", "Alto Sax", "Tenor Sax", "Baritone Sax", "Oboe", "English Horn", "Bassoon", "Clarinet",
+        "Piccolo", "Flute", "Recorder", "Pan Flute", "Blown Bottle", "Shakuhachi", "Whistle", "Ocarina",
+        "Lead 1 (square)", "Lead 2 (sawtooth)", "Lead 3 (calliope)", "Lead 4 (chiff)",
+        "Lead 5 (charang)", "Lead 6 (voice)", "Lead 7 (fifths)", "Lead 8 (bass + lead)",
+        "Pad 1 (new age)", "Pad 2 (warm)", "Pad 3 (polysynth)", "Pad 4 (choir)",
+        "Pad 5 (bowed)", "Pad 6 (metallic)", "Pad 7 (halo)", "Pad 8 (sweep)",
+        "FX 1 (rain)", "FX 2 (soundtrack)", "FX 3 (crystal)", "FX 4 (atmosphere)",
+        "FX 5 (brightness)", "FX 6 (goblins)", "FX 7 (echoes)", "FX 8 (sci-fi)",
+        "Sitar", "Banjo", "Shamisen", "Koto", "Kalimba", "Bag Pipe", "Fiddle", "Shanai",
+        "Tinkle Bell", "Agogo", "Steel Drums", "Woodblock", "Taiko Drum", "Melodic Tom", "Synth Drum", "Reverse Cymbal",
+        "Guitar Fret Noise", "Breath Noise", "Seashore", "Bird Tweet", "Telephone Ring", "Helicopter",
+        "Applause", "Gunshot"
+    )
     private val drumKits = listOf(
-        DrumKitChoice("ACÚSTICA", 0, "Bateria tradicional"),
-        DrumKitChoice("ROOM", 8, "Som de sala, mais ambiente"),
-        DrumKitChoice("POWER", 16, "Bumbo e caixa encorpados"),
-        DrumKitChoice("ELETRÔNICA", 24, "Bateria eletrônica"),
-        DrumKitChoice("TRAP 808", 25, "Kit eletrônico estilo 808"),
-        DrumKitChoice("JAZZ", 32, "Bateria suave de jazz"),
-        DrumKitChoice("BRUSH", 40, "Textura de escovinhas"),
-        DrumKitChoice("ORQUESTRA", 48, "Percussão orquestral"),
-        DrumKitChoice("EFEITOS", 56, "Sons especiais de percussão")
+        DrumKitChoice("ACÚSTICA", 0, "Bateria tradicional", "WORSHIP"),
+        DrumKitChoice("WORSHIP ROOM", 8, "Bateria acústica com ambiência de sala", "WORSHIP"),
+        DrumKitChoice("POWER", 16, "Bumbo e caixa encorpados", "WORSHIP"),
+        DrumKitChoice("ELETRÔNICA", 24, "Bateria eletrônica", "ELETRÔNICA"),
+        DrumKitChoice("TRAP 808", 25, "Bateria eletrônica estilo 808", "ELETRÔNICA"),
+        DrumKitChoice("JAZZ", 32, "Bateria suave de jazz", "JAZZ"),
+        DrumKitChoice("BRUSH", 40, "Textura de escovinhas", "JAZZ"),
+        DrumKitChoice("ORQUESTRA", 48, "Percussão orquestral", "CINEMA / FX"),
+        DrumKitChoice("EFEITOS", 56, "Sons especiais de percussão", "CINEMA / FX")
     )
 
     private var midi: MidiManager? = null
@@ -299,6 +355,7 @@ class MainActivity : Activity() {
     )
 
     private val REQUEST_PAD_AUDIO = 4107
+    private val REQUEST_SOUNDFONT_IMPORT = 4112
     private val REQUEST_VIDEO_CAPTURE = 4110
     private val REQUEST_SYNC_WAV = 4111
     private val MAX_PAD_AUDIO_SECONDS = 10
@@ -404,7 +461,7 @@ class MainActivity : Activity() {
         loadProfilePerformance(liveProfile)
         loadUserTonePresets(liveProfile)
         loadProfileEffects(liveProfile)
-        velocityCurve = responsePreferences.getInt("velocity_curve", 0).coerceIn(0, 2)
+        velocityCurve = responsePreferences.getInt("velocity_curve", 1).coerceIn(0, 2)
         audioBufferMode = responsePreferences.getInt("audio_buffer_mode", 0)
             .let { if (it == 0 || it == 2 || it == 4) it else 0 }
         loadWheelSettings()
