@@ -1111,3 +1111,452 @@ private fun DiagnosticsScreen(
         }
     }
 }
+
+
+
+@Composable
+private fun TimbreLibraryScreen(
+    soundFontName: String?,
+    selectedProgram: Int,
+    onImportSoundFont: () -> Unit,
+    onSelectProgram: (Int) -> Unit
+) {
+    var selectedFamily by rememberSaveable { mutableStateOf("Todos") }
+    val families = remember { InstrumentCatalog.all.map { it.family }.distinct() }
+    val visible = remember(selectedFamily) {
+        if (selectedFamily == "Todos") InstrumentCatalog.all
+        else InstrumentCatalog.all.filter { it.family == selectedFamily }
+    }
+    val active = InstrumentCatalog.all.firstOrNull { it.program == selectedProgram }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            PageTitle("INSTRUMENTOS", "Timbres separados por família")
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43))) {
+                Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("TIMBRE ATIVO", color = Color(0xFF9CA8CA), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text(active?.name ?: "Acoustic Grand Piano", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            "Programa " + "%03d".format(Locale.US, selectedProgram + 1) + " · " + (active?.family ?: "Pianos"),
+                            color = Color(0xFFB6C5E8), fontSize = 10.sp
+                        )
+                    }
+                    Text("✓ ATIVO", color = Color(0xFF43D9C4), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onImportSoundFont) { Text("Importar SF2") }
+                Text(
+                    soundFontName ?: "GeneralUser GS integrado",
+                    color = if (soundFontName != null) Color(0xFF43D9C4) else Color(0xFFFFC266),
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            items(listOf("Todos") + families) { family ->
+                FilterChip(
+                    selected = selectedFamily == family,
+                    onClick = { selectedFamily = family },
+                    label = { Text(family, fontSize = 10.sp) }
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            items(visible, key = { it.program }) { preset ->
+                val selected = preset.program == selectedProgram
+                val cardColor by animateColorAsState(
+                    targetValue = if (selected) Color(0xFF253653) else Color(0xFF171A23),
+                    label = "smk37-instrument-selected"
+                )
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            if (selected) 1.5.dp else 0.dp,
+                            if (selected) Color(0xFF43D9C4) else Color.Transparent,
+                            RoundedCornerShape(13.dp)
+                        )
+                        .clickable { onSelectProgram(preset.program) },
+                    colors = CardDefaults.cardColors(containerColor = cardColor)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "%03d".format(Locale.US, preset.program + 1),
+                            color = if (selected) Color(0xFF43D9C4) else Color(0xFF8F84E8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                preset.name,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(preset.family, color = Color(0xFF8E96A9), fontSize = 10.sp)
+                        }
+                        Text(
+                            if (selected) "✓ ATIVO" else "SELECIONAR",
+                            color = if (selected) Color(0xFF43D9C4) else Color(0xFF929AAF),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FxRackScreen(
+    settings: RackEffects,
+    onChanged: (RackEffects) -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PageTitle("MIXER + FX", "Processamento separado da biblioteca de timbres")
+        Text("RACK DE EFEITOS", color = Color(0xFF9EA5B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+
+        RackModule("REVERB", "Ambiência e profundidade", settings.reverbOn,
+            { onChanged(settings.copy(reverbOn = !settings.reverbOn)) }) {
+            RackSlider("MIX", settings.reverb) { onChanged(settings.copy(reverb = it)) }
+        }
+        RackModule("CHORUS", "Largura estéreo e modulação", settings.chorusOn,
+            { onChanged(settings.copy(chorusOn = !settings.chorusOn)) }) {
+            RackSlider("DEPTH", settings.chorus) { onChanged(settings.copy(chorus = it)) }
+        }
+        RackModule("DELAY", "Repetições estéreo", settings.delayOn,
+            { onChanged(settings.copy(delayOn = !settings.delayOn)) }) {
+            RackSlider("MIX", settings.delayMix) { onChanged(settings.copy(delayMix = it)) }
+            RackSlider("TIME · " + settings.delayMs.toInt() + " ms", (settings.delayMs - 20f) / 1480f) {
+                onChanged(settings.copy(delayMs = 20f + it * 1480f))
+            }
+            RackSlider("FEEDBACK", settings.feedback / 0.85f) {
+                onChanged(settings.copy(feedback = it * 0.85f))
+            }
+        }
+        RackModule("MASTER", "Volume geral de saída", true, {}) {
+            RackSlider("VOLUME", settings.master) { onChanged(settings.copy(master = it)) }
+        }
+        Text(
+            "Controles físicos podem ser associados a Master, Reverb, Chorus e Delay na aba CONTROLES.",
+            color = Color(0xFF9EA5B8), fontSize = 10.sp
+        )
+    }
+}
+
+@Composable
+private fun RackModule(
+    title: String,
+    description: String,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171A23))) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                    Text(description, color = Color(0xFF9EA5B8), fontSize = 10.sp)
+                }
+                if (title != "MASTER") {
+                    OutlinedButton(onClick = onToggle) { Text(if (enabled) "LIGADO" else "DESLIGADO", fontSize = 9.sp) }
+                } else {
+                    Text("OUTPUT", color = Color(0xFF43D9C4), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (enabled || title == "MASTER") {
+                Spacer(Modifier.height(7.dp))
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun RackSlider(title: String, value: Float, onValueChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            Spacer(Modifier.weight(1f))
+            Text(((value.coerceIn(0f, 1f) * 100).toInt()).toString() + "%", color = Color(0xFF43D9C4), fontSize = 10.sp)
+        }
+        Slider(value = value.coerceIn(0f, 1f), onValueChange = onValueChange)
+    }
+}
+
+@Composable
+private fun MidiControlsScreen(
+    midiStatus: String?,
+    learningTarget: String?,
+    bindings: Map<String, MidiLearnBinding>,
+    onStartLearn: (String) -> Unit,
+    onCancelLearn: () -> Unit,
+    onClearBinding: (String) -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        PageTitle("CONTROLES FÍSICOS", "MIDI Learn para knobs, faders, rodas e botões")
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43))) {
+            Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                Text(
+                    if (midiStatus != null) "CONTROLADOR MIDI CONECTADO" else "AGUARDANDO CONTROLADOR",
+                    color = if (midiStatus != null) Color(0xFF43D9C4) else Color(0xFFFFC266),
+                    fontWeight = FontWeight.Bold, fontSize = 11.sp
+                )
+                Text(
+                    "Toque em APRENDER e mova um knob/fader ou pressione um botão no SMK-37. A mensagem será associada à função escolhida.",
+                    color = Color(0xFFCFD6E6), fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp)
+                )
+            }
+        }
+        LearnTargets.forEach { target ->
+            val key = target.first
+            val label = target.second
+            val binding = bindings[key]
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171A23))) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(binding?.label() ?: "Sem associação", color = Color(0xFF9EA5B8), fontSize = 10.sp)
+                        }
+                        if (binding != null) Text("✓", color = Color(0xFF43D9C4), fontSize = 18.sp)
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onStartLearn(key) },
+                            enabled = midiStatus != null && learningTarget == null
+                        ) { Text(if (learningTarget == key) "AGUARDANDO…" else "APRENDER", fontSize = 10.sp) }
+                        if (learningTarget == key) {
+                            OutlinedButton(onClick = onCancelLearn) { Text("CANCELAR", fontSize = 10.sp) }
+                        } else if (binding != null) {
+                            OutlinedButton(onClick = { onClearBinding(key) }) { Text("LIMPAR", fontSize = 10.sp) }
+                        }
+                    }
+                    if (learningTarget == key) {
+                        Text("Agora mova o controle físico ou pressione o botão.", color = Color(0xFFFFC266), fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        Text(
+            "Os mapeamentos ficam salvos neste aparelho. O controle precisa emitir CC, Note-On ou Program Change para ser aprendido.",
+            color = Color(0xFF9EA5B8), fontSize = 10.sp
+        )
+    }
+}
+
+@Composable
+private fun RgbControlScreen(
+    selectedColorArgb: Int,
+    padColors: List<Int>,
+    animationMode: String,
+    midiConnected: Boolean,
+    onModeChanged: (String) -> Unit,
+    onColorChanged: (Int) -> Unit,
+    onPadColorsChanged: (List<Int>) -> Unit,
+    onSendPadColor: (Int, Int) -> Unit
+) {
+    var selectedPad by rememberSaveable { mutableIntStateOf(0) }
+    var phase by rememberSaveable { mutableIntStateOf(0) }
+    var bpm by rememberSaveable { mutableIntStateOf(120) }
+    val colors = listOf(
+        Color(0xFFFF4545), Color(0xFFFFA33B), Color(0xFFFFE14A), Color(0xFF67D879),
+        Color(0xFF43D9C4), Color(0xFF3B95E8), Color(0xFF7765F5), Color(0xFFD35DE3),
+        Color.White, Color(0xFF20232B)
+    )
+    val selected = Color(selectedColorArgb)
+    val modes = listOf("ESTÁTICO", "REATIVO", "ONDA", "RAINBOW", "PULSO BPM")
+
+    LaunchedEffect(animationMode, midiConnected, selectedColorArgb, bpm) {
+        if (animationMode == "ONDA" || animationMode == "RAINBOW" || animationMode == "PULSO BPM") {
+            while (true) {
+                val pad = phase % 16
+                val previous = (pad + 15) % 16
+                if (midiConnected) {
+                    onSendPadColor(previous, padColors[previous])
+                    val next = if (animationMode == "RAINBOW") colors[phase % colors.size].toArgb() else selectedColorArgb
+                    onSendPadColor(pad, next)
+                }
+                phase = (phase + 1) % 16
+                val wait = if (animationMode == "PULSO BPM") (60000f / bpm.coerceIn(40, 200)).toLong()
+                    else if (animationMode == "RAINBOW") 380L else 420L
+                delay(wait.coerceAtLeast(360L))
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PageTitle("RGB DO SMK-37 PRO", "Cores por pad e animações MIDI/SysEx")
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF242033))) {
+            Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("COMUNICAÇÃO RGB", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (midiConnected) "MIDI CONECTADO" else "OFFLINE",
+                        color = if (midiConnected) Color(0xFF43D9C4) else Color(0xFFFFC266),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    "Protocolo comunitário observado no firmware stock v15. V016/Elite ainda precisa de confirmação no teclado físico.",
+                    color = Color(0xFFFFD28B), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171A23))) {
+            Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                Text("MODO DE ILUMINAÇÃO", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(modes) { mode ->
+                        FilterChip(
+                            selected = animationMode == mode,
+                            onClick = { onModeChanged(mode); phase = 0 },
+                            label = { Text(mode, fontSize = 9.sp) }
+                        )
+                    }
+                }
+                if (animationMode == "PULSO BPM") {
+                    Text("BPM: " + bpm, color = Color(0xFF43D9C4), fontSize = 10.sp)
+                    Slider(value = bpm.toFloat(), onValueChange = { bpm = it.toInt() }, valueRange = 40f..200f)
+                }
+                Text(
+                    if (animationMode == "REATIVO")
+                        "O LED do pad acende quando o SMK envia Note-On no canal 10."
+                    else
+                        "A prévia da tela é fluida; o envio aos LEDs físicos é mais lento para respeitar o enlace MIDI.",
+                    color = Color(0xFF9EA5B8), fontSize = 10.sp
+                )
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171A23))) {
+            Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                Text("PALETA", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    colors.forEach { color ->
+                        Box(
+                            Modifier.weight(1f).aspectRatio(1f)
+                                .background(color, RoundedCornerShape(7.dp))
+                                .border(
+                                    if (color.toArgb() == selectedColorArgb) 2.dp else 0.5.dp,
+                                    if (color.toArgb() == selectedColorArgb) Color.White else Color(0xFF4A5060),
+                                    RoundedCornerShape(7.dp)
+                                )
+                                .clickable { onColorChanged(color.toArgb()) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(30.dp).background(selected, RoundedCornerShape(7.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "R " + (selected.red * 255).toInt() + "   G " + (selected.green * 255).toInt() + "   B " + (selected.blue * 255).toInt(),
+                        color = Color.Black, fontWeight = FontWeight.Black, fontSize = 10.sp
+                    )
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171A23))) {
+            Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                Text("MATRIZ 4 × 4 · 16 PADS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Spacer(Modifier.height(9.dp))
+                for (row in 0 until 4) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (column in 0 until 4) {
+                            val pad = row * 4 + column
+                            val chosen = selectedPad == pad
+                            val animated by animateColorAsState(
+                                targetValue = if (animationMode == "RAINBOW" && phase % 16 == pad)
+                                    colors[phase % colors.size]
+                                else if ((animationMode == "ONDA" || animationMode == "PULSO BPM") && phase % 16 == pad)
+                                    selected
+                                else Color(padColors.getOrElse(pad) { DefaultPadColors[pad] }),
+                                label = "rgb-pad-" + pad
+                            )
+                            Surface(
+                                modifier = Modifier.weight(1f).aspectRatio(1.15f)
+                                    .border(
+                                        if (chosen) 2.dp else 0.5.dp,
+                                        if (chosen) Color.White else Color(0xFF303747),
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable { selectedPad = pad },
+                                color = animated,
+                                shape = RoundedCornerShape(9.dp),
+                                shadowElevation = if (chosen) 7.dp else 1.dp
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("PAD " + (pad + 1), color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                                        if (chosen) Text("SELECIONADO", color = Color.White, fontSize = 7.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (row != 3) Spacer(Modifier.height(8.dp))
+                }
+                Text("Pad escolhido: " + (selectedPad + 1), color = Color(0xFF9EA5B8), fontSize = 10.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val updated = padColors.toMutableList().apply { this[selectedPad] = selectedColorArgb }
+                            onPadColorsChanged(updated)
+                            onSendPadColor(selectedPad, selectedColorArgb)
+                        },
+                        enabled = midiConnected,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("APLICAR NO PAD", fontSize = 9.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            val updated = List(16) { selectedColorArgb }
+                            onPadColorsChanged(updated)
+                            updated.forEachIndexed { index, color -> onSendPadColor(index, color) }
+                        },
+                        enabled = midiConnected
+                    ) { Text("TODOS", fontSize = 9.sp) }
+                }
+            }
+        }
+        Text(
+            "Cada cor usa três mensagens SysEx. O envio é serializado e pode levar alguns segundos para todos os pads. Teste primeiro uma cor estática; o protocolo não é oficial e a cor pode não persistir após desligar o teclado.",
+            color = Color(0xFF9EA5B8), fontSize = 10.sp
+        )
+    }
+}
