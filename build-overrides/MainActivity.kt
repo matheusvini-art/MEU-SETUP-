@@ -10216,7 +10216,7 @@ class MainActivity : Activity() {
                 status(openName + " conectado · aguardando notas", true)
                 val openingPrivateRgb = connectPrivateSmkRgbPort(deviceInfo.id)
                 if (!openingPrivateRgb &&
-                    midiLedPreferences.getBoolean("rgb_protocol_confirmed", false) &&
+                    midiLedPreferences.getBoolean("smk_rgb_v016_confirmed", false) &&
                     supportsSmkPhysicalRgb()) {
                     onSmkRgbConnectionReady()
                 }
@@ -10308,7 +10308,7 @@ class MainActivity : Activity() {
                 midiLedOutputPortCount = target.outputPortCount
                 midiConnectionDetails =
                     "${openName} · porta RGB separada: ${midiLedPortLabel} · ${midiLedInputPortCount} entrada(s)"
-                if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+                if (midiLedPreferences.getBoolean("smk_rgb_v016_confirmed", false)) {
                     onSmkRgbConnectionReady()
                 }
             } catch (_: Exception) {
@@ -10334,7 +10334,7 @@ class MainActivity : Activity() {
         if (index !in 0 until 16) return
         stopSmkPhysicalRgbAnimation()
         midiLedPreferences.edit()
-            .putInt("smk_rgb_animation_auto_start", false)
+            .putBoolean("smk_rgb_animation_auto_start", false)
             .putInt("physical_pad_" + index + "_color", color)
             .apply()
         customPadColors[index] = color
@@ -10375,7 +10375,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmSmkRgbAndRun(onConfirmed: () -> Unit) {
-        if (midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) {
+        if (midiLedPreferences.getBoolean("smk_rgb_v016_confirmed", false)) {
             onConfirmed()
             return
         }
@@ -10388,7 +10388,10 @@ class MainActivity : Activity() {
             )
             .setNegativeButton("CANCELAR", null)
             .setPositiveButton("TESTAR NO V16") { _, _ ->
-                midiLedPreferences.edit().putBoolean("rgb_protocol_confirmed", true).apply()
+                midiLedPreferences.edit()
+                    .putBoolean("rgb_protocol_confirmed", true)
+                    .putBoolean("smk_rgb_v016_confirmed", true)
+                    .apply()
                 onConfirmed()
             }
             .show()
@@ -10540,7 +10543,7 @@ class MainActivity : Activity() {
         ).apply { setPadding(dp(2), 0, dp(2), dp(8)) })
 
         content.addView(label(
-            "Escolha um efeito para os 16 LEDs físicos. A prévia abaixo representa o movimento; o teclado recebe as mudanças gradualmente.",
+            "Escolha um efeito para os 16 LEDs físicos. A descrição explica o movimento; o teclado recebe as mudanças gradualmente.",
             9, muted, false
         ).apply { setPadding(dp(2), 0, dp(2), dp(9)) })
 
@@ -10680,7 +10683,8 @@ class MainActivity : Activity() {
     }
 
     private fun onSmkRgbConnectionReady() {
-        if (!supportsSmkPhysicalRgb()) return
+        if (!supportsSmkPhysicalRgb() ||
+            !midiLedPreferences.getBoolean("smk_rgb_v016_confirmed", false)) return
         loadSmkPhysicalRgbAnimationSettings()
         val autoStart = midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true)
         if (autoStart && smkRgbAnimationMode != 0) {
@@ -10693,7 +10697,7 @@ class MainActivity : Activity() {
 
     private fun resumeSmkPhysicalRgbAnimationIfEnabled() {
         if (!supportsSmkPhysicalRgb() ||
-            !midiLedPreferences.getBoolean("rgb_protocol_confirmed", false)) return
+            !midiLedPreferences.getBoolean("smk_rgb_v016_confirmed", false)) return
         loadSmkPhysicalRgbAnimationSettings()
         if (midiLedPreferences.getBoolean("smk_rgb_animation_auto_start", true) &&
             smkRgbAnimationMode != 0 && !smkRgbAnimationRunning) {
@@ -10768,6 +10772,7 @@ class MainActivity : Activity() {
             return
         }
         if (hasPhysicalNotesHeldForRgb() || midiLedSending || !midiLedQueue.isEmpty()) {
+            ui.removeCallbacks(smkRgbAnimationTask)
             ui.postDelayed(smkRgbAnimationTask, 140L)
             return
         }
