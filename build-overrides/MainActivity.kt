@@ -2945,9 +2945,19 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        page.addView(label("BIBLIOTECA", 17, ink, true))
-        page.addView(label("Organize seus instrumentos, bancos e kits em um só lugar.", 10, secondary, false),
-            LinearLayout.LayoutParams(-1, dp(28)).apply { topMargin = dp(3) })
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val headingText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        headingText.addView(label("BIBLIOTECA", 17, ink, true))
+        headingText.addView(label(
+            "Seus instrumentos, timbres, kits e ferramentas.",
+            9, secondary, false
+        ).apply { setPadding(0, dp(3), 0, 0) })
+        heading.addView(headingText, LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(label("▦", 25, Color.parseColor("#69D3EF"), true))
+        page.addView(heading, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -2955,61 +2965,71 @@ class MainActivity : Activity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(3), 0, dp(8))
         }
         scroll.addView(content, android.view.ViewGroup.LayoutParams(-1, -2))
 
-        fun libraryEntry(title: String, subtitle: String, actionTitle: String, action: () -> Unit) {
+        fun libraryEntry(
+            glyph: String, title: String, subtitle: String,
+            actionTitle: String, tint: Int, action: () -> Unit
+        ) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = gradientSurface(
                     Color.parseColor("#1C2D41"), Color.parseColor("#142233"), edge, 1, 14
                 )
-                setPadding(dp(13), dp(11), dp(11), dp(11))
+                setPadding(dp(10), dp(9), dp(10), dp(9))
             }
+            val icon = label(glyph, 22, tint, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(Color.parseColor("#263B50"), Color.parseColor("#3A5872"), 1, 10)
+            }
+            card.addView(icon, LinearLayout.LayoutParams(dp(46), dp(46)).apply {
+                rightMargin = dp(10)
+            })
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            texts.addView(label(title, 13, ink, true))
-            texts.addView(label(subtitle, 9, secondary, false).apply {
+            texts.addView(label(title, 11, ink, true))
+            texts.addView(label(subtitle, 8, secondary, false).apply {
                 maxLines = 2
                 setPadding(0, dp(4), 0, 0)
             })
             card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-            card.addView(tile(actionTitle, 9).apply {
+            card.addView(tile(actionTitle, 8).apply {
                 background = rounded(Color.parseColor("#26384D"), Color.parseColor("#3B5876"), 1, 9)
-                minWidth = dp(108)
-                minHeight = dp(44)
+                minWidth = dp(78)
+                minHeight = dp(40)
                 setOnClickListener { action() }
             })
-            content.addView(card, LinearLayout.LayoutParams(-1, dp(80)).apply { bottomMargin = dp(8) })
+            content.addView(card, LinearLayout.LayoutParams(-1, dp(68)).apply { bottomMargin = dp(7) })
         }
 
         libraryEntry(
-            "MEUS TIMBRES",
-            "Salve, carregue, renomeie e organize seus timbres personalizados por perfil.",
-            "ABRIR"
+            "♫", "MEUS TIMBRES",
+            "Salve, carregue, renomeie e organize seus timbres personalizados.",
+            "ABRIR", Color.parseColor("#67D4F1")
         ) { showTonePresetManager() }
         libraryEntry(
-            "SOUNDFONTS",
-            "Importe e gerencie bancos SF2/SF3 e escolha os instrumentos disponíveis.",
-            "GERENCIAR"
+            "▤", "BIBLIOTECA DE TECLADOS",
+            "SoundFonts internos e bancos SF2/SF3 importados.",
+            "ABRIR", Color.parseColor("#C3A0FF")
         ) { showSoundFontManager() }
         libraryEntry(
-            "BANCOS DE PADS",
-            "Organize kits, samples e coleções da seção de pads e bateria.",
-            "GERENCIAR"
+            "▦", "BANCOS DE PADS",
+            "Organize kits, samples e coleções da seção de bateria.",
+            "ABRIR", Color.parseColor("#F2B65B")
         ) { showDrumPadPackManager() }
         libraryEntry(
-            "DIAGNÓSTICO",
-            "Confira a rota de áudio, conexão MIDI, memória e estado dos controles de performance.",
-            "VER STATUS"
+            "◎", "DIAGNÓSTICO",
+            "Confira áudio, rota USB, conexão MIDI e controles.",
+            "VER STATUS", Color.parseColor("#72DDAA")
         ) { showDiagnosticsDialog() }
 
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
 
-    private fun buildKeyboardScreen(
+        private fun buildKeyboardScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
         val page = LinearLayout(this).apply {
