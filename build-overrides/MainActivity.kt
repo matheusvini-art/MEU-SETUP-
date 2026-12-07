@@ -4672,13 +4672,16 @@ class MainActivity : Activity() {
             }
         }
 
-        val isPitchCc = pitchWheelController >= 0 && controller == pitchWheelController &&
-            (pitchWheelChannel < 0 || channel == pitchWheelChannel)
+        // Durante o aprendizado de knob/fader, qualquer CC recebido pertence ao controle
+        // que o usuário está movendo, inclusive CCs normalmente reservados a MOD/PITCH.
+        val hasPendingControlLearn = pendingFaderLearn in 0 until 4 || pendingKnobLearn in 0 until 8
+        val isPitchCc = !hasPendingControlLearn && pitchWheelController >= 0 &&
+            controller == pitchWheelController && (pitchWheelChannel < 0 || channel == pitchWheelChannel)
         if (isPitchCc) {
             applyPitchWheel(channel, pitchFromCc(value))
             return true
         }
-        val isModCc = controller == modulationWheelController &&
+        val isModCc = !hasPendingControlLearn && controller == modulationWheelController &&
             (modulationWheelChannel < 0 || channel == modulationWheelChannel)
         if (isModCc) {
             applyModWheel(channel, value)
