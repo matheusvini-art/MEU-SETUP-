@@ -7943,6 +7943,12 @@ class MainActivity : Activity() {
         val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
         val maxMb = runtime.maxMemory() / (1024L * 1024L)
         val track = tabletAudioTrack
+        val trackPreferredRoute = track?.preferredDevice?.let {
+            "${it.productName} (ID ${it.id})"
+        } ?: "rota padrão do Android"
+        val trackActualRoute = track?.routedDevice?.let {
+            "${it.productName} (ID ${it.id})"
+        } ?: "ainda não informada pelo Android"
         val eqLowDb = String.format(Locale.US, "%.1f", toneEqLow * 18f - 9f)
         val eqMidDb = String.format(Locale.US, "%.1f", toneEqMid * 18f - 9f)
         val eqHighDb = String.format(Locale.US, "%.1f", toneEqHigh * 18f - 9f)
@@ -7959,6 +7965,8 @@ class MainActivity : Activity() {
             "Saída solicitada ID: $selectedOutputDeviceId",
             "Saída ativa AAudio ID: ${runCatching { NativeSynth.activeOutputDeviceId() }.getOrDefault(-1)}",
             "Saídas Android:\n$outputs",
+            "AudioTrack rota solicitada: $trackPreferredRoute",
+            "AudioTrack rota real: $trackActualRoute",
             "AudioTrack: estado=${track?.state ?: "não criado"} · playState=${track?.playState ?: "não criado"} · worker ativo=${tabletTrackThread?.isAlive == true}",
             "Foco de áudio: escala $audioFocusScale",
             "Performance: ARP=$softwareArpEnabled · Repeat=$softwareRepeatEnabled · Scale=$softwareScaleEnabled · Chord=$softwareChordEnabled",
