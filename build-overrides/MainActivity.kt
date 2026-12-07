@@ -5896,8 +5896,9 @@ class MainActivity : Activity() {
             val value = label("$initial$suffix", 10, Color.WHITE, true)
             line.addView(label(title, 10, Color.WHITE, true), LinearLayout.LayoutParams(0, dp(24), 1f))
             line.addView(value)
-            panel.addView(line, LinearLayout.LayoutParams(-1, dp(25)))
+            panel.addView(line, LinearLayout.LayoutParams(-1, dp(30)))
             val slider = SeekBar(this).apply {
+                minHeight = dp(42)
                 max = (maxValue - minValue).coerceAtLeast(1)
                 progress = (initial - minValue).coerceIn(0, max)
                 value.text = "${progress + minValue}$suffix"
@@ -5910,7 +5911,7 @@ class MainActivity : Activity() {
                     override fun onStopTrackingTouch(bar: SeekBar?) {}
                 })
             }
-            panel.addView(slider, LinearLayout.LayoutParams(-1, dp(34)))
+            panel.addView(slider, LinearLayout.LayoutParams(-1, dp(48)))
         }
 
         section("ARPEGIADOR E REPETIÇÃO", "Os parâmetros são salvos e compartilhados pelos dois modos.")
