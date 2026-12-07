@@ -703,14 +703,14 @@ class MainActivity : Activity() {
         val total = if (safeColumns == 4) 16 else 4
         val row = index / safeColumns
         val column = index % safeColumns
-        val wave = { value: Double ->
-            ((sin(value).toFloat() + 1f) * 0.5f).coerceIn(0f, 1f)
+        val wave = { value: Float ->
+            ((kotlin.math.sin(value.toDouble()).toFloat() + 1f) * 0.5f).coerceIn(0f, 1f)
         }
         return when (mode) {
-            1 -> 0.035f + wave(phase.toDouble()) * 0.10f
+            1 -> 0.035f + wave(phase) * 0.10f
             2 -> 0.025f + wave(phase * 1.15f - index * 0.62f) * 0.22f
             3 -> {
-                val cycle = ((phase / (Math.PI.toFloat() * 2f)) * total.toFloat() * 0.72f) % total
+                val cycle = ((phase / (Math.PI.toFloat() * 2f)) * total.toFloat() * 0.72f) % total.toFloat()
                 val rawDistance = kotlin.math.abs(index.toFloat() - cycle)
                 val distance = minOf(rawDistance, total.toFloat() - rawDistance)
                 (1f - distance / 1.65f).coerceIn(0f, 1f) * 0.25f
