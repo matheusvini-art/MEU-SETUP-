@@ -7438,27 +7438,86 @@ class MainActivity : Activity() {
         val packs = soundFontPacks.sortedBy { it.slot }.filter {
             brand == "TODOS" || detectSoundFontBrand(it.name) == brand
         }
-        if (packs.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(brand)
-                .setMessage("Nenhum pack importado nesta categoria. Use IMPORTAR SOUNDFONT para adicionar um banco compatível.")
-                .setPositiveButton("IMPORTAR") { _, _ -> requestSoundFontImport() }
-                .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
-                .show()
-            return
+        lateinit var dialog: AlertDialog
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(10), dp(13), dp(12))
         }
-        val names = packs.map { it.name + " · PACK " + (it.slot - 1) }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(if (brand == "TODOS") "TODOS OS PACKS" else brand)
-            .setItems(names) { _, selected ->
-                packs.getOrNull(selected)?.let { showSoundFontFamilyPicker(it) }
+        body.addView(label(
+            if (brand == "TODOS") "SEUS BANCOS IMPORTADOS"
+            else "CATEGORIA · " + brand,
+            9, Color.parseColor("#6BD4EF"), true
+        ))
+        body.addView(label(
+            packs.size.toString() + " pack(s) disponível(is). Toque em um cartão para abrir os instrumentos.",
+            9, Color.parseColor("#A6B7C8"), false
+        ).apply { setPadding(0, dp(4), 0, dp(10)) })
+
+        if (packs.isEmpty()) {
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rounded(Color.parseColor("#1B2938"), Color.parseColor("#354B60"), 1, 13)
+                setPadding(dp(14), dp(18), dp(14), dp(18))
             }
-            .setPositiveButton("IMPORTAR") { _, _ -> requestSoundFontImport() }
+            empty.addView(label("♫", 30, Color.parseColor("#79CDE8"), true))
+            empty.addView(label("Nenhum pack nesta categoria", 12, Color.WHITE, true).apply {
+                setPadding(0, dp(7), 0, dp(4))
+            })
+            empty.addView(label("Importe um banco SF2 ou SF3 para ele aparecer aqui.", 9,
+                Color.parseColor("#9EAFBF"), false))
+            body.addView(empty, LinearLayout.LayoutParams(-1, dp(136)).apply { bottomMargin = dp(9) })
+        } else {
+            packs.forEach { pack ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = gradientSurface(
+                        Color.parseColor("#1D2B3B"), Color.parseColor("#162231"),
+                        Color.parseColor("#354A60"), 1, 12
+                    )
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { dialog.dismiss(); showSoundFontFamilyPicker(pack) }
+                }
+                card.addView(label("♫", 23, Color.parseColor("#75D3EE"), true).apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(Color.parseColor("#293C50"), Color.parseColor("#405A70"), 1, 10)
+                }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(10) })
+                val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                texts.addView(label(pack.name, 11, Color.WHITE, true))
+                texts.addView(label("PACK " + (pack.slot - 1) + " · SOUNDFONT CARREGADO", 8,
+                    Color.parseColor("#9EAFBF"), false).apply { setPadding(0, dp(3), 0, 0) })
+                card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                card.addView(label("›", 22, Color.parseColor("#8197AB"), true))
+                body.addView(card, LinearLayout.LayoutParams(-1, dp(62)).apply { bottomMargin = dp(6) })
+            }
+        }
+
+        body.addView(tile("＋  IMPORTAR OUTRO SOUNDFONT", 10).apply {
+            background = rounded(Color.parseColor("#174A3A"), Color.parseColor("#48B98B"), 1, 10)
+            minHeight = dp(43)
+            setOnClickListener { dialog.dismiss(); requestSoundFontImport() }
+        }, LinearLayout.LayoutParams(-1, dp(43)).apply { topMargin = dp(5) })
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle(if (brand == "TODOS") "PACKS IMPORTADOS" else brand)
+            .setView(ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                addView(body, android.view.ViewGroup.LayoutParams(-1, -2))
+            })
             .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
-            .show()
+            .setNeutralButton("FECHAR", null)
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.88f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.78f).toInt()
+        )
     }
 
-    @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION")
     private fun requestSoundFontImport() {
         if (soundFontPacks.size >= MAX_SOUND_FONT_SLOTS - 2) {
             Toast.makeText(this, "A biblioteca já tem o limite de oito packs extras.", Toast.LENGTH_LONG).show()
