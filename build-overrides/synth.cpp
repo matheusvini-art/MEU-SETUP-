@@ -53,9 +53,7 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 
 enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS, EV_PROG_BANK };
 static constexpr int PAD_CHANNEL = 14;
-// SoundFont generator 38 (volEnvRelease): +1200 timecents dobra o tempo de cauda após soltar a tecla.
-static constexpr int GEN_VOLENVRELEASE = 38;
-static constexpr float KEY_RELEASE_BOOST = 1200.0f;
+// Cada timbre mantém o envelope natural de release definido no SoundFont.
 struct Ev { int t, ch, a, b; };
 
 static constexpr size_t QN = 2048;
@@ -285,7 +283,6 @@ static void apply(const Ev& e) {
                     LOGE("Falha ao selecionar timbre: canal=%d sf=%d programa=%d rc=%d",
                         e.ch, sfIndex, e.b, rc);
                 } else if (!drumChannel) {
-                    fluid_synth_set_gen(target, e.ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
                 }
             } else {
                 LOGE("Nenhum SoundFont disponível para o canal %d (solicitado=%d)", e.ch, e.a);
@@ -308,7 +305,6 @@ static void apply(const Ev& e) {
                     LOGE("Falha ao selecionar preset SoundFont: canal=%d sf=%d banco=%d programa=%d rc=%d",
                         e.ch, sfIndex, selectedBank, program, rc);
                 } else if (!drumChannel) {
-                    fluid_synth_set_gen(target, e.ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
                 }
             } else {
                 LOGE("SoundFont indisponível para seleção: slot=%d", sfIndex);
@@ -489,8 +485,7 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
     auto* reverbDamp = padBus ? g_padReverbDamp : g_reverbDamp;
 
     if (reverbSetting == 0 && delaySetting == 0 && toneCutoff >= 0.999f && toneDrive <= 0.001f) {
-        for (int i = 0; i < frames * 2; ++i)
-            samples[i] = std::max(-1.0f, std::min(1.0f, samples[i]));
+        // A proteção final é aplicada depois da soma dos barramentos e do Master.
         return;
     }
 
@@ -547,8 +542,8 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
             outL += delayedL * delayMix * 0.55f;
             outR += delayedR * delayMix * 0.55f;
         }
-        samples[frame * 2] = std::max(-1.0f, std::min(1.0f, outL));
-        samples[frame * 2 + 1] = std::max(-1.0f, std::min(1.0f, outR));
+        samples[frame * 2] = outL;
+        samples[frame * 2 + 1] = outR;
     }
 }
 
@@ -763,7 +758,7 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
 
         const float masterGain = g_masterGain.load(std::memory_order_acquire);
         for (int i = 0; i < frames * 2; ++i)
-            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i] * masterGain));
+            mixed[i] *= masterGain;
 
         renderTestTone(mixed, frames);
         for (int i = 0; i < frames * 2; ++i)
@@ -808,8 +803,6 @@ static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, 
                 g_floatBuffer[i] *= masterGain;
 
             renderTestTone(g_floatBuffer.data(), count);
-            for (size_t i = 0; i < sampleCount; ++i)
-                g_floatBuffer[i] = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
 
             recordFloatSamples(g_floatBuffer.data(), count);
             for (size_t i = 0; i < sampleCount; ++i) {
@@ -1209,8 +1202,6 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     }
     for (int ch = 0; ch < 16; ++ch) {
         if (ch != 9) {
-            fluid_synth_set_gen(g_syn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
-            fluid_synth_set_gen(g_padSyn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
         }
     }
 
