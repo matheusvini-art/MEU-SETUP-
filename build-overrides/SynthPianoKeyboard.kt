@@ -282,7 +282,18 @@ class SynthPianoKeyboard(
 
     private fun velocityAt(event: MotionEvent, index: Int): Int {
         val pressure = event.getPressure(index).coerceIn(0f, 1f)
-        return (48f + max(0.25f, pressure) * 79f).toInt().coerceIn(1, 127)
+        // Alguns ecrãs reportam pressão praticamente constante. Nesses aparelhos,
+        // a posição vertical funciona como uma alternativa previsível de dinâmica:
+        // parte superior da tecla = mais forte; parte inferior = mais suave.
+        val vertical = (1f - (event.getY(index) / height.coerceAtLeast(1)))
+            .coerceIn(0f, 1f)
+        val dynamicInput = if (pressure >= 0.97f) {
+            0.10f + vertical * 0.90f
+        } else {
+            pressure
+        }
+        val curved = 4.0 + 123.0 * Math.pow(dynamicInput.toDouble(), 1.25)
+        return curved.toInt().coerceIn(4, 127)
     }
 
     private fun MotionEvent.xAt(index: Int): Float = getX(index)
