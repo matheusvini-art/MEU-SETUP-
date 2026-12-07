@@ -35,6 +35,7 @@ object NativeSynth {
     private external fun nativeSetPadEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeSetToneShaping(cutoff: Float, drive: Float)
     private external fun nativeSetToneEq(low: Float, mid: Float, high: Float)
+    private external fun nativeSetMasterCompressor(amount: Float)
     private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
     private external fun nativeClearCustomPad(pad: Int)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
@@ -89,6 +90,8 @@ object NativeSynth {
     /** EQ de três bandas; 0,5 é neutro em cada banda. */
     fun setToneEq(low: Float, mid: Float, high: Float) =
         nativeSetToneEq(low.coerceIn(0f, 1f), mid.coerceIn(0f, 1f), high.coerceIn(0f, 1f))
+    fun setMasterCompressor(amount: Float) =
+        nativeSetMasterCompressor(amount.coerceIn(0f, 1f))
     fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
         nativeLoadCustomPad(pad, samples, sampleRate)
     fun playCustomPad(pad: Int) = nativeEvent(PAD_PLAY, pad, 0, 0)
