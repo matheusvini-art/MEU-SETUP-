@@ -1,61 +1,46 @@
-# Keys Worship Synth Edition
+# SMK 37 Pro
 
-Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multitoque e operação sem controlador físico.
+Aplicativo Android de instrumentos MIDI para usar o M-VAVE SMK-37 Pro como controlador USB.
 
-## O que esta versão entrega
+## Base técnica
 
-- Síntese local por FluidSynth com seleção automática entre AAudio e AudioTrack, com SoundFonts integrados.
-- Teclado MIDI USB e teclado virtual multitoque.
-- Perfis independentes para **Igreja · Ao vivo** e **Casa · Estudo**.
-- Biblioteca **Meus Timbres** por perfil: salvar, carregar, renomear e excluir combinações de instrumento, volume e efeitos.
-- 16 pads configuráveis, com escolha de som, importação de áudio, nome e cor.
-- Reverb, delay, camada de ambiente e controles MIDI K1–K8.
-- Gravação WAV do áudio produzido pelo sintetizador.
-- Seleção de saída e modo de compatibilidade SHARED/EXCLUSIVE.
-- Diagnóstico do áudio com relatório copiável (modelo do aparelho, versão Android, motor, callbacks, rota, dispositivos de saída, MIDI e uso de memória).
-- Monitoramento do AudioTrack com tentativas limitadas de recuperação automática quando o fluxo ou os callbacks param.
-- Gerenciamento de foco de áudio: reduz ou silencia o sintetizador quando outro aplicativo assume o áudio e restaura o volume ao recuperar o foco.
-- Fallback em tempo de execução: se os callbacks AAudio ficarem sem progresso por verificações consecutivas, o app migra para AudioTrack, restaura o timbre, efeitos, volume e samples persistidos.
-- Limite global de 48 MiB para samples de pads nativos, com rejeição segura quando a memória reservada estiver cheia.
-- Importação de samples serializada e tratamento específico de falta de memória, com limite de arquivo importado de 50 MB.
-- Reconexão automática de dispositivos MIDI e reavaliação das saídas de áudio quando acessórios são conectados ou removidos.
-- Painel Live Performance.
+- Kotlin + Jetpack Compose para a interface.
+- Android MIDI API para receber eventos do controlador USB.
+- Oboe para renderização de áudio PCM com baixa latência.
+- FluidSynth para instrumentos sampleados por arquivos SoundFont SF2.
+- Reverb, Chorus, Delay estéreo e volume Master em tempo real.
+- Seleção automática ou manual de dispositivos de áudio Android.
+- Teclado virtual de teste e 16 pads virtuais.
+- Biblioteca com 128 programas General MIDI.
+- Diagnóstico do sintetizador, MIDI e rota de áudio.
 
-## Primeiros passos
+## Timbres
 
-1. Instale o APK em um aparelho Android compatível.
-2. Abra o aplicativo e leia a ajuda inicial.
-3. Conecte um teclado MIDI por USB/OTG ou use o teclado virtual.
-4. Comece com **Automático · SMK P2 quando conectado** em **SAÍDA**. Quando o SMK-37 Pro estiver conectado, o aplicativo prioriza a saída USB de áudio do teclado, que alimenta o conector P2; sem o SMK, usa a rota padrão do Android.
-5. Toque em **TESTAR**. No seletor de saída, o destino identificado como **Saída AUDIO do SMK · P2 3,5 mm** representa o conector P2 do teclado.
-6. Escolha um timbre, ajuste os efeitos e salve sua combinação em **MEUS TIMBRES**.
+Esta base não inclui SoundFonts de terceiros no APK. Importe um arquivo SF2 que você tenha autorização para utilizar. O app guarda o arquivo no armazenamento privado e restaura o último SoundFont selecionado na próxima abertura. A qualidade e variedade dos timbres dependem do SoundFont carregado.
 
-## Arquitetura do SMK-37 Pro
+## Conexão e áudio P2
 
-O SMK-37 Pro é tratado como controlador MIDI e interface de áudio USB independente. Pelo USB-C, o Android pode enumerar a interface MIDI e a saída USB Audio separadamente: o MIDI transporta mensagens de teclas, pads, knobs, faders e rodas; o áudio sintetizado pelo Keys Worship segue pela saída USB Audio do SMK até o conector AUDIO P2 de 3,5 mm. O conector MIDI OUT de 3,5 mm é outro caminho físico e não deve ser confundido com o P2 de áudio.
+O controlador envia MIDI pelo USB. O áudio sintetizado pelo app é uma saída separada: para chegar ao conector P2 AUDIO do teclado, o Android precisa enumerar a interface USB Audio do SMK como dispositivo de saída. O app solicita essa rota quando disponível e permite escolher outra saída.
 
-O caminho de tecla preserva Note-On, velocity e Note-Off; Pitch Bend e CC são encaminhados como controles; Polyphonic Key Pressure (0xA0) e Channel Pressure (0xD0) são encaminhados como aftertouch. O canal MIDI 1 é o padrão melódico e o canal 10 é o padrão para pads/bateria. MIDI Suite pode personalizar canais e mensagens; por isso o app mantém MIDI Learn e não presume uma tabela fixa de CC para knobs e faders.
+A seleção de uma rota pelo Android não comprova, sozinha, que o som está chegando fisicamente ao P2. Confirme o destino no diagnóstico e teste com o teclado, cabo e aparelho reais.
 
-A saída P2 recebe o áudio USB enviado pelo host. A fonte sonora interna do SMK e o áudio recebido do aplicativo são caminhos diferentes. O diagnóstico do app distingue preferência de saída e rota efetiva: setPreferredDevice é tratado como solicitação, enquanto routedDevice e o callback de roteamento confirmam o destino real do AudioTrack quando o Android fornece essa informação.
+## RGB físico
 
-Ao remover o USB, o app descarta os IDs antigos e retorna à rota automática do Android; ao reconectar, enumera MIDI e áudio novamente sem exigir reinício do processo. As animações RGB fluidas permanecem no app; a sincronização física envia cores-base estáticas para evitar congestionamento MIDI.
+A aba RGB oferece pré-visualização e seleção de cores na interface. O envio de comandos SysEx aos LEDs físicos permanece desativado até confirmar o protocolo e a compatibilidade do firmware V016 no equipamento real. Não são enviados comandos RGB não verificados.
 
-## Compatibilidade de áudio
+## Compilar
 
-A arquitetura não presume que tablet e celular precisem de motores diferentes. Em qualquer formato de aparelho, o aplicativo tenta primeiro AAudio (PCM Float/PCM 16-bit, compartilhado/exclusivo e alternativas de desempenho). Após iniciar, verifica se os callbacks estão realmente processando áudio. Se a abertura falhar ou os callbacks não começarem, reinicializa o mesmo FluidSynth usando AudioTrack PCM16 pelo mixer de mídia do Android. A rota automática segue uma prioridade explícita: se o Android expuser a saída USB de áudio do **SMK-37 Pro**, o aplicativo solicita esse dispositivo para enviar o som ao **P2 do teclado**; se o SMK não estiver conectado, usa a rota padrão do Android. A escolha manual permanece disponível para outros destinos.
+Abra a raiz do repositório no Android Studio ou use o workflow **SMK 37 Pro — Android CI**.
 
-O funcionamento de USB-C, adaptadores P2/DAC, interfaces, Bluetooth e saídas do teclado depende do hardware, do firmware, do driver e da versão do Android. Nenhum aplicativo consegue garantir todos os acessórios em todos os aparelhos sem validação física de cada combinação. Para uso ao vivo, teste o conjunto real de telefone/tablet, controlador, adaptador e fone antes de uma apresentação.
+Requisitos: JDK 17, Android SDK 35, Android NDK 27.0.12077973 e CMake 3.22.1.
 
-Quando AAudio funciona, é preferido para reduzir latência. AudioTrack é o fallback de compatibilidade, usando o mixer de mídia do Android. A escolha é automática e independe de celular/tablet.
+- Push na branch de reconstrução: compila Kotlin e o motor C++ para validar o código; não publica APK intermediário.
+- Execução manual do workflow com `build_apk=true`: gera APK debug, verifica o pacote e publica o artefato.
 
-## Dados e gravações
+## Testes obrigatórios no hardware
 
-As configurações, timbres salvos e samples personalizados são mantidos localmente no aparelho. A gravação WAV registra o áudio produzido pelo sintetizador, não o microfone. Os samples importados permanecem no armazenamento privado do aplicativo e são separados entre os dois perfis.
-
-## Distribuição
-
-O workflow do GitHub gera um APK **debug**, adequado para instalação e testes diretos. Para publicação na Google Play ou distribuição de uma versão de produção, configure uma chave de assinatura de release, revise a ficha da loja e a política de privacidade, e execute testes em aparelhos físicos. O sucesso da compilação não substitui a validação de áudio em cada modelo.
-
-## Verificação de build
-
-Cada execução do workflow valida a estrutura do APK e inclui um arquivo `SHA256SUMS.txt` no artefato para conferir a integridade do pacote.
+1. Entrada MIDI das teclas, pads, velocity, Note-Off e aftertouch.
+2. Saída de áudio USB do SMK e conector P2 AUDIO.
+3. Reconexão depois de retirar e recolocar o USB.
+4. Reprodução sustentada, troca de timbres e efeitos sem interrupções.
+5. Firmware RGB V016 antes de habilitar transmissão física.

@@ -275,7 +275,7 @@ private:
         }
         if (std::fabs(chorus - appliedChorus_) > 0.005f) {
             fluid_synth_set_chorus(synth_, 3, 0.25 + chorus * 1.25,
-                                   0.25, 6.0 + chorus * 8.0, FLUID_CHORUS_SINE);
+                                   0.25, 6.0 + chorus * 8.0, FLUID_CHORUS_MOD_SINE);
             appliedChorus_ = chorus;
         }
     }

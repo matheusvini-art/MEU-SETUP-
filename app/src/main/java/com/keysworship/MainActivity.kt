@@ -97,7 +97,7 @@ private data class AudioOutput(
 
 class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val outputExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "KeysWorship-OutputRoute") }
+    private val outputExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "SMK37Pro-OutputRoute") }
     private lateinit var audioManager: AudioManager
     private lateinit var audioEngine: NativeAudioEngine
     private lateinit var midiController: SmkMidiController
@@ -130,6 +130,24 @@ class MainActivity : ComponentActivity() {
 
         outputExecutor.execute {
             val started = runCatching { audioEngine.nativeStart(-1) }.getOrDefault(false)
+            if (started) {
+                val savedName = getSharedPreferences("smk37pro_settings", MODE_PRIVATE)
+                    .getString("active_soundfont", null)
+                val savedFont = savedName?.let { File(File(filesDir, "soundfonts"), it) }
+                if (savedFont?.isFile == true) {
+                    val restored = runCatching {
+                        audioEngine.nativeLoadSoundFont(savedFont.absolutePath) >= 0
+                    }.getOrDefault(false)
+                    if (restored) {
+                        mainHandler.post {
+                            soundFontNameState.value = savedFont.name
+                            operationState.value = "SoundFont restaurado: ${savedFont.name}"
+                        }
+                    } else {
+                        log("Não foi possível restaurar o SoundFont salvo.")
+                    }
+                }
+            }
             log(if (started) "Motor FluidSynth + Oboe iniciado." else "Falha ao iniciar o motor de áudio.")
         }
 
@@ -161,7 +179,7 @@ class MainActivity : ComponentActivity() {
                 surfaceVariant = Color(0xFF222633)
             )
             MaterialTheme(colorScheme = colors) {
-                KeysWorshipApp(
+                SMK37ProApp(
                     midiDevices = midiDevicesState.value,
                     midiStatus = midiStatusState.value,
                     audioOutputs = audioOutputsState.value,
@@ -211,7 +229,7 @@ class MainActivity : ComponentActivity() {
         mainHandler.post {
             diagnosticState.value = (diagnosticState.value + line).takeLast(250)
         }
-        android.util.Log.i("KeysWorshipNext", message)
+        android.util.Log.i("SMK37ProNext", message)
     }
 
     private fun refreshMidiDevices() {
@@ -293,6 +311,7 @@ class MainActivity : ComponentActivity() {
                     else audioEngine.noteOn(data1, data2, channel)
             0xA0 -> audioEngine.nativeKeyPressure(channel, data1, data2)
             0xB0 -> audioEngine.nativeControlChange(channel, data1, data2)
+            0xC0 -> audioEngine.nativeSelectProgram(channel, 0, data1)
             0xD0 -> audioEngine.nativeChannelPressure(channel, data1)
             0xE0 -> audioEngine.nativePitchBend(channel, data1 or (data2 shl 7))
         }
@@ -328,6 +347,9 @@ class MainActivity : ComponentActivity() {
 
             result.onSuccess { name ->
                 soundFontNameState.value = name
+                getSharedPreferences("smk37pro_settings", MODE_PRIVATE).edit()
+                    .putString("active_soundfont", name)
+                    .apply()
                 audioEngine.selectProgram(0)
                 operationState.value = "SoundFont carregado: $name"
                 log(operationState.value)
@@ -354,7 +376,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun KeysWorshipApp(
+private fun SMK37ProApp(
     midiDevices: List<MidiDeviceItem>,
     midiStatus: String?,
     audioOutputs: List<AudioOutput>,
@@ -443,11 +465,11 @@ private fun AppHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("KEYS WORSHIP", color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
-                Text("MIDI WORKSTATION", color = Color(0xFF9EA5B8), fontSize = 10.sp, letterSpacing = 2.sp)
+                Text("SMK 37 PRO", color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                Text("USB MIDI WORKSTATION", color = Color(0xFF9EA5B8), fontSize = 10.sp, letterSpacing = 2.sp)
             }
             Surface(color = Color(0xFF27243E), shape = RoundedCornerShape(20.dp)) {
-                Text("NEXT", color = Color(0xFFB5A9FF), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                Text("LIVE", color = Color(0xFFB5A9FF), fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
@@ -772,7 +794,7 @@ private fun RgbScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PageTitle("RGB DO CONTROLADOR", "Pré-visualização e camada de protocolo dos 16 pads")
+        PageTitle("RGB DO SMK-37 PRO", "Pré-visualização e camada de protocolo dos 16 pads")
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171A23))) {
             Column(Modifier.padding(14.dp)) {
                 Text("PALETA DE CORES", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
