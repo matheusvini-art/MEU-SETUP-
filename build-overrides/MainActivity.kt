@@ -2933,6 +2933,7 @@ class MainActivity : Activity() {
                 } else stageSetlist.add(entry)
                 persistUserTonePresets()
                 saveStageSetlist()
+                stageScreenRefresh?.invoke()
                 Toast.makeText(this, "Música salva na setlist", Toast.LENGTH_SHORT).show()
                 showStageSetlist()
             }.setNegativeButton("CANCELAR", null).show()
@@ -3099,6 +3100,7 @@ class MainActivity : Activity() {
                     }
                     persistUserTonePresets()
                     saveStageSetlist()
+                    stageScreenRefresh?.invoke()
                     Toast.makeText(
                         this,
                         imported.size.toString() + " músicas importadas. SoundFonts externos precisam estar nos mesmos slots.",
@@ -3209,6 +3211,7 @@ class MainActivity : Activity() {
                                     persistUserTonePresets()
                                 }
                                 saveStageSetlist()
+                                stageScreenRefresh?.invoke()
                                 showStageSetlist()
                             }
                         }.setNegativeButton("CANCELAR", null).show()
