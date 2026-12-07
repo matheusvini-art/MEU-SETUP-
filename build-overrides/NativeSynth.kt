@@ -31,6 +31,8 @@ object NativeSynth {
     private external fun nativeSampleRate(): Int
     private external fun nativeSetOutputDevice(deviceId: Int): Boolean
     private external fun nativeSetSafeRouting(enabled: Boolean)
+    private external fun nativeSuspendOutput(): Boolean
+    private external fun nativeResumeOutput(): Boolean
     private external fun nativeActiveOutputDeviceId(): Int
     private external fun nativeRequestedOutputDeviceId(): Int
     private external fun nativeSetBursts(n: Int)
@@ -85,6 +87,8 @@ object NativeSynth {
     fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(deviceId)
     /** Evita MMAP em rotas USB e usa buffer mínimo maior. */
     fun setSafeRouting(enabled: Boolean) = nativeSetSafeRouting(enabled)
+    fun suspendOutput(): Boolean = nativeSuspendOutput()
+    fun resumeOutput(): Boolean = nativeResumeOutput()
     fun activeOutputDeviceId(): Int = nativeActiveOutputDeviceId()
     fun requestedOutputDeviceId(): Int = nativeRequestedOutputDeviceId()
     fun setBursts(n: Int) = nativeSetBursts(n)
