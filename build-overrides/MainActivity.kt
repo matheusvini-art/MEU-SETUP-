@@ -3420,6 +3420,18 @@ class MainActivity : Activity() {
             toneSub.text = "Perfil " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO") +
                 "  ·  BPM " + performanceTempo +
                 (if (padEnabled) "  ·  CAMADA AMBIENTE ATIVA" else "  ·  CAMADA AMBIENTE OFF")
+            val currentLevels = intArrayOf(
+                (masterLevel / 1.5f * 100f).toInt().coerceIn(0, 100),
+                (padVolume * 100f).toInt().coerceIn(0, 100),
+                (reverbLevel * 100f).toInt().coerceIn(0, 100),
+                (delayLevel * 100f).toInt().coerceIn(0, 100)
+            )
+            for (index in currentLevels.indices) {
+                stageQuickValues[index]?.text = currentLevels[index].toString() + "%"
+                stageQuickSliders[index]?.let { slider ->
+                    if (slider.progress != currentLevels[index]) slider.progress = currentLevels[index]
+                }
+            }
             statusDot.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(if (ready && openId >= 0) Color.parseColor("#27C982")
