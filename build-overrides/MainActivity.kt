@@ -231,7 +231,7 @@ class MainActivity : Activity() {
         getSharedPreferences("keys_worship_stage_setlist", MODE_PRIVATE)
     }
     private var stageSetlistLoaded = false
-    private val MAX_USER_TONE_PRESETS = 48
+    private val MAX_USER_TONE_PRESETS = 128
     @Volatile private var padEnabled = false
     @Volatile private var padVolume = 0.45f
     @Volatile private var masterLevel = 0.55f
