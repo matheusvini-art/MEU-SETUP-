@@ -1305,6 +1305,7 @@ class MainActivity : Activity() {
     }
 
     private fun startTabletAudioTrack(): Boolean {
+        var requestedRouteDeviceId = -1
         val sampleRate = NativeSynth.sampleRate().coerceIn(8000, 192000)
         val channelMask = AudioFormat.CHANNEL_OUT_STEREO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
@@ -1346,6 +1347,7 @@ class MainActivity : Activity() {
             // sintetizado pelo app segue para o USB Audio do SMK e daí ao AUDIO P2.
             val automaticTarget = if (!outputManuallySelected) preferredKeyboardOutputId() ?: -1 else -1
             val targetDeviceId = when { selectedOutputDeviceId > 0 -> selectedOutputDeviceId; automaticTarget > 0 -> automaticTarget; else -> -1 }
+            requestedRouteDeviceId = targetDeviceId
             val preferred = if (targetDeviceId > 0) manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == targetDeviceId } else null
             if (targetDeviceId > 0 && preferred == null) {
                 lastTabletRouteRequestStatus = "Dispositivo solicitado (ID $targetDeviceId), mas ausente na enumeração atual"
@@ -1361,7 +1363,6 @@ class MainActivity : Activity() {
             track.play()
             // A aceitação da preferência não comprova o destino: consulta routedDevice.
             if (preferred != null) try { track.setPreferredDevice(preferred) } catch (_: Exception) { }
-            waitForTabletRoute(track, targetDeviceId)
         } catch (_: Exception) {
             try { track.release() } catch (_: Exception) { }
             return false
@@ -1375,7 +1376,6 @@ class MainActivity : Activity() {
 
         tabletAudioTrack = track
         installTabletRoutingListener(track)
-        waitForTabletRoute(track, if (selectedOutputDeviceId > 0) selectedOutputDeviceId else if (!outputManuallySelected) preferredKeyboardOutputId() ?: -1 else -1, 150L)
         tabletTrackRunning = true
         val worker = Thread {
             val block = ShortArray(512) // 256 frames, stereo PCM16
@@ -1438,6 +1438,8 @@ class MainActivity : Activity() {
         }
         tabletTrackThread = worker
         worker.start()
+        // A rota só é conferida depois do primeiro envio de PCM pelo worker.
+        waitForTabletRoute(track, requestedRouteDeviceId, 650L)
         return true
     }
 
