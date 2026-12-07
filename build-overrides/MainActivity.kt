@@ -3877,6 +3877,7 @@ class MainActivity : Activity() {
         setPadReverbEnabled(preset.padReverbEnabled)
         setPadDelayEnabled(preset.padDelayEnabled)
         setVelocityCurve(preset.velocityCurve)
+        armAllPhysicalControlsPickup()
         transposeSemitones = preset.transpose.coerceIn(-12, 12)
         transposeValueLabel?.text = transposeSemitones.toString()
 
