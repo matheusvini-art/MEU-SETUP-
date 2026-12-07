@@ -692,6 +692,7 @@ class MainActivity : Activity() {
         uiCreated = true
         loadKnobSettings()
         loadFaderSettings()
+        validatePhysicalControlBindings()
         loadPerformanceActionBindings()
         NativeSynth.setBursts(audioBufferMode) // AUTO inicia no menor burst e se adapta aos XRuns
         status("Carregando sons...", false)
@@ -5106,6 +5107,17 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun validatePhysicalControlBindings() {
+        for (index in 0 until 4) {
+            val binding = faderBindings[index] ?: continue
+            removeDuplicatePhysicalBinding(binding.channel, binding.controller, keepFader = index)
+        }
+        for (index in 0 until 8) {
+            val binding = knobBindings[index] ?: continue
+            removeDuplicatePhysicalBinding(binding.channel, binding.controller, keepKnob = index)
+        }
+    }
+
     private fun loadFaderSettings() {
         for (index in 0 until 4) {
             val cc = faderPreferences.getInt("f${index + 1}_cc", -1)
@@ -5603,6 +5615,18 @@ class MainActivity : Activity() {
     private fun removeDuplicatePhysicalBinding(
         channel: Int, controller: Int, keepFader: Int = -1, keepKnob: Int = -1
     ) {
+        if (pitchWheelController == controller &&
+            (pitchWheelChannel < 0 || pitchWheelChannel == channel)) {
+            pitchWheelController = -1
+            pitchWheelChannel = -1
+            wheelPreferences.edit().remove("pitch_cc").remove("pitch_channel").apply()
+        }
+        if (modulationWheelController == controller &&
+            (modulationWheelChannel < 0 || modulationWheelChannel == channel)) {
+            modulationWheelController = -1
+            modulationWheelChannel = -1
+            wheelPreferences.edit().remove("mod_cc").remove("mod_channel").apply()
+        }
         for (index in performanceActionBindings.indices) {
             val binding = performanceActionBindings[index]
             if (binding != null && binding.statusType == 0xB0 &&
