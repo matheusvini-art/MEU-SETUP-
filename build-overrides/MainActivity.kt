@@ -5319,6 +5319,11 @@ class MainActivity : Activity() {
                     .setMessage("Isso apaga os aprendizados de K1–K8, F1–F4, Pitch, Mod e botões de performance. Os pads físicos não serão apagados.")
                     .setPositiveButton("REDEFINIR") { _, _ ->
                         knobBindings.fill(null)
+                        val defaultKnobTargets = arrayOf(
+                            "CUTOFF", "DELAY", "REVERB", "PAD_VOLUME",
+                            "PAD_TOGGLE", "DELAY_TOGGLE", "REVERB_TOGGLE", "EXPRESSION"
+                        )
+                        defaultKnobTargets.copyInto(knobTargets)
                         faderBindings.fill(null)
                         performanceActionBindings.fill(null)
                         faderPickupArmed.fill(false)
