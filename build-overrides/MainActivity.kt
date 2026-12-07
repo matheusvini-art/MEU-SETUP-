@@ -7386,6 +7386,11 @@ class MainActivity : Activity() {
     }
 
     private fun choose(i: Int) {
+        // Troca segura de timbre: nenhuma nota antiga atravessa a mudança de programa.
+        clearPerformanceState()
+        releasePhysicalMidiState()
+        synthPianoKeyboard?.releaseAll()
+        if (ready) NativeSynth.panic()
         selectedPreset = i.coerceIn(0, Presets.list.lastIndex)
         val preset = Presets.list[selectedPreset]
         activeToneName = preset.name
