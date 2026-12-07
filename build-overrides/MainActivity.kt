@@ -3618,33 +3618,74 @@ class MainActivity : Activity() {
         return restored
     }
 
+    private fun detectSoundFontBrand(name: String): String {
+        val normalized = name.uppercase(Locale.ROOT)
+        return when {
+            "YAMAHA" in normalized || "MOTIF" in normalized || "MONTAGE" in normalized || "CP80" in normalized -> "YAMAHA"
+            "ROLAND" in normalized || "FANTOM" in normalized || "JUNO" in normalized || "JUPITER" in normalized -> "ROLAND"
+            "KORG" in normalized || "KRONOS" in normalized || "NAUTILUS" in normalized || "TRITON" in normalized -> "KORG"
+            "NORD" in normalized || "CLAVIA" in normalized -> "NORD"
+            "MOOG" in normalized -> "MOOG"
+            "KAWAI" in normalized -> "KAWAI"
+            else -> "OUTRAS"
+        }
+    }
+
     private fun showSoundFontManager() {
-        val options = mutableListOf("IMPORTAR SOUNDFONT · SF2 / SF3")
-        options.addAll(soundFontPacks.sortedBy { it.slot }.map { "${it.name} · PACK ${it.slot - 1}" })
+        val brandOrder = listOf("YAMAHA", "ROLAND", "KORG", "NORD", "MOOG", "KAWAI", "OUTRAS")
+        val counts = soundFontPacks.groupingBy { detectSoundFontBrand(it.name) }.eachCount()
+        val options = mutableListOf("＋  IMPORTAR SOUNDFONT · SF2 / SF3")
+        options.add("TODOS OS PACKS · " + soundFontPacks.size)
+        brandOrder.forEach { brand ->
+            options.add(brand + " · " + (counts[brand] ?: 0))
+        }
+
         AlertDialog.Builder(this)
-            .setTitle("BIBLIOTECA DE SOUNDFONTS")
+            .setTitle("BIBLIOTECA DE TECLADOS")
             .setItems(options.toTypedArray()) { _, selected ->
-                if (selected == 0) {
-                    requestSoundFontImport()
-                } else {
-                    soundFontPacks.sortedBy { it.slot }.getOrNull(selected - 1)?.let {
-                        showSoundFontFamilyPicker(it)
-                    }
+                when {
+                    selected == 0 -> requestSoundFontImport()
+                    selected == 1 -> showSoundFontBrandPacks("TODOS")
+                    selected >= 2 -> showSoundFontBrandPacks(brandOrder[selected - 2])
                 }
             }
             .setNeutralButton("COMO FUNCIONA") { _, _ ->
                 AlertDialog.Builder(this)
-                    .setTitle("SOUNDFONTS")
+                    .setTitle("PACKS DE TECLADO")
                     .setMessage(
+                        "Organize os seus bancos por marca: Yamaha, Roland, Korg, Nord, Moog e Kawai. " +
                         "Importe arquivos SF2 ou SF3 que você tenha direito de usar. " +
-                        "O Keys Worship carrega até oito packs extras, além dos dois sons originais. " +
-                        "Depois escolha uma família e um instrumento General MIDI. " +
-                        "Para melhor compatibilidade, use SoundFonts com organização GM."
+                        "A marca é identificada pelo nome do arquivo; ela não indica que o pack seja oficial. " +
+                        "O app não inclui samples proprietários extraídos de instrumentos comerciais."
                     )
                     .setPositiveButton("ENTENDI", null)
                     .show()
             }
             .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    private fun showSoundFontBrandPacks(brand: String) {
+        val packs = soundFontPacks.sortedBy { it.slot }.filter {
+            brand == "TODOS" || detectSoundFontBrand(it.name) == brand
+        }
+        if (packs.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(brand)
+                .setMessage("Nenhum pack importado nesta categoria. Use IMPORTAR SOUNDFONT para adicionar um banco compatível.")
+                .setPositiveButton("IMPORTAR") { _, _ -> requestSoundFontImport() }
+                .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
+                .show()
+            return
+        }
+        val names = packs.map { it.name + " · PACK " + (it.slot - 1) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(if (brand == "TODOS") "TODOS OS PACKS" else brand)
+            .setItems(names) { _, selected ->
+                packs.getOrNull(selected)?.let { showSoundFontFamilyPicker(it) }
+            }
+            .setPositiveButton("IMPORTAR") { _, _ -> requestSoundFontImport() }
+            .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
             .show()
     }
 
