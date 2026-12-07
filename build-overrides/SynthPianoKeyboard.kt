@@ -125,7 +125,7 @@ class SynthPianoKeyboard(
             val rect = RectF(keyLeft + dp(1f), top + dp(1f), keyLeft + whiteWidth - dp(1f), bottom - dp(1f))
             canvas.drawRoundRect(
                 rect, dp(4f), dp(4f),
-                if ((noteHolders[note] ?: 0) > 0) whitePressedPaint else whitePaint
+                if (isNoteHighlighted(note)) whitePressedPaint else whitePaint
             )
             canvas.drawRoundRect(rect, dp(4f), dp(4f), borderPaint)
 
@@ -156,7 +156,7 @@ class SynthPianoKeyboard(
                 )
                 canvas.drawRoundRect(
                     rect, dp(3f), dp(3f),
-                    if ((noteHolders[note] ?: 0) > 0) blackPressedPaint else blackPaint
+                    if (isNoteHighlighted(note)) blackPressedPaint else blackPaint
                 )
             }
         }
