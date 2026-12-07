@@ -2594,6 +2594,47 @@ class MainActivity : Activity() {
             background = rounded(Color.parseColor("#131C27"), Color.parseColor("#34465B"), 1, 12)
             setPadding(dp(18), dp(16), dp(18), dp(16))
         }
+        val monitorHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        monitorHeader.addView(label("MONITOR DE TECLAS", 11, amber, true),
+            LinearLayout.LayoutParams(0, dp(34), 1f))
+        val touchModeButton = smkAction("TOQUE NA TELA · OFF", Color.parseColor("#39B9E8"))
+        touchModeButton.textSize = 9f
+        touchModeButton.setOnClickListener {
+            virtualKeyboardTouchEnabled = !virtualKeyboardTouchEnabled
+            synthPianoKeyboard?.setTouchEnabled(virtualKeyboardTouchEnabled)
+            touchModeButton.text = if (virtualKeyboardTouchEnabled) "TOQUE NA TELA · ON" else "TOQUE NA TELA · OFF"
+            touchModeButton.background = rounded(
+                if (virtualKeyboardTouchEnabled) Color.parseColor("#39B9E8") else Color.parseColor("#202630"),
+                if (virtualKeyboardTouchEnabled) Color.parseColor("#39B9E8") else Color.parseColor("#303743"), 1, 9
+            )
+            touchModeButton.setTextColor(if (virtualKeyboardTouchEnabled) Color.parseColor("#10151B") else Color.WHITE)
+        }
+        monitorHeader.addView(touchModeButton, LinearLayout.LayoutParams(dp(156), dp(34)))
+        physicalDeck.addView(monitorHeader, LinearLayout.LayoutParams(-1, dp(36)))
+        synthPianoKeyboard = SynthPianoKeyboard(
+            this,
+            { inputNote, velocity ->
+                val outputNote = transformVirtualNote(inputNote)
+                synchronized(virtualOutputNotes) { virtualOutputNotes[inputNote] = outputNote }
+                if (ready) NativeSynth.noteOn(0, outputNote, shapeVelocity(velocity))
+            },
+            { inputNote ->
+                val outputNote = synchronized(virtualOutputNotes) { virtualOutputNotes.remove(inputNote) }
+                    ?: transformVirtualNote(inputNote)
+                if (ready) NativeSynth.noteOff(0, outputNote)
+            },
+            baseMidiNote = 48,
+            octaveCount = 2
+        ).apply {
+            setTouchEnabled(virtualKeyboardTouchEnabled)
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        physicalDeck.addView(synthPianoKeyboard, LinearLayout.LayoutParams(-1, dp(116)).apply {
+            bottomMargin = dp(8)
+        })
         physicalDeck.addView(label("EXECUÇÃO PELO TECLADO FÍSICO", 13, amber, true).apply {
             gravity = Gravity.CENTER
         })
@@ -7594,6 +7635,7 @@ class MainActivity : Activity() {
                         notesToRelease.add(channel to note)
                         physicalHeldNotes[channel][note] = false
                     }
+                    physicalOutputNotes[channel][note] = -1
                 }
             }
             runningStatus = -1
@@ -7661,7 +7703,9 @@ class MainActivity : Activity() {
                     return
                 }
 
-                val note = transformPhysicalNote(a)
+                val rememberedNote = physicalOutputNotes[inputChannel][a]
+                val note = if (rememberedNote in 0..127) rememberedNote else transformPhysicalNote(a)
+                physicalOutputNotes[inputChannel][a] = -1
                 if (note in 0..127) physicalHeldNotes[inputChannel][note] = false
                 ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
                 performanceNoteOff(inputChannel, a)
@@ -7733,6 +7777,16 @@ class MainActivity : Activity() {
 
             activeMidiChannel = inputChannel
             val note = transformPhysicalNote(a)
+            // Alguns controladores podem reenviar Note-On da mesma tecla antes do Note-Off.
+            // Libera a voz anterior para evitar acúmulo de notas na mesma tecla.
+            val previousOutput = physicalOutputNotes[inputChannel][a]
+            if (previousOutput in 0..127) {
+                performanceNoteOff(inputChannel, a)
+                if (ready) NativeSynth.noteOff(inputChannel, previousOutput)
+                physicalHeldNotes[inputChannel][previousOutput] = false
+                ui.post { synthPianoKeyboard?.setExternalNotePressed(previousOutput, inputChannel, false) }
+            }
+            physicalOutputNotes[inputChannel][a] = note
             physicalHeldNotes[inputChannel][note] = true
             ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, true) }
             performanceNoteOn(inputChannel, a, note, shapeVelocity(b))
