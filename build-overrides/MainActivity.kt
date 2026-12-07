@@ -7041,7 +7041,9 @@ class MainActivity : Activity() {
         )
 
         val items = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (userTonePresets.isEmpty()) {
+        val visibleTonePresets = userTonePresets.withIndex()
+            .filterNot { it.value.name.startsWith("SETLIST ") }
+        if (visibleTonePresets.isEmpty()) {
             items.addView(
                 label(
                     "Ainda não há timbres salvos neste perfil.\nEscolha um timbre, ajuste os efeitos e toque em SALVAR TIMBRE ATUAL.",
@@ -7049,9 +7051,11 @@ class MainActivity : Activity() {
                 ).apply { setPadding(dp(8), dp(14), dp(8), dp(14)) }
             )
         } else {
-            userTonePresets.forEachIndexed { index, preset ->
+            visibleTonePresets.forEachIndexed { visibleIndex, indexedPreset ->
+                val index = indexedPreset.index
+                val preset = indexedPreset.value
                 val row = tile(
-                    "${index + 1}. ${preset.name}\nPrograma ${preset.program + 1} · ${if (preset.reverbEnabled) "Reverb" else "Sem reverb"} · ${if (preset.delayEnabled) "Delay" else "Sem delay"}",
+                    "${visibleIndex + 1}. ${preset.name}\nPrograma ${preset.program + 1} · ${if (preset.reverbEnabled) "Reverb" else "Sem reverb"} · ${if (preset.delayEnabled) "Delay" else "Sem delay"}",
                     10
                 ).apply {
                     background = gradientSurface(
