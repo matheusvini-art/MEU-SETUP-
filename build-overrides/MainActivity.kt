@@ -195,6 +195,12 @@ class MainActivity : Activity() {
     @Volatile private var padDelayEnabled = false
     @Volatile private var effectsTargetBus = 0
     private var selectedDrumKit = 0
+    private var selectedPadPackName = "WORSHIP GERAL"
+    private val userPadPackNames = linkedSetOf<String>()
+    private var pendingPhysicalPadLearn = -1
+    private val physicalPadBindings = mutableMapOf<Int, Int>()
+    private val physicalPadActiveOutputNotes = Array(16) { IntArray(128) { -1 } }
+    private val physicalPadActiveIndexes = Array(16) { IntArray(128) { -1 } }
     private var drumPresetLibraryVisible = false
     private var drumEditMode = false
     private var padBankGeneration = 0
@@ -212,7 +218,9 @@ class MainActivity : Activity() {
         GmFamily("ELÉTRICOS", 4..7),
         GmFamily("ÓRGÃOS", 16..23),
         GmFamily("GUITARRAS", 24..31),
-        GmFamily("BAIXOS", 32..39),
+        GmFamily("BAIXOS ELÉTRICOS", 32..35),
+        GmFamily("SLAP / FRETLESS", 35..37),
+        GmFamily("SYNTH BASS", 38..39),
         GmFamily("CORDAS", 40..55),
         GmFamily("METAIS", 56..63),
         GmFamily("SOPROS", 64..79),
@@ -393,10 +401,10 @@ class MainActivity : Activity() {
         DrumPad("TOM 4", 45, 0xFF7986CB.toInt()),
         DrumPad("CRASH", 49, 0xFFAB47BC.toInt()),
         DrumPad("RIDE", 51, 0xFF7E57C2.toInt()),
-        DrumPad("FX", 54, 0xFF26A69A.toInt()),
-        DrumPad("LOOP", 82, 0xFF8793A3.toInt()),
+        DrumPad("TAMBORIM", 54, 0xFF26A69A.toInt()),
+        DrumPad("VIBRASLAP", 58, 0xFF8793A3.toInt()),
         DrumPad("COWBELL", 56, 0xFF73B5FF.toInt()),
-        DrumPad("TAMBORIM", 70, 0xFF57CDB0.toInt()),
+        DrumPad("MARACAS", 70, 0xFF57CDB0.toInt()),
         DrumPad("BELL", 53, 0xFFCF9B37.toInt()),
         DrumPad("SHAKER", 82, 0xFF9B87F5.toInt())
     )
@@ -2782,6 +2790,11 @@ class MainActivity : Activity() {
         selectedDrumKit = profilePerformancePreferences.getInt(
             profilePerformanceKey("drum_kit", live), 0
         ).coerceIn(0, drumKits.lastIndex)
+        selectedPadPackName = profilePerformancePreferences.getString(
+            profilePerformanceKey("pad_pack", live), "WORSHIP GERAL"
+        ) ?: "WORSHIP GERAL"
+        loadPhysicalPadBindings(live)
+        loadUserPadPackNames(live)
         drumLevel = profilePerformancePreferences.getFloat(
             profilePerformanceKey("drum_level", live), 1f
         ).coerceIn(0f, 1f)
@@ -2805,6 +2818,7 @@ class MainActivity : Activity() {
             .putBoolean(profilePerformanceKey("tone_custom"), activeToneCustom)
             .putFloat(profilePerformanceKey("master_level"), masterLevel)
             .putInt(profilePerformanceKey("drum_kit"), selectedDrumKit)
+            .putString(profilePerformanceKey("pad_pack"), selectedPadPackName)
             .putFloat(profilePerformanceKey("drum_level"), drumLevel)
             .putFloat(profilePerformanceKey("ambient_pad_level"), padVolume)
             .putBoolean(profilePerformanceKey("ambient_pad_on"), padEnabled)
@@ -2812,8 +2826,14 @@ class MainActivity : Activity() {
             .apply()
     }
 
-    private fun padBankPreferenceName(live: Boolean) =
-        if (live) "custom_drum_pads_live" else "custom_drum_pads_home"
+    private fun padBankPreferenceName(live: Boolean): String {
+        val base = if (live) "custom_drum_pads_live" else "custom_drum_pads_home"
+        if (selectedPadPackName == "WORSHIP GERAL") return base
+        val safeName = selectedPadPackName.uppercase(Locale.ROOT)
+            .replace(Regex("[^A-Z0-9]+"), "_").trim('_').take(42)
+            .ifBlank { "CUSTOM" }
+        return base + "_pack_" + safeName
+    }
 
     private fun ensurePadBankInitialized(live: Boolean, migrateLegacy: Boolean) {
         val bank = getSharedPreferences(padBankPreferenceName(live), MODE_PRIVATE)
