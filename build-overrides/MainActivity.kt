@@ -2943,6 +2943,7 @@ class MainActivity : Activity() {
                 .put("program", entry.program).put("custom", entry.custom))
         }
         root.put("entries", entries)
+        persistUserTonePresets()
         val allPresets = JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]")
         val referencedSceneNames = stageSetlist.filter { it.custom }.map { it.toneName }.toSet()
         val scenes = JSONArray()
