@@ -3659,9 +3659,10 @@ class MainActivity : Activity() {
     }
 
     private fun flashMidiPadForNote(note: Int, pressed: Boolean) {
-        val matchingPads = (0 until 16).filter { drumPadNote(it) == note }
-        if (matchingPads.isEmpty()) return
+        // Consulta a configuração dos pads na thread principal: ela também pode
+        // ser alterada pelo usuário enquanto o controlador MIDI está conectado.
         ui.post {
+            val matchingPads = (0 until 16).filter { drumPadNote(it) == note }
             matchingPads.forEach { index ->
                 animateDrumPad(index, pressed, if (pressed) 520L else 0L)
             }
