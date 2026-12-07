@@ -223,6 +223,27 @@ class MainActivity : Activity() {
         val presets: List<SoundFontPreset>,
         val showsFullPack: Boolean = false
     )
+    private data class FactoryTonePreset(
+        val collection: String,
+        val id: String,
+        val name: String,
+        val description: String,
+        val soundFont: Int,
+        val program: Int,
+        val master: Float,
+        val reverb: Float,
+        val delay: Float,
+        val reverbEnabled: Boolean,
+        val delayEnabled: Boolean,
+        val padEnabled: Boolean,
+        val padVolume: Float,
+        val padReverb: Float,
+        val padDelay: Float,
+        val padReverbEnabled: Boolean,
+        val padDelayEnabled: Boolean,
+        val transpose: Int,
+        val velocityCurve: Int
+    )
     private data class GmFamily(val name: String, val programs: IntRange)
     private val MAX_SOUND_FONT_SLOTS = 10
     private val soundFontFamilies = listOf(
@@ -349,7 +370,12 @@ class MainActivity : Activity() {
         val delayEnabled: Boolean,
         val padEnabled: Boolean,
         val padVolume: Float,
-        val velocityCurve: Int
+        val velocityCurve: Int,
+        val transpose: Int = 0,
+        val padReverb: Float = 0f,
+        val padDelay: Float = 0f,
+        val padReverbEnabled: Boolean = false,
+        val padDelayEnabled: Boolean = false
     )
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
@@ -527,8 +553,13 @@ class MainActivity : Activity() {
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
         selectedToneCategory = toneUiPreferences.getString("last_category", "PIANO")
-            ?.takeIf { it in setOf("PIANO", "ELÉTRICOS", "ÓRGÃOS", "GUITARRAS", "BAIXOS", "CORDAS", "METAIS", "SOPROS", "SYNTH", "OUTROS", "TODOS") }
-            ?: "PIANO"
+            ?.takeIf {
+                it in setOf(
+                    "WORSHIP", "SOLOS", "ELETRÔNICO", "BLUES", "AMBIENTES",
+                    "PIANO", "ELÉTRICOS", "ÓRGÃOS", "GUITARRAS", "BAIXOS",
+                    "CORDAS", "METAIS", "SOPROS", "SYNTH", "OUTROS", "TODOS"
+                )
+            } ?: "PIANO"
         selectedSynthFamily = toneUiPreferences.getString("last_synth_family", "LEADS")
             ?.takeIf { it in setOf("LEADS", "PADS", "FX", "TODOS") }
             ?: "LEADS"
@@ -2104,10 +2135,10 @@ class MainActivity : Activity() {
         }
         titles.addView(toneNameLabel)
         titleRow.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
-        titleRow.addView(smkAction("ESCOLHER TIMBRE", amber).apply {
+        titleRow.addView(smkAction("BIBLIOTECAS", amber).apply {
             textSize = 9f
             setOnClickListener { showToneCategoryPicker() }
-        }, LinearLayout.LayoutParams(dp(138), dp(38)).apply { rightMargin = dp(5) })
+        }, LinearLayout.LayoutParams(dp(116), dp(38)).apply { rightMargin = dp(5) })
         titleRow.addView(smkAction("PACKS +", Color.parseColor("#3CA7F5")).apply {
             textSize = 9f
             setOnClickListener { showSoundFontManager() }
@@ -2395,6 +2426,287 @@ class MainActivity : Activity() {
             .apply()
     }
 
+    private fun factoryTone(
+        collection: String,
+        id: String,
+        name: String,
+        description: String,
+        program: Int,
+        soundFont: Int = 0,
+        master: Float = 0.70f,
+        reverb: Float = 0.22f,
+        delay: Float = 0.0f,
+        reverbEnabled: Boolean = true,
+        delayEnabled: Boolean = false,
+        padEnabled: Boolean = false,
+        padVolume: Float = 0.0f,
+        padReverb: Float = 0.30f,
+        padDelay: Float = 0.0f,
+        padReverbEnabled: Boolean = false,
+        padDelayEnabled: Boolean = false,
+        transpose: Int = 0,
+        velocityCurve: Int = 1
+    ) = FactoryTonePreset(
+        collection, id, name, description, soundFont, program,
+        master, reverb, delay, reverbEnabled, delayEnabled,
+        padEnabled, padVolume, padReverb, padDelay,
+        padReverbEnabled, padDelayEnabled, transpose, velocityCurve
+    )
+
+    // Coleções de fábrica construídas com instrumentos sampleados dos SoundFonts
+    // GeneralUser GS e Kawai que já acompanham o app. Não são apenas nomes de marca:
+    // cada cartão seleciona um programa de instrumento e aplica uma combinação de FX.
+    private val factoryTonePresets = listOf(
+        // WORSHIP · piano, camadas suaves e teclas para louvor
+        factoryTone("WORSHIP", "worship_piano_intimo", "Piano Íntimo", "Grand macio para momentos calmos", 0, soundFont = 1, master = 0.66f, reverb = 0.20f),
+        factoryTone("WORSHIP", "worship_grand_hall", "Grand Hall", "Piano amplo com cauda de sala", 0, soundFont = 1, master = 0.70f, reverb = 0.44f),
+        factoryTone("WORSHIP", "worship_grand_layer", "Grand + Warm Layer", "Piano com camada quente ao fundo", 0, soundFont = 1, master = 0.70f, reverb = 0.34f, delay = 0.12f, delayEnabled = true, padEnabled = true, padVolume = 0.25f, padReverb = 0.42f, padReverbEnabled = true),
+        factoryTone("WORSHIP", "worship_piano_delay", "Piano Atmosférico", "Piano com delay e pad sustentado", 0, master = 0.68f, reverb = 0.40f, delay = 0.26f, delayEnabled = true, padEnabled = true, padVolume = 0.32f, padReverb = 0.48f, padDelay = 0.12f, padReverbEnabled = true, padDelayEnabled = true),
+        factoryTone("WORSHIP", "worship_ep_soft", "Electric Piano Soft", "Teclas macias com espaço e profundidade", 4, master = 0.72f, reverb = 0.30f, delay = 0.18f, delayEnabled = true, padEnabled = true, padVolume = 0.18f, padReverb = 0.34f, padReverbEnabled = true),
+        factoryTone("WORSHIP", "worship_ep_glass", "Electric Piano Glass", "Ataque brilhante com delay discreto", 5, master = 0.70f, reverb = 0.24f, delay = 0.22f, delayEnabled = true),
+        factoryTone("WORSHIP", "worship_church_organ", "Church Organ", "Órgão de igreja com ambiência", 19, master = 0.72f, reverb = 0.36f),
+        factoryTone("WORSHIP", "worship_strings", "Strings Worship", "Cordas largas para acompanhar o piano", 48, master = 0.64f, reverb = 0.46f, padEnabled = true, padVolume = 0.16f, padReverb = 0.40f, padReverbEnabled = true),
+        factoryTone("WORSHIP", "worship_choir", "Choir Aahs", "Vocal coral suave para sustentar acordes", 52, master = 0.62f, reverb = 0.48f),
+        factoryTone("WORSHIP", "worship_warm_pad", "Warm Pad", "Camada contínua e macia", 89, master = 0.62f, reverb = 0.50f, delay = 0.10f, delayEnabled = true),
+
+        // SOLOS · timbres de destaque, leads agudos e leads graves
+        factoryTone("SOLOS", "solo_square_clean", "Square Lead", "Lead definido para frases rápidas", 80, master = 0.72f, reverb = 0.16f, delay = 0.16f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_saw_high", "Saw Lead · Agudo", "Lead brilhante com registro elevado", 81, master = 0.72f, reverb = 0.20f, delay = 0.24f, delayEnabled = true, transpose = 12),
+        factoryTone("SOLOS", "solo_calliope", "Calliope Lead", "Lead brilhante com presença", 82, master = 0.70f, reverb = 0.18f, delay = 0.12f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_chiff_pluck", "Chiff Pluck", "Ataque curto para solos articulados", 83, master = 0.72f, reverb = 0.12f, delay = 0.28f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_charang", "Charang Solo", "Lead expressivo com bastante recorte", 84, master = 0.72f, reverb = 0.26f, delay = 0.16f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_voice", "Voice Lead", "Lead vocalizado com ambiência", 85, master = 0.68f, reverb = 0.34f, delay = 0.22f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_fifths", "Fifths Lead", "Lead aberto para melodias amplas", 86, master = 0.68f, reverb = 0.32f, delay = 0.28f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_bass_lead_low", "Bass + Lead · Grave", "Camada grave para frases encorpadas", 87, master = 0.76f, reverb = 0.12f, delay = 0.08f, delayEnabled = true, transpose = -12),
+        factoryTone("SOLOS", "solo_synth_bass_low", "Synth Bass Solo", "Solo grave e eletrônico", 38, master = 0.78f, reverb = 0.10f, transpose = -12),
+        factoryTone("SOLOS", "solo_overdrive", "Overdrive Solo", "Guitarra saturada para frases de destaque", 29, master = 0.72f, reverb = 0.22f, delay = 0.10f, delayEnabled = true),
+        factoryTone("SOLOS", "solo_distortion", "Distortion Lead", "Guitarra distorcida com cauda curta", 30, master = 0.68f, reverb = 0.18f, delay = 0.08f, delayEnabled = true),
+
+        // ELETRÔNICO · bass, synth leads, brass e efeitos digitais
+        factoryTone("ELETRÔNICO", "electro_bass_1", "Synth Bass 1", "Grave eletrônico firme", 38, master = 0.78f, reverb = 0.08f),
+        factoryTone("ELETRÔNICO", "electro_bass_2", "Synth Bass 2", "Grave eletrônico com mais corpo", 39, master = 0.76f, reverb = 0.12f),
+        factoryTone("ELETRÔNICO", "electro_square", "Square Pulse", "Pulso digital para riffs e melodias", 80, master = 0.72f, reverb = 0.12f, delay = 0.12f, delayEnabled = true),
+        factoryTone("ELETRÔNICO", "electro_saw", "Saw Drive", "Lead serrilhado com presença", 81, master = 0.72f, reverb = 0.16f, delay = 0.18f, delayEnabled = true),
+        factoryTone("ELETRÔNICO", "electro_poly", "Poly Synth", "Sintetizador cheio para acordes", 90, master = 0.68f, reverb = 0.28f, delay = 0.14f, delayEnabled = true),
+        factoryTone("ELETRÔNICO", "electro_brass", "Synth Brass", "Metais sintéticos para ataques fortes", 62, master = 0.72f, reverb = 0.18f),
+        factoryTone("ELETRÔNICO", "electro_crystal", "Crystal FX", "Textura cristalina e brilhante", 98, master = 0.66f, reverb = 0.36f, delay = 0.24f, delayEnabled = true),
+        factoryTone("ELETRÔNICO", "electro_atmosphere", "Atmosphere FX", "Efeito amplo para introduções", 99, master = 0.62f, reverb = 0.48f, delay = 0.28f, delayEnabled = true),
+
+        // BLUES · piano elétrico, órgão e guitarras
+        factoryTone("BLUES", "blues_ep1", "Electric Piano Blues", "Tecla elétrica clássica para blues", 4, master = 0.72f, reverb = 0.20f),
+        factoryTone("BLUES", "blues_ep2", "Electric Piano Bite", "Ataque mais marcado para riffs", 5, master = 0.74f, reverb = 0.18f),
+        factoryTone("BLUES", "blues_jazz_guitar", "Jazz Guitar", "Guitarra limpa e redonda", 26, master = 0.70f, reverb = 0.16f),
+        factoryTone("BLUES", "blues_clean_guitar", "Clean Guitar", "Guitarra limpa com brilho", 27, master = 0.72f, reverb = 0.18f, delay = 0.06f, delayEnabled = true),
+        factoryTone("BLUES", "blues_overdrive", "Blues Overdrive", "Drive moderado para solo", 29, master = 0.72f, reverb = 0.20f, delay = 0.08f, delayEnabled = true),
+        factoryTone("BLUES", "blues_rock_organ", "Rock Organ", "Órgão encorpado para blues", 18, master = 0.74f, reverb = 0.22f),
+        factoryTone("BLUES", "blues_drawbar", "Drawbar Organ", "Órgão clássico para acompanhamento", 16, master = 0.72f, reverb = 0.18f),
+        factoryTone("BLUES", "blues_bass_fretless", "Fretless Blues Bass", "Baixo fretless para linhas suaves", 35, master = 0.76f, reverb = 0.10f),
+
+        // BAIXOS · sons de baixo reais do banco interno, sem depender do SMK
+        factoryTone("BAIXOS", "bass_acoustic", "Acoustic Bass", "Baixo acústico para jazz e worship", 32, master = 0.78f, reverb = 0.08f),
+        factoryTone("BAIXOS", "bass_finger", "Electric Finger", "Baixo elétrico finger", 33, master = 0.80f, reverb = 0.08f),
+        factoryTone("BAIXOS", "bass_pick", "Electric Pick", "Baixo elétrico com ataque de palheta", 34, master = 0.78f, reverb = 0.06f),
+        factoryTone("BAIXOS", "bass_fretless", "Fretless Bass", "Baixo sem trastes e timbre macio", 35, master = 0.78f, reverb = 0.10f),
+        factoryTone("BAIXOS", "bass_slap_1", "Slap Bass 1", "Slap com ataque e estalo", 36, master = 0.78f, reverb = 0.06f),
+        factoryTone("BAIXOS", "bass_slap_2", "Slap Bass 2", "Slap mais encorpado", 37, master = 0.78f, reverb = 0.06f),
+        factoryTone("BAIXOS", "bass_synth_1", "Synth Bass 1", "Baixo eletrônico para linhas graves", 38, master = 0.80f, reverb = 0.04f),
+        factoryTone("BAIXOS", "bass_synth_2", "Synth Bass 2", "Baixo eletrônico com textura diferente", 39, master = 0.78f, reverb = 0.06f),
+
+        // AMBIENTES · camadas, pads e texturas longas
+        factoryTone("AMBIENTES", "amb_new_age", "New Age Pad", "Camada suave para sustentar acordes", 88, master = 0.62f, reverb = 0.50f),
+        factoryTone("AMBIENTES", "amb_warm_pad", "Warm Pad", "Pad quente com cauda longa", 89, master = 0.62f, reverb = 0.54f),
+        factoryTone("AMBIENTES", "amb_poly_pad", "Polysynth Pad", "Camada mais definida e moderna", 90, master = 0.64f, reverb = 0.42f, delay = 0.12f, delayEnabled = true),
+        factoryTone("AMBIENTES", "amb_choir_pad", "Choir Pad", "Camada coral para momentos suaves", 91, master = 0.60f, reverb = 0.52f),
+        factoryTone("AMBIENTES", "amb_bowed_pad", "Bowed Pad", "Textura de cordas sustentadas", 92, master = 0.60f, reverb = 0.50f),
+        factoryTone("AMBIENTES", "amb_halo_pad", "Halo Pad", "Ambiência ampla e brilhante", 94, master = 0.60f, reverb = 0.54f, delay = 0.18f, delayEnabled = true),
+        factoryTone("AMBIENTES", "amb_sweep_pad", "Sweep Pad", "Textura que cresce e se movimenta", 95, master = 0.60f, reverb = 0.46f, delay = 0.22f, delayEnabled = true),
+        factoryTone("AMBIENTES", "amb_strings", "String Ensemble", "Cordas largas para fundos", 48, master = 0.64f, reverb = 0.48f, padEnabled = true, padVolume = 0.15f, padReverb = 0.44f, padReverbEnabled = true),
+        factoryTone("AMBIENTES", "amb_choir", "Choir Aahs", "Voz coral com bastante espaço", 52, master = 0.60f, reverb = 0.52f),
+        factoryTone("AMBIENTES", "amb_fx", "Soundtrack FX", "Textura cinematográfica para introduções", 97, master = 0.58f, reverb = 0.50f, delay = 0.20f, delayEnabled = true)
+    )
+
+    private fun factoryCollectionTitle(collection: String): String = when (collection) {
+        "WORSHIP" -> "WORSHIP · TECLAS E CAMADAS"
+        "SOLOS" -> "SOLOS · LEADS E DESTAQUES"
+        "ELETRÔNICO" -> "ELETRÔNICO · SYNTH E FX"
+        "BLUES" -> "BLUES · PIANO, ÓRGÃO E GUITARRA"
+        "BAIXOS" -> "BAIXOS · 8 SONORIDADES"
+        "AMBIENTES" -> "AMBIENTES · PADS E TEXTURAS"
+        else -> "BIBLIOTECA DE TIMBRES"
+    }
+
+    private fun factoryCollectionAccent(collection: String): Int = when (collection) {
+        "WORSHIP" -> Color.parseColor("#47A9E8")
+        "SOLOS" -> Color.parseColor("#A78BFA")
+        "ELETRÔNICO" -> Color.parseColor("#38C6C8")
+        "BLUES" -> Color.parseColor("#E3A34C")
+        "BAIXOS" -> Color.parseColor("#36C9A5")
+        "AMBIENTES" -> Color.parseColor("#D98DBB")
+        else -> Color.parseColor("#FFB020")
+    }
+
+    private fun showFactoryToneLibrary(collection: String) {
+        if (!ready) {
+            Toast.makeText(this, "O áudio ainda está carregando.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        selectedToneCategory = collection
+        saveToneNavigationState()
+        val presets = factoryTonePresets.filter { it.collection == collection }
+        if (presets.isEmpty()) {
+            Toast.makeText(this, "Esta biblioteca ainda não tem presets.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val accent = factoryCollectionAccent(collection)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), dp(10), dp(13), dp(12))
+        }
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#17212D"), Color.parseColor("#34465B"), 1, 13)
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+        }
+        hero.addView(label("COLEÇÃO DE PERFORMANCE", 8, accent, true))
+        hero.addView(label(factoryCollectionTitle(collection), 16, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(3))
+        })
+        hero.addView(label(
+            presets.size.toString() + " presets prontos · cada cartão carrega instrumento, efeitos e camada",
+            9, Color.parseColor("#A9B8C9"), false
+        ))
+        body.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+
+        lateinit var dialog: AlertDialog
+        val columns = 2
+        presets.chunked(columns).forEach { rowPresets ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowPresets.forEach { preset ->
+                val active = activeToneName == (preset.collection + " · " + preset.name)
+                val tags = buildList {
+                    if (preset.reverbEnabled) add("REV " + (preset.reverb * 100f).toInt() + "%")
+                    if (preset.delayEnabled) add("DLY " + (preset.delay * 100f).toInt() + "%")
+                    if (preset.padEnabled) add("LAYER " + (preset.padVolume * 100f).toInt() + "%")
+                    if (preset.transpose != 0) add(if (preset.transpose > 0) "+12 SEMI" else "-12 SEMI")
+                }.joinToString(" · ").ifBlank { "FX DESLIGADOS" }
+                val card = tile(
+                    preset.name + "\n" + preset.description + "\n" + tags,
+                    9
+                ).apply {
+                    isAllCaps = false
+                    gravity = Gravity.CENTER_VERTICAL
+                    maxLines = 4
+                    minHeight = dp(82)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setTextColor(Color.WHITE)
+                    background = if (active)
+                        rounded(accent, accent, 2, 11)
+                    else
+                        rounded(Color.parseColor("#202A36"), Color.parseColor("#3A4A5F"), 1, 11)
+                    contentDescription = preset.name + ". " + preset.description + ". " + tags
+                    setOnClickListener {
+                        dialog.dismiss()
+                        applyFactoryTonePreset(preset)
+                    }
+                }
+                row.addView(card, LinearLayout.LayoutParams(0, dp(88), 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
+            repeat(columns - rowPresets.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(88), 1f))
+            }
+            body.addView(row, LinearLayout.LayoutParams(-1, dp(94)))
+        }
+
+        if (collection == "BAIXOS") {
+            body.addView(tile("VER BAIXOS DOS PACKS IMPORTADOS", 9).apply {
+                isAllCaps = false
+                background = rounded(Color.parseColor("#183B35"), Color.parseColor("#36C9A5"), 1, 10)
+                setTextColor(Color.WHITE)
+                setOnClickListener {
+                    dialog.dismiss()
+                    val packs = listOf(
+                        SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
+                    ) + soundFontPacks.sortedBy { it.slot }
+                    showToneCategoryBrowser("BAIXOS", packs)
+                }
+            }, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(7) })
+        }
+
+        body.addView(tile("＋  IMPORTAR OUTROS SOUNDFONTS / PACKS", 9).apply {
+            isAllCaps = false
+            background = rounded(Color.parseColor("#243D53"), Color.parseColor("#3CA7F5"), 1, 10)
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                dialog.dismiss()
+                showSoundFontManager()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(7) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(body, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("KEYS WORSHIP · BIBLIOTECAS")
+            .setView(scroll)
+            .setNegativeButton("FECHAR", null)
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.82f).toInt()
+        )
+    }
+
+    private fun applyFactoryTonePreset(preset: FactoryTonePreset) {
+        if (!ready) {
+            Toast.makeText(this, "O áudio ainda está carregando.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        releasePhysicalMidiState()
+        synthPianoKeyboard?.releaseAll()
+        NativeSynth.panic()
+
+        selectedToneCategory = preset.collection
+        saveToneNavigationState()
+        selectedPreset = Presets.list.indexOfFirst {
+            it.sf == preset.soundFont && it.prog == preset.program
+        }.takeIf { it >= 0 } ?: selectedPreset
+        activeToneName = preset.collection + " · " + preset.name
+        activeToneSf = preset.soundFont
+        activeToneBank = 0
+        activeToneProgram = preset.program.coerceIn(0, 127)
+        activeToneCustom = false
+        NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
+
+        setMasterLevel(preset.master)
+        setReverbLevel(preset.reverb)
+        setDelayLevel(preset.delay)
+        setReverbEnabled(preset.reverbEnabled)
+        setDelayEnabled(preset.delayEnabled)
+        setPadVolume(preset.padVolume)
+        setPadEnabled(preset.padEnabled)
+        setPadReverbLevel(preset.padReverb)
+        setPadDelayLevel(preset.padDelay)
+        setPadReverbEnabled(preset.padReverbEnabled)
+        setPadDelayEnabled(preset.padDelayEnabled)
+        setVelocityCurve(preset.velocityCurve)
+        transposeSemitones = preset.transpose.coerceIn(-12, 12)
+        transposeValueLabel?.text = transposeSemitones.toString()
+
+        saveProfileEffects()
+        saveProfilePerformance()
+        toneNameLabel?.text = activeToneName
+        updateDrumLibraryHeader()
+        renderGrid()
+        Toast.makeText(this, preset.name + " carregado · " + preset.collection, Toast.LENGTH_SHORT).show()
+        status("Preset de performance ativo · " + preset.name, true)
+    }
+
     private fun toneCategoryRange(category: String, synthFamily: String = selectedSynthFamily): IntRange? =
         when (category) {
             "PIANO" -> 0..3
@@ -2437,12 +2749,7 @@ class MainActivity : Activity() {
         }
 
     private fun showBassLibrary() {
-        selectedToneCategory = "BAIXOS"
-        saveToneNavigationState()
-        val packs = listOf(
-            SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
-        ) + soundFontPacks.sortedBy { it.slot }
-        showToneCategoryBrowser("BAIXOS", packs)
+        showFactoryToneLibrary("BAIXOS")
     }
 
     private fun showSynthSoundLibrary() {
@@ -2456,6 +2763,10 @@ class MainActivity : Activity() {
 
     private fun showToneCategoryPicker() {
         val category = selectedToneCategory
+        if (category in setOf("WORSHIP", "SOLOS", "ELETRÔNICO", "BLUES", "BAIXOS", "AMBIENTES")) {
+            showFactoryToneLibrary(category)
+            return
+        }
         val packs = mutableListOf(
             SoundFontPack(0, "GENERALUSER GS · INTERNO", gmSoundFontPath)
         )
@@ -2794,7 +3105,8 @@ class MainActivity : Activity() {
                 listOf("TODOS", "WORSHIP", "ELETRÔNICA", "JAZZ", "CINEMA / FX")
             mainScreen == 2 && !drumMode ->
                 listOf(
-                    "PIANO", "ELÉTRICOS", "ÓRGÃOS", "GUITARRAS", "BAIXOS",
+                    "WORSHIP", "SOLOS", "ELETRÔNICO", "BLUES", "AMBIENTES",
+                    "BAIXOS", "PIANO", "ELÉTRICOS", "ÓRGÃOS", "GUITARRAS",
                     "CORDAS", "METAIS", "SOPROS", "SYNTH", "OUTROS"
                 )
             else -> emptyList()
@@ -2829,6 +3141,8 @@ class MainActivity : Activity() {
                         when (category) {
                             "BAIXOS" -> showBassLibrary()
                             "SYNTH" -> showSynthSoundLibrary()
+                            "WORSHIP", "SOLOS", "ELETRÔNICO", "BLUES", "AMBIENTES" ->
+                                showFactoryToneLibrary(category)
                             else -> showToneCategoryPicker()
                         }
                     }
@@ -3217,6 +3531,9 @@ class MainActivity : Activity() {
         activeToneCustom = profilePerformancePreferences.getBoolean(
             profilePerformanceKey("tone_custom", live), false
         )
+        transposeSemitones = profilePerformancePreferences.getInt(
+            profilePerformanceKey("transpose", live), 0
+        ).coerceIn(-12, 12)
         masterLevel = profilePerformancePreferences.getFloat(
             profilePerformanceKey("master_level", live), 0.55f
         ).coerceIn(0f, 1.5f)
@@ -3250,6 +3567,7 @@ class MainActivity : Activity() {
             .putInt(profilePerformanceKey("tone_bank"), activeToneBank)
             .putInt(profilePerformanceKey("tone_program"), activeToneProgram)
             .putBoolean(profilePerformanceKey("tone_custom"), activeToneCustom)
+            .putInt(profilePerformanceKey("transpose"), transposeSemitones)
             .putFloat(profilePerformanceKey("master_level"), masterLevel)
             .putInt(profilePerformanceKey("drum_kit"), selectedDrumKit)
             .putString(profilePerformanceKey("pad_pack"), selectedPadPackName)
@@ -4151,7 +4469,12 @@ class MainActivity : Activity() {
                         delayEnabled = item.optBoolean("delayEnabled", true),
                         padEnabled = item.optBoolean("padEnabled", false),
                         padVolume = item.optDouble("padVolume", 0.45).toFloat().coerceIn(0f, 1f),
-                        velocityCurve = item.optInt("velocityCurve", 0).coerceIn(0, 2)
+                        velocityCurve = item.optInt("velocityCurve", 0).coerceIn(0, 2),
+                        transpose = item.optInt("transpose", 0).coerceIn(-12, 12),
+                        padReverb = item.optDouble("padReverb", 0.0).toFloat().coerceIn(0f, 1f),
+                        padDelay = item.optDouble("padDelay", 0.0).toFloat().coerceIn(0f, 1f),
+                        padReverbEnabled = item.optBoolean("padReverbEnabled", false),
+                        padDelayEnabled = item.optBoolean("padDelayEnabled", false)
                     )
                 )
             }
@@ -4179,6 +4502,11 @@ class MainActivity : Activity() {
                     .put("padEnabled", preset.padEnabled)
                     .put("padVolume", preset.padVolume.toDouble())
                     .put("velocityCurve", preset.velocityCurve)
+                    .put("transpose", preset.transpose)
+                    .put("padReverb", preset.padReverb.toDouble())
+                    .put("padDelay", preset.padDelay.toDouble())
+                    .put("padReverbEnabled", preset.padReverbEnabled)
+                    .put("padDelayEnabled", preset.padDelayEnabled)
             )
         }
         userTonePreferences.edit().putString(toneLibraryKey(), array.toString()).apply()
@@ -4627,7 +4955,12 @@ class MainActivity : Activity() {
                         delayEnabled = delayEnabled,
                         padEnabled = padEnabled,
                         padVolume = padVolume,
-                        velocityCurve = velocityCurve
+                        velocityCurve = velocityCurve,
+                        transpose = transposeSemitones,
+                        padReverb = padReverbLevel,
+                        padDelay = padDelayLevel,
+                        padReverbEnabled = padReverbEnabled,
+                        padDelayEnabled = padDelayEnabled
                     )
                 )
                 persistUserTonePresets()
@@ -4720,7 +5053,13 @@ class MainActivity : Activity() {
         setDelayEnabled(preset.delayEnabled)
         setPadVolume(preset.padVolume)
         setPadEnabled(preset.padEnabled)
+        setPadReverbLevel(preset.padReverb)
+        setPadDelayLevel(preset.padDelay)
+        setPadReverbEnabled(preset.padReverbEnabled)
+        setPadDelayEnabled(preset.padDelayEnabled)
         setVelocityCurve(preset.velocityCurve)
+        transposeSemitones = preset.transpose.coerceIn(-12, 12)
+        transposeValueLabel?.text = transposeSemitones.toString()
         saveProfileEffects()
         saveProfilePerformance()
         updateDrumLibraryHeader()
