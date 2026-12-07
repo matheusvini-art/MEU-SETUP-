@@ -27,6 +27,7 @@ int fluid_settings_setint(fluid_settings_t*, const char*, int);
 fluid_synth_t* new_fluid_synth(fluid_settings_t*);
 void delete_fluid_synth(fluid_synth_t*);
 int fluid_synth_sfload(fluid_synth_t*, const char*, int);
+int fluid_synth_sfunload(fluid_synth_t*, int, int);
 int fluid_synth_noteon(fluid_synth_t*, int, int, int);
 int fluid_synth_noteoff(fluid_synth_t*, int, int);
 void fluid_synth_set_gen(fluid_synth_t*, int, int, float);
@@ -42,7 +43,7 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KeysSynth", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KeysSynth", __VA_ARGS__)
 
-enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP };
+enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS };
 static constexpr int PAD_CHANNEL = 14;
 // SoundFont generator 38 (volEnvRelease): +1200 timecents dobra o tempo de cauda após soltar a tecla.
 static constexpr int GEN_VOLENVRELEASE = 38;
@@ -60,9 +61,11 @@ static std::atomic<size_t> g_enqueuePos{0}, g_dequeuePos{0};
 static std::atomic<uint64_t> g_eventDropped{0};
 
 static fluid_settings_t* g_set = nullptr;
-static fluid_synth_t* g_syn = nullptr;
+static fluid_synth_t* g_syn = nullptr;       // barramento principal: teclado
+static fluid_synth_t* g_padSyn = nullptr;    // barramento independente: pads e bateria
 static constexpr int MAX_SOUND_FONTS = 10;
 static int g_sf[MAX_SOUND_FONTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static int g_padSf[MAX_SOUND_FONTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 struct StreamErrorContext { uint64_t generation; };
 static StreamErrorContext* g_streamErrorContext = nullptr; // vive até AAudioStream_close concluir os callbacks.
 static std::atomic<uint64_t> g_routeGeneration{1};
@@ -96,7 +99,9 @@ static std::atomic<int> g_stableXRunPolls{0};
 static std::mutex g_mx;
 // Alocado antes do início do áudio. O callback não aloca memória.
 static std::vector<float> g_floatBuffer;
+static std::vector<float> g_padRenderBuffer;
 static bool g_padEnabled = false;
+// Efeitos do teclado: jamais recebem áudio de bateria ou pads.
 static std::atomic<int> g_reverbAmount{0}, g_delayAmount{0};
 static std::atomic<bool> g_reverbEnabled{false}, g_delayEnabled{false};
 static std::vector<float> g_delayL, g_delayR;
@@ -104,6 +109,14 @@ static size_t g_delayPos = 0;
 static std::vector<float> g_reverbBuffers[8];
 static size_t g_reverbPos[8] = {};
 static float g_reverbDamp[8] = {};
+// Efeitos independentes do barramento Pads/Drums.
+static std::atomic<int> g_padReverbAmount{0}, g_padDelayAmount{0};
+static std::atomic<bool> g_padReverbEnabled{false}, g_padDelayEnabled{false};
+static std::vector<float> g_padDelayL, g_padDelayR;
+static size_t g_padDelayPos = 0;
+static std::vector<float> g_padReverbBuffers[8];
+static size_t g_padReverbPos[8] = {};
+static float g_padReverbDamp[8] = {};
 
 struct CustomPadSample {
     std::vector<float> mono;
