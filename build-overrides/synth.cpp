@@ -54,7 +54,11 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS, EV_PROG_BANK };
 static constexpr int PAD_CHANNEL = 14;
 // Cada timbre mantém o envelope natural de release definido no SoundFont.
-struct Ev { int t, ch, a, b; };
+struct Ev {
+    int t, ch, a, b;
+    uint64_t targetFrame = 0;
+    uint32_t noteToken = 0;
+};
 
 static constexpr size_t QN = 2048;
 static_assert((QN & (QN - 1)) == 0, "Event queue size must be a power of two");
@@ -65,6 +69,10 @@ struct QueueCell {
 static QueueCell g_q[QN];
 static std::atomic<size_t> g_enqueuePos{0}, g_dequeuePos{0};
 static std::atomic<uint64_t> g_eventDropped{0};
+static Ev g_scheduledHeap[QN];
+static size_t g_scheduledCount = 0; // somente thread de renderização
+static std::atomic<uint64_t> g_audioFramePosition{0};
+static std::atomic<uint32_t> g_noteGeneration[16][128] = {};
 
 static fluid_settings_t* g_set = nullptr;
 static fluid_synth_t* g_syn = nullptr;       // barramento principal: teclado
@@ -162,6 +170,11 @@ static void resetEventQueue() {
     g_enqueuePos.store(0, std::memory_order_relaxed);
     g_dequeuePos.store(0, std::memory_order_relaxed);
     g_eventDropped.store(0, std::memory_order_relaxed);
+    g_scheduledCount = 0;
+    g_audioFramePosition.store(0, std::memory_order_release);
+    for (int channel = 0; channel < 16; ++channel)
+        for (int note = 0; note < 128; ++note)
+            g_noteGeneration[channel][note].store(0, std::memory_order_relaxed);
 }
 
 static void push(Ev e) {
@@ -232,6 +245,10 @@ static void clearReverbBuffers(bool padBus = false) {
 
 static void apply(const Ev& e) {
     if (!g_syn || !g_padSyn) return;
+    if ((e.t == EV_ON || e.t == EV_OFF) && e.noteToken != 0 &&
+        e.ch >= 0 && e.ch < 16 && e.a >= 0 && e.a < 128 &&
+        g_noteGeneration[e.ch][e.a].load(std::memory_order_acquire) != e.noteToken)
+        return;
     switch (e.t) {
         case EV_ON: {
             // Canal 10 MIDI (índice 9) é dedicado ao barramento dos pads/drums.
@@ -620,9 +637,61 @@ static int32_t measurePeakPercent(const int16_t* samples, int32_t frames) {
     return static_cast<int32_t>(std::min(100.0, peak * (100.0 / 32767.0)));
 }
 
+static void pushScheduledEvent(const Ev& event) {
+    if (g_scheduledCount >= QN) {
+        g_eventDropped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    size_t index = g_scheduledCount++;
+    g_scheduledHeap[index] = event;
+    while (index > 0) {
+        const size_t parent = (index - 1) / 2;
+        if (g_scheduledHeap[parent].targetFrame <= g_scheduledHeap[index].targetFrame) break;
+        std::swap(g_scheduledHeap[parent], g_scheduledHeap[index]);
+        index = parent;
+    }
+}
+
+static Ev popScheduledEvent() {
+    const Ev result = g_scheduledHeap[0];
+    --g_scheduledCount;
+    if (g_scheduledCount > 0) {
+        g_scheduledHeap[0] = g_scheduledHeap[g_scheduledCount];
+        size_t index = 0;
+        for (;;) {
+            const size_t left = index * 2 + 1;
+            const size_t right = left + 1;
+            if (left >= g_scheduledCount) break;
+            size_t smallest = left;
+            if (right < g_scheduledCount &&
+                g_scheduledHeap[right].targetFrame < g_scheduledHeap[left].targetFrame)
+                smallest = right;
+            if (g_scheduledHeap[index].targetFrame <= g_scheduledHeap[smallest].targetFrame) break;
+            std::swap(g_scheduledHeap[index], g_scheduledHeap[smallest]);
+            index = smallest;
+        }
+    }
+    return result;
+}
+
 static void drainEvents() {
     Ev event{};
-    while (popEvent(event)) apply(event);
+    while (popEvent(event)) {
+        if (event.targetFrame == 0) apply(event);
+        else pushScheduledEvent(event);
+    }
+}
+
+static void applyDueScheduledEvents(uint64_t frame) {
+    while (g_scheduledCount > 0 && g_scheduledHeap[0].targetFrame <= frame) {
+        const Ev event = popScheduledEvent();
+        if ((event.t == EV_ON || event.t == EV_OFF) &&
+            event.noteToken != 0 && event.ch >= 0 && event.ch < 16 &&
+            event.a >= 0 && event.a < 128 &&
+            g_noteGeneration[event.ch][event.a].load(std::memory_order_acquire) != event.noteToken)
+            continue;
+        apply(event);
+    }
 }
 
 static void recordFloatSamples(const float* samples, int32_t frames) {
@@ -774,96 +843,89 @@ static inline float masterSoftLimit(float sample) {
     return sample < 0.0f ? -compressed : compressed;
 }
 
+static void renderFloatSegment(float* mixed, int32_t frames) {
+    if (!mixed || frames <= 0 || !g_syn || !g_padSyn) return;
+    const int keyRc = fluid_synth_write_float(g_syn, frames, mixed, 0, 2, mixed, 1, 2);
+    if (keyRc != 0) {
+        memset(mixed, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+    } else {
+        processEffects(mixed, frames, false);
+    }
+    renderPadBusInto(mixed, frames, 0);
+    renderTestTone(mixed, frames);
+    const float masterGain = g_masterGain.load(std::memory_order_acquire);
+    for (int i = 0; i < frames * 2; ++i) {
+        mixed[i] *= masterGain;
+        mixed[i] = masterSoftLimit(mixed[i]);
+    }
+    recordFloatSamples(mixed, frames);
+}
+
 static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, int32_t frames) {
     if (!g_syn || !g_padSyn || !audio || frames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
     drainEvents();
 
+    const uint64_t blockStart = g_audioFramePosition.load(std::memory_order_relaxed);
+    int32_t offset = 0;
     if (g_format == AAUDIO_FORMAT_PCM_FLOAT) {
-        auto* mixed = static_cast<float*>(audio);
-        const int keyRc = fluid_synth_write_float(g_syn, frames, mixed, 0, 2, mixed, 1, 2);
-        if (keyRc != 0) {
-            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
-        } else {
-            // Efeitos de teclado são calculados antes de somar bateria e pads.
-            processEffects(mixed, frames, false);
+        auto* output = static_cast<float*>(audio);
+        while (offset < frames) {
+            drainEvents();
+            const uint64_t currentFrame = blockStart + static_cast<uint64_t>(offset);
+            applyDueScheduledEvents(currentFrame);
+            int32_t count = frames - offset;
+            if (g_scheduledCount > 0 && g_scheduledHeap[0].targetFrame > currentFrame) {
+                const uint64_t untilEvent = g_scheduledHeap[0].targetFrame - currentFrame;
+                if (untilEvent < static_cast<uint64_t>(count))
+                    count = static_cast<int32_t>(untilEvent);
+            }
+            if (count <= 0) continue;
+            renderFloatSegment(output + static_cast<size_t>(offset) * 2, count);
+            offset += count;
         }
-
-        // O segundo barramento é renderizado e processado separadamente.
-        renderPadBusInto(mixed, frames, 0);
-
-        renderTestTone(mixed, frames);
-
-        // Master é o último controle de nível: teclado, pads, FX e tom de teste.
-        const float masterGain = g_masterGain.load(std::memory_order_acquire);
-        for (int i = 0; i < frames * 2; ++i)
-            mixed[i] *= masterGain;
-        for (int i = 0; i < frames * 2; ++i)
-            mixed[i] = masterSoftLimit(mixed[i]);
-
-        recordFloatSamples(mixed, frames);
         if (g_outputMuted.load(std::memory_order_acquire))
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
-
         g_audioPeakPercent.store(measurePeakPercent(static_cast<const float*>(audio), frames),
                                  std::memory_order_release);
     } else if (g_format == AAUDIO_FORMAT_PCM_I16) {
-        auto* out = static_cast<int16_t*>(audio);
-        const int capacity = std::min(
-            static_cast<int>(g_floatBuffer.size() / 2),
-            static_cast<int>(g_padRenderBuffer.size() / 2)
-        );
-        if (capacity <= 0) {
-            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
+        auto* output = static_cast<int16_t*>(audio);
+        const size_t required = static_cast<size_t>(frames) * 2;
+        if (g_floatBuffer.size() < required) {
+            memset(audio, 0, required * sizeof(int16_t));
             return AAUDIO_CALLBACK_RESULT_CONTINUE;
         }
-
-        int offset = 0;
         while (offset < frames) {
-            const int count = std::min(capacity, frames - offset);
-            const size_t sampleCount = static_cast<size_t>(count) * 2;
-            const int keyRc = fluid_synth_write_float(
-                g_syn, count,
-                g_floatBuffer.data(), 0, 2,
-                g_floatBuffer.data(), 1, 2
-            );
-            if (keyRc != 0) {
-                std::fill(g_floatBuffer.begin(), g_floatBuffer.begin() + sampleCount, 0.0f);
-            } else {
-                processEffects(g_floatBuffer.data(), count, false);
+            drainEvents();
+            const uint64_t currentFrame = blockStart + static_cast<uint64_t>(offset);
+            applyDueScheduledEvents(currentFrame);
+            int32_t count = frames - offset;
+            if (g_scheduledCount > 0 && g_scheduledHeap[0].targetFrame > currentFrame) {
+                const uint64_t untilEvent = g_scheduledHeap[0].targetFrame - currentFrame;
+                if (untilEvent < static_cast<uint64_t>(count))
+                    count = static_cast<int32_t>(untilEvent);
             }
-
-            renderPadBusInto(g_floatBuffer.data(), count, 0);
-
-            renderTestTone(g_floatBuffer.data(), count);
-
-            // Mantém a mesma ordem do backend AAudio: Master após toda a soma.
-            const float masterGain = g_masterGain.load(std::memory_order_acquire);
-            for (size_t i = 0; i < sampleCount; ++i)
-                g_floatBuffer[i] *= masterGain;
-
-            for (size_t i = 0; i < sampleCount; ++i)
-                g_floatBuffer[i] = masterSoftLimit(g_floatBuffer[i]);
-
-            recordFloatSamples(g_floatBuffer.data(), count);
-            for (size_t i = 0; i < sampleCount; ++i) {
-                out[static_cast<size_t>(offset) * 2 + i] =
-                    static_cast<int16_t>(lrintf(g_floatBuffer[i] * 32767.0f));
+            if (count <= 0) continue;
+            renderFloatSegment(g_floatBuffer.data(), count);
+            const size_t samples = static_cast<size_t>(count) * 2;
+            const size_t outputOffset = static_cast<size_t>(offset) * 2;
+            for (size_t i = 0; i < samples; ++i) {
+                const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
+                output[outputOffset + i] = static_cast<int16_t>(lrintf(sample * 32767.0f));
             }
             offset += count;
         }
-
         if (g_outputMuted.load(std::memory_order_acquire))
-            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
+            memset(audio, 0, required * sizeof(int16_t));
         g_audioPeakPercent.store(measurePeakPercent(static_cast<const int16_t*>(audio), frames),
                                  std::memory_order_release);
     } else {
         memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
     }
 
+    g_audioFramePosition.store(blockStart + static_cast<uint64_t>(frames), std::memory_order_release);
     g_audioCallbackCount.fetch_add(1, std::memory_order_relaxed);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
-
 static int32_t setBufferBursts(int bursts) {
     if (!g_stream || g_burst <= 0) return 0;
     const int requested = std::max(1, std::min(4, bursts));
@@ -1165,6 +1227,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         return JNI_TRUE;
 
     resetEventQueue();
+    g_audioFramePosition.store(0, std::memory_order_release);
     g_trackBackendRequested.store(trackBackend, std::memory_order_release);
     g_trackFallbackActive.store(false, std::memory_order_release);
     if (trackBackend) {
@@ -1388,7 +1451,21 @@ JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeListSoundFontPr
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
         JNIEnv*, jobject, jint type, jint channel, jint a, jint b) {
-    if (g_syn && g_padSyn) push(Ev{type, channel, a, b});
+    if (!g_syn || !g_padSyn) return;
+    uint32_t token = 0;
+    if ((type == EV_ON || type == EV_OFF) && channel >= 0 && channel < 16 && a >= 0 && a < 128) {
+        token = g_noteGeneration[channel][a].fetch_add(1, std::memory_order_acq_rel) + 1;
+    }
+    push(Ev{type, channel, a, b, 0, token});
+}
+
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeScheduleNoteOff(
+        JNIEnv*, jobject, jint channel, jint note, jint delayFrames) {
+    if (!g_syn || !g_padSyn || channel < 0 || channel > 15 || note < 0 || note > 127) return;
+    const uint32_t token = g_noteGeneration[channel][note].load(std::memory_order_acquire);
+    const uint64_t now = g_audioFramePosition.load(std::memory_order_acquire);
+    const uint64_t delay = static_cast<uint64_t>(std::max(1, delayFrames));
+    push(Ev{EV_OFF, channel, note, 0, now + delay, token});
 }
 
 JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeLoadExtraSoundFont(
