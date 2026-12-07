@@ -152,7 +152,7 @@ static size_t g_padReverbPos[8] = {};
 static float g_padReverbDamp[8] = {};
 
 struct CustomPadSample {
-    std::vector<float> mono;
+    std::vector<float> stereo;
     int sampleRate = 48000;
 };
 static std::atomic<CustomPadSample*> g_customPadSamples[16] = {};
@@ -449,13 +449,13 @@ static void processCustomPads(float* samples, int32_t frames) {
         if (!g_customPadPlaying[pad]) continue;
         const float padGain = g_customPadVolume[pad].load(std::memory_order_acquire);
         CustomPadSample* sound = g_customPadSamples[pad].load(std::memory_order_acquire);
-        if (!sound || sound->mono.empty() || sound->sampleRate <= 0) {
+        if (!sound || sound->stereo.size() < 2 || sound->sampleRate <= 0) {
             g_customPadPlaying[pad] = false;
             continue;
         }
         double position = g_customPadPosition[pad];
         const double step = static_cast<double>(sound->sampleRate) / outputRate;
-        const size_t count = sound->mono.size();
+        const size_t count = sound->stereo.size() / 2;
         for (int frame = 0; frame < frames; ++frame) {
             const size_t sourceIndex = static_cast<size_t>(position);
             if (sourceIndex >= count) {
@@ -463,16 +463,17 @@ static void processCustomPads(float* samples, int32_t frames) {
                 position = 0.0;
                 break;
             }
-            // Interpolação linear evita degraus audíveis quando o sample e a saída
-            // trabalham em taxas diferentes (por exemplo 44,1 kHz -> 48 kHz).
+            // Interpolação linear estéreo preserva panorâmica e evita degraus
+            // quando o sample usa taxa diferente da saída do sintetizador.
             const size_t nextIndex = std::min(sourceIndex + 1, count - 1);
             const float fraction = static_cast<float>(position - static_cast<double>(sourceIndex));
-            const float current = sound->mono[sourceIndex];
-            const float next = sound->mono[nextIndex];
-            const float interpolated = current + (next - current) * fraction;
-            const float value = interpolated * 0.72f * drumGain * padGain;
-            samples[frame * 2] += value;
-            samples[frame * 2 + 1] += value;
+            const float left = sound->stereo[sourceIndex * 2] +
+                (sound->stereo[nextIndex * 2] - sound->stereo[sourceIndex * 2]) * fraction;
+            const float right = sound->stereo[sourceIndex * 2 + 1] +
+                (sound->stereo[nextIndex * 2 + 1] - sound->stereo[sourceIndex * 2 + 1]) * fraction;
+            const float gain = 0.72f * drumGain * padGain;
+            samples[frame * 2] += left * gain;
+            samples[frame * 2 + 1] += right * gain;
             position += step;
         }
         g_customPadPosition[pad] = position;
@@ -1715,7 +1716,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     if (pad < 0 || pad >= 16 || !data || sampleRate < 8000 || sampleRate > 192000)
         return JNI_FALSE;
     const jsize length = env->GetArrayLength(data);
-    if (length <= 0 || length > sampleRate * 10) return JNI_FALSE;
+    if (length < 2 || (length & 1) != 0 || length > sampleRate * 20) return JNI_FALSE;
 
     // Limite global para impedir que vários samples longos esgotem a RAM.
     constexpr size_t CUSTOM_PAD_MEMORY_LIMIT_BYTES = 48ULL * 1024ULL * 1024ULL;
@@ -1724,7 +1725,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     CustomPadSample* previous = g_customPadSamples[pad].load(std::memory_order_acquire);
     size_t usedBytes = 0;
     for (CustomPadSample* owned : g_ownedCustomPadSamples) {
-        if (owned && owned != previous) usedBytes += owned->mono.size() * sizeof(float);
+        if (owned && owned != previous) usedBytes += owned->stereo.size() * sizeof(float);
     }
     const size_t requestedBytes = static_cast<size_t>(length) * sizeof(float);
     if (requestedBytes > CUSTOM_PAD_MEMORY_LIMIT_BYTES ||
@@ -1736,12 +1737,12 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     CustomPadSample* sample = new (std::nothrow) CustomPadSample();
     if (!sample) return JNI_FALSE;
     try {
-        sample->mono.resize(static_cast<size_t>(length));
+        sample->stereo.resize(static_cast<size_t>(length));
     } catch (...) {
         delete sample;
         return JNI_FALSE;
     }
-    env->GetFloatArrayRegion(data, 0, length, sample->mono.data());
+    env->GetFloatArrayRegion(data, 0, length, sample->stereo.data());
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         delete sample;
@@ -1758,8 +1759,8 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeLoadCustomPad(
     sampleLock.unlock();
     collectUnusedCustomPadSamples();
     push(Ev{EV_PAD_STOP, pad, 0, 0});
-    LOG("Sample personalizado carregado no pad %d: %d frames a %d Hz",
-        pad + 1, length, sampleRate);
+    LOG("Sample estéreo personalizado carregado no pad %d: %d frames a %d Hz",
+        pad + 1, length / 2, sampleRate);
     return JNI_TRUE;
 }
 
