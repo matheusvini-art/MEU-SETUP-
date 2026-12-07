@@ -6591,6 +6591,91 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Timbre ${preset.name} carregado.", Toast.LENGTH_SHORT).show()
     }
 
+
+    private fun exportToneLibrary() {
+        persistUserTonePresets()
+        val presets = JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]")
+        val root = JSONObject()
+            .put("format", "keys-worship-tone-library")
+            .put("version", 1)
+            .put("profile", if (liveProfile) "church" else "study")
+            .put("presets", presets)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_SUBJECT, "Keys Worship · Biblioteca de timbres")
+            putExtra(Intent.EXTRA_TEXT, root.toString(2))
+        }
+        try { startActivity(Intent.createChooser(share, "Exportar biblioteca de timbres")) }
+        catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível compartilhar a biblioteca", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestToneLibraryImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivityForResult(intent, 8807) }
+        catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir o arquivo da biblioteca", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importToneLibrary(uri: Uri) {
+        Thread {
+            var imported = JSONArray()
+            var failure: String? = null
+            try {
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException("Não foi possível ler o arquivo.")
+                val root = JSONObject(raw)
+                if (root.optString("format") != "keys-worship-tone-library" ||
+                    root.optInt("version", -1) != 1) {
+                    throw IllegalArgumentException("Arquivo de biblioteca Keys Worship incompatível.")
+                }
+                imported = root.optJSONArray("presets")
+                    ?: throw IllegalArgumentException("O arquivo não contém timbres.")
+                if (imported.length() == 0) throw IllegalArgumentException("O arquivo não contém timbres.")
+            } catch (error: Exception) {
+                failure = error.message ?: "Falha ao importar biblioteca."
+            }
+            val errorMessage = failure
+            val incoming = imported
+            runOnUiThread {
+                if (errorMessage != null) {
+                    Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
+                } else {
+                    val merged = JSONArray()
+                    val byName = linkedMapOf<String, JSONObject>()
+                    val current = try { JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]") }
+                        catch (_: Exception) { JSONArray() }
+                    fun addIfValid(item: JSONObject) {
+                        val name = item.optString("name").trim().take(28)
+                        val sf = item.optInt("sf", -1)
+                        val program = item.optInt("program", -1)
+                        val bank = item.optInt("bank", 0)
+                        if (name.isNotBlank() && sf in 0 until MAX_SOUND_FONT_SLOTS &&
+                            program in 0..127 && bank in 0..16383) byName[name.lowercase(Locale.ROOT)] = item
+                    }
+                    for (i in 0 until current.length()) current.optJSONObject(i)?.let(::addIfValid)
+                    for (i in 0 until incoming.length()) incoming.optJSONObject(i)?.let(::addIfValid)
+                    byName.values.take(MAX_USER_TONE_PRESETS).forEach { merged.put(it) }
+                    userTonePreferences.edit().putString(toneLibraryKey(), merged.toString()).apply()
+                    loadUserTonePresets(liveProfile)
+                    Toast.makeText(
+                        this,
+                        userTonePresets.size.toString() + " timbres disponíveis. SoundFonts extras precisam estar nos mesmos slots.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    showTonePresetManager()
+                }
+            }
+        }.start()
+    }
+
     private fun showTonePresetManager() {
         lateinit var dialog: AlertDialog
         val panel = LinearLayout(this).apply {
@@ -6658,6 +6743,17 @@ class MainActivity : Activity() {
         panel.addView(saveButton, LinearLayout.LayoutParams(-1, dp(46)).apply {
             topMargin = dp(8)
         })
+        val libraryBackup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        libraryBackup.addView(smkAction("EXPORTAR", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { exportToneLibrary() }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(5) })
+        libraryBackup.addView(smkAction("IMPORTAR", Color.parseColor("#A78BFA")).apply {
+            setOnClickListener { requestToneLibraryImport() }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        panel.addView(libraryBackup, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
         dialog = AlertDialog.Builder(this)
             .setTitle("MEUS TIMBRES · ${if (liveProfile) "IGREJA" else "ESTUDO"}")
@@ -7537,6 +7633,11 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 8807) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) importToneLibrary(uri)
+            return
+        }
         if (requestCode == 8806) {
             val uri = data?.data
             if (resultCode == RESULT_OK && uri != null) importStageSetlist(uri)
