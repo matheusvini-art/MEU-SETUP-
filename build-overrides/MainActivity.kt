@@ -3171,7 +3171,9 @@ class MainActivity : Activity() {
                 val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 val scene = userTonePresets.firstOrNull { it.name == entry.toneName }
                 val sceneDetails = scene?.let {
-                    "BPM ${it.performanceTempo} · " +
+                    "BPM ${it.performanceTempo} · Kit " +
+                        drumKits[it.selectedDrumKit.coerceIn(0, drumKits.lastIndex)].name +
+                        " · Pack " + it.selectedPadPackName + " · " +
                         (if (it.reverbEnabled) "Reverb" else "Sem reverb") + " · " +
                         (if (it.delayEnabled) "Delay" else "Sem delay")
                 } ?: "Timbre: " + entry.toneName
