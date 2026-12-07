@@ -7806,10 +7806,10 @@ class MainActivity : Activity() {
             if (frameCount <= 0) return null
             raf.seek(dataOffset)
             val output = FloatSampleBuffer()
+            val channelValues = FloatArray(channels)
             repeat(frameCount.toInt()) {
-                var sum = 0f
-                repeat(channels) {
-                    val sample = when {
+                repeat(channels) { channel ->
+                    channelValues[channel] = when {
                         encoding == 3 -> java.lang.Float.intBitsToFloat(readWavIntLE(raf)).coerceIn(-1f, 1f)
                         bitsPerSample == 8 -> (raf.readUnsignedByte() - 128) / 128f
                         bitsPerSample == 16 -> {
@@ -7827,9 +7827,22 @@ class MainActivity : Activity() {
                         }
                         else -> readWavIntLE(raf) / 2147483648f
                     }
-                    sum += sample
                 }
-                output.add((sum / channels).coerceIn(-1f, 1f))
+                if (channels == 1) {
+                    output.add(channelValues[0])
+                    output.add(channelValues[0])
+                } else {
+                    var left = 0f
+                    var right = 0f
+                    var leftCount = 0
+                    var rightCount = 0
+                    for (channel in 0 until channels) {
+                        if (channel % 2 == 0) { left += channelValues[channel]; leftCount++ }
+                        else { right += channelValues[channel]; rightCount++ }
+                    }
+                    output.add((left / leftCount.coerceAtLeast(1)).coerceIn(-1f, 1f))
+                    output.add((right / rightCount.coerceAtLeast(1)).coerceIn(-1f, 1f))
+                }
             }
             return DecodedPadAudio(output.toArray(), sampleRate)
         }
@@ -7921,17 +7934,30 @@ class MainActivity : Activity() {
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             val frameBytes = channels * bytesPerSample
-                            val maxFrames = sampleRate * MAX_PAD_AUDIO_SECONDS
-                            while (buffer.remaining() >= frameBytes && output.size < maxFrames) {
-                                var sum = 0f
-                                repeat(channels) {
-                                    val value = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT)
+                            val maxSamples = sampleRate * MAX_PAD_AUDIO_SECONDS * 2
+                            val channelValues = FloatArray(channels)
+                            while (buffer.remaining() >= frameBytes && output.size + 2 <= maxSamples) {
+                                for (channel in 0 until channels) {
+                                    channelValues[channel] = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT)
                                         buffer.float.coerceIn(-1f, 1f)
                                     else
                                         (buffer.short.toInt() / 32768f).coerceIn(-1f, 1f)
-                                    sum += value
                                 }
-                                output.add((sum / channels).coerceIn(-1f, 1f))
+                                if (channels == 1) {
+                                    output.add(channelValues[0])
+                                    output.add(channelValues[0])
+                                } else {
+                                    var left = 0f
+                                    var right = 0f
+                                    var leftCount = 0
+                                    var rightCount = 0
+                                    for (channel in 0 until channels) {
+                                        if (channel % 2 == 0) { left += channelValues[channel]; leftCount++ }
+                                        else { right += channelValues[channel]; rightCount++ }
+                                    }
+                                    output.add((left / leftCount.coerceAtLeast(1)).coerceIn(-1f, 1f))
+                                    output.add((right / rightCount.coerceAtLeast(1)).coerceIn(-1f, 1f))
+                                }
                             }
                         }
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0)
