@@ -117,6 +117,7 @@ static float g_filterStateLeft = 0.0f;
 static float g_filterStateRight = 0.0f;
 static float g_eqLowStateLeft = 0.0f, g_eqLowStateRight = 0.0f;
 static float g_eqMidStateLeft = 0.0f, g_eqMidStateRight = 0.0f;
+static bool g_lastEqEnabled = false;
 static std::atomic<float> g_drumSampleGain{1.0f};
 static std::atomic<float> g_customPadVolume[16] = {
     1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
@@ -549,6 +550,14 @@ static void processEffects(float* samples, int32_t frames, bool padBus = false) 
 
     const bool eqNeutral = std::fabs(eqLow - 0.5f) < 0.001f &&
         std::fabs(eqMid - 0.5f) < 0.001f && std::fabs(eqHigh - 0.5f) < 0.001f;
+    if (!padBus) {
+        const bool eqEnabled = !eqNeutral;
+        if (eqEnabled && !g_lastEqEnabled) {
+            g_eqLowStateLeft = g_eqLowStateRight = 0.0f;
+            g_eqMidStateLeft = g_eqMidStateRight = 0.0f;
+        }
+        g_lastEqEnabled = eqEnabled;
+    }
     if (reverbSetting == 0 && delaySetting == 0 && toneCutoff >= 0.999f &&
         toneDrive <= 0.001f && eqNeutral && chorusMix <= 0.001f) {
         // A proteção final é aplicada depois da soma dos barramentos e do Master.
@@ -2040,6 +2049,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     g_compressorEnvelope = 0.0f;
     g_eqLowStateLeft = g_eqLowStateRight = 0.0f;
     g_eqMidStateLeft = g_eqMidStateRight = 0.0f;
+    g_lastEqEnabled = false;
     g_drumSampleGain.store(1.0f, std::memory_order_release);
     g_bursts.store(0, std::memory_order_release);
     g_autoBufferBursts.store(1, std::memory_order_release);
