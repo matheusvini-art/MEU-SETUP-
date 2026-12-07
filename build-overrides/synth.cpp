@@ -997,7 +997,7 @@ static void scheduleAudioRecovery(uint64_t expectedGeneration, const char* reaso
 
             std::lock_guard<std::mutex> lock(g_mx);
             if (expectedGeneration != g_routeGeneration.load(std::memory_order_acquire) ||
-                !g_syn) {
+                !g_syn || !g_padSyn) {
                 LOG("Ignorando recuperação antiga (%s)", reasonText.c_str());
                 return;
             }
@@ -1062,7 +1062,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     g_outputDeviceId.store(trackBackend ? AAUDIO_UNSPECIFIED :
         (outputDeviceId > 0 ? outputDeviceId : AAUDIO_UNSPECIFIED),
         std::memory_order_release);
-    if (g_syn && (g_stream || g_trackFallbackActive.load(std::memory_order_acquire)))
+    if (g_syn && g_padSyn && (g_stream || g_trackFallbackActive.load(std::memory_order_acquire)))
         return JNI_TRUE;
 
     resetEventQueue();
@@ -1105,21 +1105,35 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         g_trackBackendRequested.store(false, std::memory_order_release);
         return JNI_FALSE;
     }
+    g_padSyn = new_fluid_synth(g_set);
+    if (!g_padSyn) {
+        delete_fluid_synth(g_syn); g_syn = nullptr;
+        delete_fluid_settings(g_set); g_set = nullptr; closeStream();
+        g_trackBackendRequested.store(false, std::memory_order_release);
+        return JNI_FALSE;
+    }
 
     const char* gmPath = env->GetStringUTFChars(gm, nullptr);
     const char* kawaiPath = env->GetStringUTFChars(kawai, nullptr);
-    for (int i = 0; i < MAX_SOUND_FONTS; ++i) g_sf[i] = -1;
+    for (int i = 0; i < MAX_SOUND_FONTS; ++i) {
+        g_sf[i] = -1;
+        g_padSf[i] = -1;
+    }
+    // O barramento principal recebe GM + piano Kawai; o barramento de pads
+    // carrega somente GM inicialmente, reduzindo memória duplicada.
     g_sf[0] = fluid_synth_sfload(g_syn, gmPath, 1);
     g_sf[1] = fluid_synth_sfload(g_syn, kawaiPath, 1);
+    g_padSf[0] = fluid_synth_sfload(g_padSyn, gmPath, 1);
     env->ReleaseStringUTFChars(gm, gmPath);
     env->ReleaseStringUTFChars(kawai, kawaiPath);
-    // FluidSynth stays at unity; master gain is applied in the common final mixer.
+
     g_masterGain.store(0.55f, std::memory_order_release);
     fluid_synth_set_gain(g_syn, 1.0f);
-    LOG("SoundFonts: GeneralUser=%d Kawai=%d; rate=%d format=%d burst=%d backend=%s",
-        g_sf[0], g_sf[1], g_rate, static_cast<int>(g_format), g_burst,
-        trackBackend ? "AudioTrack" : "AAudio");
-    if (g_sf[0] < 0 && g_sf[1] < 0) {
+    fluid_synth_set_gain(g_padSyn, 1.0f);
+    LOG("SoundFonts separados: teclado GM=%d Kawai=%d; pads GM=%d; rate=%d backend=%s",
+        g_sf[0], g_sf[1], g_padSf[0], g_rate, trackBackend ? "AudioTrack" : "AAudio");
+    if ((g_sf[0] < 0 && g_sf[1] < 0) || g_padSf[0] < 0) {
+        delete_fluid_synth(g_padSyn); g_padSyn = nullptr;
         delete_fluid_synth(g_syn); g_syn = nullptr;
         delete_fluid_settings(g_set); g_set = nullptr;
         closeStream();
@@ -1127,7 +1141,10 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         return JNI_FALSE;
     }
     for (int ch = 0; ch < 16; ++ch) {
-        if (ch != 9) fluid_synth_set_gen(g_syn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+        if (ch != 9) {
+            fluid_synth_set_gen(g_syn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+            fluid_synth_set_gen(g_padSyn, ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+        }
     }
 
     if (!prepareEffects()) {
@@ -1156,7 +1173,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeActivateAudioTrackOutput(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(g_mx);
-    if (!g_syn || !g_trackBackendRequested.load(std::memory_order_acquire))
+    if (!g_syn || !g_padSyn || !g_trackBackendRequested.load(std::memory_order_acquire))
         return JNI_FALSE;
     closeStream();
     g_format = AAUDIO_FORMAT_PCM_FLOAT;
