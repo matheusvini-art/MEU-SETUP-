@@ -4630,7 +4630,9 @@ class MainActivity : Activity() {
         pitchWheelChannel = wheelPreferences.getInt("pitch_channel", -1)
         pitchWheelController = wheelPreferences.getInt("pitch_cc", -1)
         modulationWheelChannel = wheelPreferences.getInt("mod_channel", -1)
-        modulationWheelController = wheelPreferences.getInt("mod_cc", 1).coerceIn(0, 127)
+        modulationWheelController = wheelPreferences.getInt("mod_cc", 1).let {
+            if (it in 0..127) it else -1
+        }
     }
 
     private fun armWheelLearn(which: Int) {
@@ -5808,7 +5810,7 @@ class MainActivity : Activity() {
             (modulationWheelChannel < 0 || modulationWheelChannel == channel)) {
             modulationWheelController = -1
             modulationWheelChannel = -1
-            wheelPreferences.edit().remove("mod_cc").remove("mod_channel").apply()
+            wheelPreferences.edit().putInt("mod_cc", -1).remove("mod_channel").apply()
         }
         for (index in performanceActionBindings.indices) {
             val binding = performanceActionBindings[index]
