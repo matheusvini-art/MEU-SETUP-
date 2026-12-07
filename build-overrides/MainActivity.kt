@@ -848,7 +848,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(8), dp(14), dp(10))
         }
         content.addView(label(
-            "Escolha um movimento e veja a prévia antes de aplicar. As cores personalizadas de cada pad são preservadas.",
+            "Escolha um movimento e veja a prévia antes de aplicar. As animações são da interface; para o SMK-37, sincronize as cores-base em ILUMINAÇÃO DO SMK.",
             10, muted, false
         ).apply { setPadding(dp(2), 0, dp(2), dp(9)) })
 
@@ -2416,6 +2416,10 @@ class MainActivity : Activity() {
             textSize = 9f
             setOnClickListener { showPadAnimationGallery() }
         }, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(3) })
+        side.addView(smkAction("RGB DO SMK-37", Color.parseColor("#F1B84D")).apply {
+            textSize = 9f
+            setOnClickListener { showSmkPhysicalColorsDialog() }
+        }, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(3) })
         padAnimationStatusLabel = label("VISUAL · " + padAnimationName().uppercase(Locale.ROOT),
             8, Color.parseColor("#67D7F0"), true).apply {
             setPadding(dp(3), 0, dp(3), dp(5))
@@ -9742,9 +9746,32 @@ class MainActivity : Activity() {
         })
 
         panel.addView(label(
-            "Pads físicos na mesma disposição do SMK-37: fileira superior 01–08 e fileira inferior 09–16. As cores são independentes do aplicativo.",
+            "Pads físicos na mesma disposição do SMK-37: fileira superior 01–08 e fileira inferior 09–16. Você pode espelhar as cores-base do app neste teclado.",
             10, Color.WHITE, false
-        ).apply { setPadding(0, 0, 0, dp(10)) })
+        ).apply { setPadding(0, 0, 0, dp(7)) })
+
+        val syncVirtualColors = Switch(this).apply {
+            text = "Manter cores do app sincronizadas com o SMK-37"
+            setTextColor(Color.WHITE)
+            isChecked = midiLedPreferences.getBoolean("sync_virtual_pad_colors", false)
+            setOnCheckedChangeListener { _, enabled ->
+                midiLedPreferences.edit().putBoolean("sync_virtual_pad_colors", enabled).apply()
+                if (enabled) applyVirtualPadColorsToSmk()
+            }
+        }
+        panel.addView(syncVirtualColors, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            bottomMargin = dp(3)
+        })
+
+        panel.addView(tile("SINCRONIZAR AS 16 CORES DO APP AGORA", 10).apply {
+            background = rounded(Color.parseColor("#173D55"), Color.parseColor("#38B8E3"), 1, 10)
+            setOnClickListener { applyVirtualPadColorsToSmk() }
+        }, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
+
+        panel.addView(label(
+            "Limitação do hardware: as animações fluidas são exibidas no app. O SMK recebe cores estáticas por MIDI; atualizações contínuas dos 16 LEDs são lentas e podem atrasar as notas.",
+            9, Color.parseColor("#E8BD71"), false
+        ).apply { setPadding(0, 0, 0, dp(9)) })
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (rowIndex in 0 until 2) {
@@ -9854,9 +9881,16 @@ class MainActivity : Activity() {
             .setTitle("COR PARA OS 16 PADS FÍSICOS")
             .setItems(choices) { _, selected ->
                 val color = padColorPalette[selected].second
+                val hardwareEditor = midiLedPreferences.edit()
+                val appEditor = padPreferences.edit()
                 for (index in 0 until 16) {
-                    midiLedPreferences.edit().putInt("physical_pad_${index}_color", color).apply()
+                    hardwareEditor.putInt("physical_pad_" + index + "_color", color)
+                    appEditor.putInt("pad_" + index + "_color", color)
+                    customPadColors[index] = color
                 }
+                hardwareEditor.apply()
+                appEditor.apply()
+                renderGrid()
                 if (!supportsSmkPhysicalRgb()) {
                     requestPhysicalPadColor(0, color)
                     return@setItems
