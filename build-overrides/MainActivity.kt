@@ -1442,7 +1442,7 @@ class MainActivity : Activity() {
         })
         outputButton = tile(selectedOutputLabel(), 11).apply {
             background = gradientSurface(
-                Color.parseColor("#202D3D"), Color.parseColor("#161F2B"),
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                 Color.parseColor("#344B65"), 1, 12
             )
             elevation = dp(2).toFloat()
@@ -1629,7 +1629,7 @@ class MainActivity : Activity() {
 
         knobsButton = tile("CONFIGURAR KNOBS K1–K8", 10).apply {
             background = gradientSurface(
-                Color.parseColor("#202D3D"), Color.parseColor("#161F2B"),
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                 Color.parseColor("#344B65"), 1, 12
             )
             elevation = dp(2).toFloat()
@@ -1726,7 +1726,7 @@ class MainActivity : Activity() {
         gridHeader.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
         drumKitButton = tile("PRESETS DE DRUMS", 9).apply {
             background = gradientSurface(
-                Color.parseColor("#27394F"), Color.parseColor("#161F2B"),
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                 Color.parseColor("#3D5877"), 1, 9
             )
             setPadding(dp(9), dp(6), dp(9), dp(6))
@@ -1744,7 +1744,7 @@ class MainActivity : Activity() {
         gridHeader.addView(drumKitButton)
         returnTimbresButton = tile("TIMBRES", 9).apply {
             background = gradientSurface(
-                Color.parseColor("#202D3D"), Color.parseColor("#161F2B"),
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                 Color.parseColor("#344B65"), 1, 9
             )
             setPadding(dp(8), dp(6), dp(8), dp(6))
@@ -1757,7 +1757,7 @@ class MainActivity : Activity() {
         })
         editPadsButton = tile("EDITAR PADS", 9).apply {
             background = gradientSurface(
-                Color.parseColor("#27394F"), Color.parseColor("#161F2B"),
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                 Color.parseColor("#3D5877"), 1, 9
             )
             setPadding(dp(8), dp(6), dp(8), dp(6))
@@ -2145,7 +2145,7 @@ class MainActivity : Activity() {
             editPadsButton.background = if (drumEditMode)
                 accentSurface(Color.parseColor("#29915D"), 9)
             else gradientSurface(
-                Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                 Color.parseColor("#3D5877"), 1, 9
             )
         } else {
@@ -2451,14 +2451,14 @@ class MainActivity : Activity() {
                 background = if (reverbEnabled)
                     gradientSurface(Color.parseColor("#7054C8"), Color.parseColor("#3E2D75"), Color.parseColor("#A98BFF"), 1, 10)
                 else
-                    gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+                    gradientSurface(Color.parseColor("#273447"), Color.parseColor("#171F2A"), Color.parseColor("#46566B"), 1, 10)
             }
             quickDelayButton?.apply {
                 text = if (delayEnabled) "DELAY ON" else "DELAY OFF"
                 background = if (delayEnabled)
                     gradientSurface(Color.parseColor("#315F91"), Color.parseColor("#203F62"), Color.parseColor("#5D91C8"), 1, 10)
                 else
-                    gradientSurface(Color.parseColor("#273447"), Color.parseColor("#1A2533"), Color.parseColor("#46566B"), 1, 10)
+                    gradientSurface(Color.parseColor("#273447"), Color.parseColor("#171F2A"), Color.parseColor("#46566B"), 1, 10)
             }
         }
     }
@@ -2629,7 +2629,7 @@ class MainActivity : Activity() {
             infoColumn.addView(statusView)
             row.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
             val learn = tile("APRENDER", 9).apply {
-                background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 9)
+                background = rounded(Color.parseColor("#1D3544"), Color.parseColor("#3D7BFF"), 1, 9)
                 setOnClickListener { learnAction() }
             }
             row.addView(learn, LinearLayout.LayoutParams(dp(88), dp(36)).apply {
@@ -2673,7 +2673,7 @@ class MainActivity : Activity() {
             }
             row.addView(spinner, LinearLayout.LayoutParams(0, dp(44), 1f))
             val learnButton = tile("APRENDER", 9).apply {
-                background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 9)
+                background = rounded(Color.parseColor("#1D3544"), Color.parseColor("#3D7BFF"), 1, 9)
                 setPadding(dp(5), dp(4), dp(5), dp(4))
                 setOnClickListener {
                     pendingWheelLearn = 0
@@ -3032,8 +3032,8 @@ class MainActivity : Activity() {
                     10
                 ).apply {
                     background = gradientSurface(
-                        Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
-                        Color.parseColor("#44658D"), 1, 12
+                        Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
+                        Color.parseColor("#344B65"), 1, 12
                     )
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(12), dp(7), dp(12), dp(7))
@@ -3690,7 +3690,7 @@ class MainActivity : Activity() {
         }
 
         val reset = tile("USAR COR ORIGINAL", 10).apply {
-            background = rounded(Color.parseColor("#202D3D"), Color.parseColor("#526174"), 1, 10)
+            background = rounded(Color.parseColor("#1C2836"), Color.parseColor("#526174"), 1, 10)
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener {
                 customPadColors.remove(index)
@@ -4779,7 +4779,7 @@ class MainActivity : Activity() {
         })
 
         val refresh = tile("REENVIAR CORES SALVAS AO TECLADO", 9).apply {
-            background = rounded(Color.parseColor("#202D3D"), 0, 0, 10)
+            background = rounded(Color.parseColor("#1C2836"), 0, 0, 10)
             setOnClickListener {
                 if (!supportsSmkPhysicalRgb()) {
                     requestPhysicalPadColor(0, smkHardwarePadColor(0))
