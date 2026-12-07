@@ -1148,6 +1148,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
     }
 
     if (!prepareEffects()) {
+        delete_fluid_synth(g_padSyn); g_padSyn = nullptr;
         delete_fluid_synth(g_syn); g_syn = nullptr;
         delete_fluid_settings(g_set); g_set = nullptr;
         closeStream();
@@ -1160,6 +1161,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
         if (rc != AAUDIO_OK) {
             LOGE("AAudioStream_requestStart falhou: %d", rc);
             closeStream();
+            delete_fluid_synth(g_padSyn); g_padSyn = nullptr;
             delete_fluid_synth(g_syn); g_syn = nullptr;
             delete_fluid_settings(g_set); g_set = nullptr;
             return JNI_FALSE;
@@ -1235,7 +1237,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeTestTone(
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
         JNIEnv*, jobject, jint type, jint channel, jint a, jint b) {
-    if (g_syn) push(Ev{type, channel, a, b});
+    if (g_syn && g_padSyn) push(Ev{type, channel, a, b});
 }
 
 JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeLoadExtraSoundFont(
@@ -1249,11 +1251,11 @@ JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeLoadExtraSoundFont
     // AudioTrack compartilha este mutex; para AAudio, o stream é pausado
     // durante o carregamento para não concorrer com o callback em tempo real.
     std::lock_guard<std::mutex> lock(g_mx);
-    if (!g_syn) return -1;
+    if (!g_syn || !g_padSyn) return -1;
 
     int slot = -1;
     for (int i = 2; i < MAX_SOUND_FONTS; ++i) {
-        if (g_sf[i] < 0) { slot = i; break; }
+        if (g_sf[i] < 0 && g_padSf[i] < 0) { slot = i; break; }
     }
     if (slot < 0) {
         LOGE("Limite de SoundFonts extras atingido");
@@ -1267,15 +1269,23 @@ JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeLoadExtraSoundFont
         closeStream();
     }
 
-    for (int ch = 0; ch < 16; ++ch) fluid_synth_all_sounds_off(g_syn, ch);
+    for (int ch = 0; ch < 16; ++ch) {
+        fluid_synth_all_sounds_off(g_syn, ch);
+        fluid_synth_all_sounds_off(g_padSyn, ch);
+    }
 
     const int soundFontId = fluid_synth_sfload(g_syn, filePath.c_str(), 0);
-    if (soundFontId >= 0) {
+    const int padSoundFontId = fluid_synth_sfload(g_padSyn, filePath.c_str(), 0);
+    if (soundFontId >= 0 && padSoundFontId >= 0) {
         g_sf[slot] = soundFontId;
-        LOG("SoundFont extra carregado: slot=%d id=%d arquivo=%s",
-            slot, soundFontId, filePath.c_str());
+        g_padSf[slot] = padSoundFontId;
+        LOG("SoundFont extra carregado nos dois barramentos: slot=%d teclado=%d pads=%d arquivo=%s",
+            slot, soundFontId, padSoundFontId, filePath.c_str());
     } else {
-        LOGE("SoundFont inválido ou incompatível: %s", filePath.c_str());
+        if (soundFontId >= 0) fluid_synth_sfunload(g_syn, soundFontId, 1);
+        if (padSoundFontId >= 0) fluid_synth_sfunload(g_padSyn, padSoundFontId, 1);
+        LOGE("SoundFont incompatível com um dos barramentos; importação cancelada: %s",
+             filePath.c_str());
     }
 
     if (hadAaudioStream) {
@@ -1308,12 +1318,12 @@ JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeLoadExtraSoundFont
         }
     }
 
-    return soundFontId >= 0 ? slot : -1;
+    return soundFontId >= 0 && padSoundFontId >= 0 ? slot : -1;
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPad(
         JNIEnv*, jobject, jboolean enabled, jfloat volume) {
-    if (g_syn) push(Ev{EV_PAD, enabled == JNI_TRUE ? 1 : 0,
+    if (g_syn && g_padSyn) push(Ev{EV_PAD, enabled == JNI_TRUE ? 1 : 0,
         static_cast<int>(std::max(0.0f, std::min(1.0f, volume)) * 1000.0f), 0});
 }
 
@@ -1326,10 +1336,22 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetDrumVolume(
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
         JNIEnv*, jobject, jfloat reverb, jfloat delay,
         jboolean reverbEnabled, jboolean delayEnabled) {
-    if (g_syn) {
+    if (g_syn && g_padSyn) {
         const int flags = (reverbEnabled == JNI_TRUE ? 1 : 0) |
                           (delayEnabled == JNI_TRUE ? 2 : 0);
         push(Ev{EV_EFFECTS, flags,
+            static_cast<int>(std::max(0.0f, std::min(1.0f, reverb)) * 1000.0f),
+            static_cast<int>(std::max(0.0f, std::min(1.0f, delay)) * 1000.0f)});
+    }
+}
+
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPadEffects(
+        JNIEnv*, jobject, jfloat reverb, jfloat delay,
+        jboolean reverbEnabled, jboolean delayEnabled) {
+    if (g_syn && g_padSyn) {
+        const int flags = (reverbEnabled == JNI_TRUE ? 1 : 0) |
+                          (delayEnabled == JNI_TRUE ? 2 : 0);
+        push(Ev{EV_PAD_EFFECTS, flags,
             static_cast<int>(std::max(0.0f, std::min(1.0f, reverb)) * 1000.0f),
             static_cast<int>(std::max(0.0f, std::min(1.0f, delay)) * 1000.0f)});
     }
@@ -1448,7 +1470,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeSetOutputDevic
 
 JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeStartRecording(
         JNIEnv*, jobject, jint fileDescriptor) {
-    if (fileDescriptor < 0 || !g_syn ||
+    if (fileDescriptor < 0 || !g_syn || !g_padSyn ||
         (!g_stream && !g_trackFallbackActive.load(std::memory_order_acquire))) {
         if (fileDescriptor >= 0) close(fileDescriptor);
         return JNI_FALSE;
