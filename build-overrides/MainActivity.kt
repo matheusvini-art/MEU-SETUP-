@@ -165,8 +165,6 @@ class MainActivity : Activity() {
     private val performanceHeldNotes = linkedMapOf<Int, PerformanceHeldNote>()
     private val directPerformanceNotes = mutableMapOf<Int, IntArray>()
     private val performanceActiveNotes = mutableSetOf<Int>()
-    private val performanceActiveNoteTokens = mutableMapOf<Int, Long>()
-    private var performanceNoteToken = 0L
     private val performanceClockLock = Any()
     private var performanceClockThread: android.os.HandlerThread? = null
     private var performanceClockHandler: Handler? = null
@@ -5579,22 +5577,12 @@ class MainActivity : Activity() {
                         triggered.forEach { (ch, note, vel) ->
                             NativeSynth.noteOn(ch, note, vel)
                             val activeKey = ch * 128 + note
-                            val token = synchronized(performanceActiveNotes) {
-                                performanceNoteToken += 1L
+                            synchronized(performanceActiveNotes) {
                                 performanceActiveNotes.add(activeKey)
-                                performanceActiveNoteTokens[activeKey] = performanceNoteToken
-                                performanceNoteToken
                             }
-                            clock.postDelayed({
-                                val release = synchronized(performanceActiveNotes) {
-                                    if (performanceActiveNoteTokens[activeKey] == token) {
-                                        performanceActiveNoteTokens.remove(activeKey)
-                                        performanceActiveNotes.remove(activeKey)
-                                        true
-                                    } else false
-                                }
-                                if (release && ready) NativeSynth.noteOff(ch, note)
-                            }, duration)
+                            val releaseFrames = (NativeSynth.sampleRate().toLong() * duration / 1000L)
+                                .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                            NativeSynth.scheduleNoteOff(ch, note, releaseFrames)
                         }
                         performanceStepIndex++
                     }
@@ -5614,10 +5602,7 @@ class MainActivity : Activity() {
             performanceTicker = null
             performanceStepIndex = 0
             if (releaseVoices) synchronized(performanceActiveNotes) {
-                performanceActiveNotes.toList().also {
-                    performanceActiveNotes.clear()
-                    performanceActiveNoteTokens.clear()
-                }
+                performanceActiveNotes.toList().also { performanceActiveNotes.clear() }
             } else emptyList()
         }
         active.forEach { key ->
