@@ -1462,38 +1462,84 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildUi(): View {
-        compactLayout = resources.configuration.screenWidthDp < 720
-        tightLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-            resources.displayMetrics.heightPixels / resources.displayMetrics.density < 560f
+    private inner class VerticalFader(initial: Float, private val onChanged: (Float) -> Unit) : View(this@MainActivity) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFB020") }
+        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#303743") }
+        private val thumb = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        var value = initial.coerceIn(0f, 1f)
+            private set
 
-        val ink = Color.parseColor("#F4F7FB")
-        val secondary = Color.parseColor("#93A3B5")
-        val accent = Color.parseColor("#39B9E8")
-        val surface = Color.parseColor("#121B26")
-        val surfaceRaised = Color.parseColor("#182432")
-        val lineColor = Color.parseColor("#263546")
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#080D13"))
-            setPadding(
-                dp(if (tightLandscape) 8 else 12),
-                dp(if (tightLandscape) 6 else 10),
-                dp(if (tightLandscape) 8 else 12),
-                dp(if (tightLandscape) 6 else 10)
-            )
+        fun setValue(next: Float) {
+            value = next.coerceIn(0f, 1f)
+            invalidate()
         }
 
-        fun flatSurface(color: Int, stroke: Int = lineColor, radius: Int = 14) =
-            rounded(color, stroke, 1, radius)
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val x = width * 0.5f
+            val top = dp(15).toFloat()
+            val bottom = height - dp(15).toFloat()
+            if (bottom <= top) return
+            val y = bottom - (bottom - top) * value
+            canvas.drawRoundRect(x - dp(5), top, x + dp(5), bottom, dp(5).toFloat(), dp(5).toFloat(), track)
+            canvas.drawRoundRect(x - dp(5), y, x + dp(5), bottom, dp(5).toFloat(), dp(5).toFloat(), fill)
+            canvas.drawRoundRect(x - dp(16), y - dp(5), x + dp(16), y + dp(5), dp(4).toFloat(), dp(4).toFloat(), thumb)
+        }
 
-        fun makeAction(text: String, color: Int = surfaceRaised, textColor: Int = ink): TextView =
-            tile(text, 9).apply {
-                background = flatSurface(color, lineColor, 11)
-                setTextColor(textColor)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                minHeight = dp(36)
+        private fun setAt(y: Float) {
+            val top = dp(15).toFloat()
+            val bottom = height - dp(15).toFloat()
+            if (bottom <= top) return
+            setValue((bottom - y) / (bottom - top))
+            onChanged(value)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    setAt(event.y)
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    setAt(event.y)
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    performClick()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
+    private fun buildUi(): View {
+        compactLayout = resources.configuration.screenWidthDp < 720
+        tightLandscape = resources.displayMetrics.heightPixels / resources.displayMetrics.density < 430f
+        val ink = Color.parseColor("#F2F4F7")
+        val secondary = Color.parseColor("#9AA3B2")
+        val amber = Color.parseColor("#FFB020")
+        val panel = Color.parseColor("#171B22")
+        val raised = Color.parseColor("#202630")
+        val edge = Color.parseColor("#303743")
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0F1115"))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+
+        fun flat(color: Int = panel) = rounded(color, edge, 1, 11)
+        fun action(text: String, accent: Int = amber, selected: Boolean = false) =
+            tile(text, 10).apply {
+                setTextColor(if (selected) Color.parseColor("#17130A") else ink)
+                background = if (selected) rounded(accent, accent, 1, 9) else flat(raised)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                minHeight = dp(40)
                 maxLines = 1
                 isAllCaps = false
                 elevation = 0f
@@ -1502,445 +1548,572 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(if (tightLandscape) 0 else 6))
+            background = flat(Color.parseColor("#14171D"))
+            setPadding(dp(9), dp(4), dp(6), dp(4))
         }
-        val brandMark = TextView(this).apply {
-            text = "KW"
-            textSize = 13f
+        val brand = TextView(this).apply {
+            text = "SMK37"
+            textSize = 20f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = rounded(Color.parseColor("#167DA8"), Color.parseColor("#45C5EE"), 1, 11)
-        }
-        header.addView(brandMark, LinearLayout.LayoutParams(dp(38), dp(38)))
-        val brandText = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(9), 0, 0, 0)
-        }
-        brandText.addView(label("KEYS WORSHIP", 15, ink, true))
-        brandText.addView(label("SYNTHESIZER", 8, secondary, true).apply {
-            letterSpacing = 0.17f
-            setPadding(0, dp(2), 0, 0)
-        })
-        header.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
-
-        recordButton = makeAction("● GRAVAR", Color.parseColor("#173D35")).apply {
-            textSize = 9f
-            setOnClickListener { toggleRecording() }
-        }
-        header.addView(recordButton, LinearLayout.LayoutParams(dp(if (compactLayout) 94 else 112), dp(36)).apply {
-            rightMargin = dp(6)
-        })
-        updateRecordButton()
-
-        val moreButton = makeAction("MAIS  ⋯", surfaceRaised).apply {
-            setOnClickListener {
-                val options = arrayOf(
-                    "Performance ao vivo",
-                    "Meus timbres",
-                    "Biblioteca de SoundFonts",
-                    "Resposta e latência",
-                    "Testar áudio",
-                    "Silenciar tudo",
-                    "Vídeo + áudio",
-                    "Diagnóstico",
-                    "Iluminação física do SMK",
-                    "Ajuda"
-                )
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Ferramentas")
-                    .setItems(options) { _, which ->
-                        when (which) {
-                            0 -> showLivePerformancePanel()
-                            1 -> showTonePresetManager()
-                            2 -> showSoundFontManager()
-                            3 -> showPerformanceSettings()
-                            4 -> testAudio()
-                            5 -> if (ready) NativeSynth.panic()
-                            6 -> launchVideoCapture()
-                            7 -> showDiagnosticsDialog()
-                            8 -> showSmkPhysicalColorsDialog()
-                            9 -> showHelpDialog(false)
-                        }
-                    }
-                    .show()
-            }
-        }
-        header.addView(moreButton, LinearLayout.LayoutParams(dp(72), dp(36)))
-        root.addView(header, LinearLayout.LayoutParams(-1, dp(if (tightLandscape) 40 else 44)))
-
-        val systemRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = flatSurface(surface, lineColor, 13)
-            setPadding(dp(10), dp(if (tightLandscape) 2 else 6), dp(7), dp(if (tightLandscape) 2 else 6))
+            setTextColor(amber)
         }
-        val statusColumn = LinearLayout(this).apply {
+        header.addView(brand, LinearLayout.LayoutParams(dp(86), dp(42)))
+
+        fun tab(text: String, index: Int) = action(text, amber, index == 0).apply {
+            textSize = 10f
+            setOnClickListener { setMainScreen(index) }
+        }
+        val tabPads = tab("PADS", 0)
+        val tabMixer = tab("MIXER E EFEITOS", 1)
+        val tabKeyboard = tab("TECLADO E TIMBRES", 2)
+        mainScreenTabs.clear()
+        mainScreenTabs.addAll(listOf(tabPads, tabMixer, tabKeyboard))
+        listOf(tabPads, tabMixer, tabKeyboard).forEach { header.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+            setMargins(dp(3), 0, dp(3), 0)
+        }) }
+
+        val connection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), 0, dp(5), 0)
         }
-        val statusLine = LinearLayout(this).apply {
+        val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         dot = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#D69A45"))
+                setColor(Color.parseColor("#27C982"))
             }
         }
-        statusLine.addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-            rightMargin = dp(7)
-        })
-        status = label("Iniciando mecanismo de áudio...", 10, ink, true).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        statusLine.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        statusColumn.addView(statusLine)
-        info = label("Aguardando controlador MIDI", 8, secondary, false).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(14), dp(3), 0, 0)
-        }
-        statusColumn.addView(info)
-        systemRow.addView(statusColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        line.addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(5) })
+        status = label("CONECTANDO", 9, ink, true)
+        line.addView(status)
+        connection.addView(line)
+        info = label("USB / MIDI", 8, secondary, false).apply { setPadding(dp(12), dp(3), 0, 0) }
+        connection.addView(info)
+        header.addView(connection, LinearLayout.LayoutParams(dp(105), -1))
 
-        outputButton = makeAction("SAÍDA AUTOMÁTICA", Color.parseColor("#173448")).apply {
-            textSize = 8.5f
-            maxLines = 2
+        outputButton = action("P2", Color.parseColor("#39B9E8")).apply {
+            textSize = 9f
             setOnClickListener { showOutputPicker() }
         }
-        systemRow.addView(outputButton, LinearLayout.LayoutParams(dp(if (compactLayout) 112 else 146), dp(38)).apply {
-            leftMargin = dp(8)
-        })
-        root.addView(systemRow, LinearLayout.LayoutParams(-1, dp(if (tightLandscape) 42 else 50)).apply {
-            bottomMargin = dp(7)
-        })
-
-        val profileRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.parseColor("#0F1721"), lineColor, 12)
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-        }
-        keyboardModeButton = makeAction("IGREJA · AO VIVO", surface).apply {
-            setOnClickListener { setUiProfile(true) }
-        }
-        drumsModeButton = makeAction("CASA · ESTUDO", surface).apply {
-            setOnClickListener { setUiProfile(false) }
-        }
-        profileRow.addView(keyboardModeButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
-            rightMargin = dp(3)
-        })
-        profileRow.addView(drumsModeButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
-            leftMargin = dp(3)
-        })
-        root.addView(profileRow, LinearLayout.LayoutParams(-1, dp(40)).apply {
-            bottomMargin = dp(8)
-        })
-
-        val mainPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = flatSurface(surface, lineColor, 18)
-            setPadding(dp(if (compactLayout) 9 else 14), dp(10), dp(if (compactLayout) 9 else 14), dp(8))
-        }
-        root.addView(mainPanel, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val gridHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(7))
-        }
-        gridTitle = label("TIMBRES", 15, ink, true)
-        gridSubtitle = label("Escolha um som para tocar", 9, secondary, false).apply {
-            setPadding(0, dp(3), 0, 0)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        gridHeader.addView(gridTitle)
-        gridHeader.addView(gridSubtitle)
-        mainPanel.addView(gridHeader)
-
-        val modeTabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        returnTimbresButton = makeAction("TIMBRES", Color.parseColor("#173448")).apply {
+        header.addView(outputButton, LinearLayout.LayoutParams(dp(42), dp(38)).apply { rightMargin = dp(4) })
+        recordButton = action("● REC", Color.parseColor("#E35B63")).apply {
             textSize = 9f
-            setOnClickListener { setMode(false) }
+            setOnClickListener { toggleRecording() }
         }
-        drumKitButton = makeAction("PADS", surfaceRaised).apply {
-            textSize = 9f
+        header.addView(recordButton, LinearLayout.LayoutParams(dp(58), dp(38)).apply { rightMargin = dp(4) })
+        updateRecordButton()
+        val settings = action("⚙", amber).apply {
+            textSize = 17f
             setOnClickListener {
-                if (!drumMode) {
-                    setMode(true)
-                } else {
-                    drumPresetLibraryVisible = !drumPresetLibraryVisible
-                    updateDrumLibraryHeader()
-                    renderGrid()
-                }
+                val entries = arrayOf(
+                    "Perfil Igreja / ao vivo", "Perfil Casa / estudo",
+                    "Biblioteca de SoundFonts", "Meus presets",
+                    "Resposta e latência", "Controles MIDI K1–K8",
+                    "Iluminação do SMK", "Diagnóstico", "Ajuda"
+                )
+                AlertDialog.Builder(this@MainActivity).setTitle("CONFIGURAÇÕES")
+                    .setItems(entries) { _, which ->
+                        when (which) {
+                            0 -> setUiProfile(true)
+                            1 -> setUiProfile(false)
+                            2 -> showSoundFontManager()
+                            3 -> showTonePresetManager()
+                            4 -> showPerformanceSettings()
+                            5 -> showKnobMappingDialog()
+                            6 -> showSmkPhysicalColorsDialog()
+                            7 -> showDiagnosticsDialog()
+                            8 -> showHelpDialog(false)
+                        }
+                    }.show()
             }
         }
-        editPadsButton = makeAction("EDITAR", surfaceRaised).apply {
-            textSize = 8.5f
+        header.addView(settings, LinearLayout.LayoutParams(dp(42), dp(38)))
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(6) })
+
+        val host = FrameLayout(this).apply { background = flat(Color.parseColor("#11151B")) }
+        mainScreenContainer = host
+        padsScreen = buildPadsScreen(ink, secondary, amber, panel, raised, edge)
+        mixerScreen = buildMixerScreen(ink, secondary, amber, panel, raised, edge)
+        keyboardScreen = buildKeyboardScreen(ink, secondary, amber, panel, raised, edge)
+        host.addView(padsScreen, FrameLayout.LayoutParams(-1, -1))
+        host.addView(mixerScreen, FrameLayout.LayoutParams(-1, -1))
+        host.addView(keyboardScreen, FrameLayout.LayoutParams(-1, -1))
+        root.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        keyboardModeButton = TextView(this)
+        drumsModeButton = TextView(this)
+        returnTimbresButton = action("TIMBRES")
+        returnTimbresButton.visibility = View.GONE
+        effectsButton = action("EFEITOS")
+        knobsButton = action("KNOBS")
+        setMainScreen(0, true)
+        updateQuickEffectButtons()
+        updateMasterUi()
+        updatePadMeter()
+        updateDelayMeter()
+        updateReverbMeter()
+        return root
+    }
+
+    private fun buildPadsScreen(
+        ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
+    ): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+        }
+        val main = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 11)
+            setPadding(dp(9), dp(8), dp(9), dp(7))
+        }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        gridTitle = label("DRUM PADS", 15, ink, true)
+        gridSubtitle = label("12 pads · toque para disparar", 9, secondary, false).apply { setPadding(0, dp(3), 0, 0) }
+        titleColumn.addView(gridTitle)
+        titleColumn.addView(gridSubtitle)
+        heading.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(label("BANK 01", 9, amber, true))
+        main.addView(heading, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
+
+        categoryStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        categoryScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(categoryStrip, android.view.ViewGroup.LayoutParams(-2, -1))
             visibility = View.GONE
+        }
+        main.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(4) })
+        grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(1), dp(1), dp(1), dp(1)) }
+        val gridScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(grid, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        main.addView(gridScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(main, LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(7) })
+
+        val side = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 11)
+            setPadding(dp(10), dp(9), dp(10), dp(8))
+        }
+        side.addView(label("CONFIGURAÇÃO", 9, secondary, true))
+        side.addView(label("KIT ATUAL", 9, secondary, true).apply { setPadding(0, dp(8), 0, dp(4)) })
+        drumKitButton = action(drumKits[selectedDrumKit].name, amber).apply {
+            textSize = 10f
+            setOnClickListener {
+                drumPresetLibraryVisible = true
+                updateDrumLibraryHeader()
+                renderGrid()
+            }
+        }
+        side.addView(drumKitButton, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(7) })
+
+        side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
+        padVolumeValueLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
+        side.addView(padVolumeValueLabel)
+        val volume = SeekBar(this).apply {
+            max = 100
+            progress = (drumLevel * 100f).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(amber)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        setDrumVolume(progress / 100f)
+                        padVolumeValueLabel?.text = progress.toString() + "%"
+                    }
+                }
+                override fun onStartTrackingTouch(seek: SeekBar?) {}
+                override fun onStopTrackingTouch(seek: SeekBar?) {}
+            })
+        }
+        side.addView(volume, LinearLayout.LayoutParams(-1, dp(34)))
+
+        side.addView(label("SENSIBILIDADE", 9, secondary, true).apply { setPadding(0, dp(8), 0, dp(2)) })
+        padSensitivityValueLabel = label((padSensitivity * 100f).toInt().toString() + "%", 11, amber, true)
+        side.addView(padSensitivityValueLabel)
+        val sensitivity = SeekBar(this).apply {
+            max = 150
+            progress = (padSensitivity * 100f).toInt().coerceIn(25, 150)
+            progressTintList = android.content.res.ColorStateList.valueOf(amber)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) setPadSensitivity(progress / 100f)
+                }
+                override fun onStartTrackingTouch(seek: SeekBar?) {}
+                override fun onStopTrackingTouch(seek: SeekBar?) {}
+            })
+        }
+        side.addView(sensitivity, LinearLayout.LayoutParams(-1, dp(34)))
+        side.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        editPadsButton = action("✎  EDITAR PAD", amber).apply {
+            textSize = 9f
             setOnClickListener {
                 drumEditMode = !drumEditMode
                 updateDrumLibraryHeader()
                 renderGrid()
             }
         }
-        modeTabs.addView(returnTimbresButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-            rightMargin = dp(4)
+        side.addView(editPadsButton, LinearLayout.LayoutParams(-1, dp(43)))
+        side.addView(label("Toque longo para editar um pad.", 8, secondary, false).apply {
+            setPadding(dp(2), dp(7), dp(2), 0)
         })
-        modeTabs.addView(drumKitButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-            leftMargin = dp(4)
-            rightMargin = dp(4)
-        })
-        modeTabs.addView(editPadsButton, LinearLayout.LayoutParams(dp(82), dp(36)).apply {
-            leftMargin = dp(4)
-        })
-        mainPanel.addView(modeTabs, LinearLayout.LayoutParams(-1, dp(36)).apply {
-            bottomMargin = dp(5)
-        })
+        page.addView(side, LinearLayout.LayoutParams(dp(214), -1))
+        return page
+    }
 
-        categoryStrip = LinearLayout(this).apply {
+    private fun buildMixerScreen(
+        ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
+    ): View {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
         }
+        val master = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 11)
+            setPadding(dp(10), dp(9), dp(10), dp(8))
+        }
+        master.addView(label("VOLUME MASTER", 10, ink, true))
+        masterValueLabel = label((masterLevel * 100f).toInt().toString() + "%", 25, amber, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(3))
+        }
+        master.addView(masterValueLabel)
+        val faderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        masterFader = VerticalFader((masterLevel / 1.5f).coerceIn(0f, 1f)) { value ->
+            if (masterMuted && value > 0f) setMasterMuted(false)
+            setMasterLevel(value * 1.5f)
+        }
+        faderRow.addView(masterFader, LinearLayout.LayoutParams(dp(60), 0, 1f).apply { rightMargin = dp(5) })
+        val vuColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        vuColumn.addView(label("VU", 8, secondary, true))
+        vuMeter = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#34D399"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(edge)
+            rotation = -90f
+        }
+        vuColumn.addView(vuMeter, LinearLayout.LayoutParams(dp(18), dp(126)).apply { topMargin = dp(10) })
+        faderRow.addView(vuColumn, LinearLayout.LayoutParams(dp(28), -1))
+        master.addView(faderRow, LinearLayout.LayoutParams(-1, 0, 1f))
+        masterMuteButton = action(if (masterMuted) "ATIVAR" else "MUDO", Color.parseColor("#E35B63")).apply {
+            textSize = 9f
+            setOnClickListener { setMasterMuted(!masterMuted) }
+        }
+        master.addView(masterMuteButton, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
+        master.addView(label("ARRASTE PARA AJUSTAR", 8, secondary, false).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        })
+        page.addView(master, LinearLayout.LayoutParams(dp(166), -1).apply { rightMargin = dp(7) })
+
+        fun effectCard(
+            title: String,
+            color: Int,
+            initial: Float,
+            enabled: Boolean,
+            onToggle: (Boolean) -> Unit,
+            onLevel: (Float) -> Unit,
+            onReset: () -> Unit
+        ): LinearLayout {
+            val cardView = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.parseColor("#181D25"), edge, 1, 11)
+                setPadding(dp(9), dp(9), dp(9), dp(8))
+            }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(label(title, 12, ink, true), LinearLayout.LayoutParams(0, dp(32), 1f))
+            val toggle = action(if (enabled) "ON" else "OFF", color, enabled).apply {
+                textSize = 8f
+                minHeight = dp(32)
+                setOnClickListener { onToggle(text.toString() == "OFF") }
+            }
+            top.addView(toggle, LinearLayout.LayoutParams(dp(48), dp(32)))
+            cardView.addView(top)
+            cardView.addView(label("NÍVEL", 9, secondary, true).apply { setPadding(0, dp(12), 0, 0) })
+            val value = label((initial * 100f).toInt().toString() + "%", 17, color, true)
+            cardView.addView(value)
+            val slider = SeekBar(this).apply {
+                max = 100
+                progress = (initial * 100f).toInt().coerceIn(0, 100)
+                progressTintList = android.content.res.ColorStateList.valueOf(color)
+                thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        value.text = progress.toString() + "%"
+                        if (fromUser) onLevel(progress / 100f)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            }
+            cardView.addView(slider, LinearLayout.LayoutParams(-1, dp(44)))
+            cardView.addView(View(this), LinearLayout.LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(8); bottomMargin = dp(8)
+            })
+            cardView.addView(action("↺  RESET", color).apply {
+                textSize = 8f
+                setOnClickListener {
+                    onReset()
+                    value.text = "0%"
+                    slider.progress = 0
+                    toggle.text = "OFF"
+                }
+            }, LinearLayout.LayoutParams(-1, dp(36)))
+            when (title) {
+                "DELAY" -> { quickDelayButton = toggle; delayValueLabel = value; delayMeterText = value }
+                "REVERB" -> { quickReverbButton = toggle; reverbValueLabel = value; reverbMeterText = value }
+                "AMBIÊNCIA" -> { ambienceButton = toggle; ambienceValueLabel = value; padMeterText = value }
+            }
+            return cardView
+        }
+
+        val cards = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val delay = effectCard(
+            "DELAY", Color.parseColor("#3CA7F5"), delayLevel, delayEnabled,
+            { setDelayEnabled(it) }, { setDelayLevel(it) },
+            { setDelayLevel(0f); setDelayEnabled(false) }
+        )
+        val reverb = effectCard(
+            "REVERB", Color.parseColor("#A78BFA"), reverbLevel, reverbEnabled,
+            { setReverbEnabled(it) }, { setReverbLevel(it) },
+            { setReverbLevel(0f); setReverbEnabled(false) }
+        )
+        val ambience = effectCard(
+            "AMBIÊNCIA", Color.parseColor("#36C9A5"), padVolume, padEnabled,
+            { setPadEnabled(it) }, { setPadVolume(it) },
+            { setPadVolume(0f); setPadEnabled(false) }
+        )
+        listOf(delay, reverb, ambience).forEachIndexed { index, card ->
+            cards.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                if (index < 2) rightMargin = dp(7)
+            })
+        }
+        page.addView(cards, LinearLayout.LayoutParams(0, -1, 1f))
+        return page
+    }
+
+    private var ambienceButton: TextView? = null
+
+    private fun buildKeyboardScreen(
+        ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
+    ): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(label("TECLADO E TIMBRES", 13, ink, true))
+        toneNameLabel = label(activeToneName.ifBlank { "Piano acústico" }, 9, secondary, false).apply {
+            setPadding(0, dp(3), 0, 0)
+        }
+        titles.addView(toneNameLabel)
+        titleRow.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(action("ESCOLHER TIMBRE", amber).apply {
+            textSize = 9f
+            setOnClickListener { showToneCategoryPicker() }
+        }, LinearLayout.LayoutParams(dp(138), dp(38)).apply { rightMargin = dp(5) })
+        titleRow.addView(action("PACKS +", Color.parseColor("#3CA7F5")).apply {
+            textSize = 9f
+            setOnClickListener { showSoundFontManager() }
+        }, LinearLayout.LayoutParams(dp(82), dp(38)))
+        page.addView(titleRow, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
+
+        categoryStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         categoryScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
-            clipToPadding = false
             addView(categoryStrip, android.view.ViewGroup.LayoutParams(-2, -1))
         }
-        mainPanel.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(34)).apply {
-            bottomMargin = dp(5)
-        })
+        page.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(6) })
 
-        val shortcuts = LinearLayout(this).apply {
+        val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = rounded(panel, edge, 1, 10)
+            setPadding(dp(6), dp(5), dp(6), dp(5))
         }
-        val shortcutsScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            isVerticalScrollBarEnabled = false
-            clipToPadding = false
-            addView(shortcuts, android.view.ViewGroup.LayoutParams(-2, -1))
+        fun group(title: String, body: View, weight: Float) {
+            val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
+            column.addView(label(title, 8, secondary, true), LinearLayout.LayoutParams(-1, dp(18)))
+            column.addView(body)
+            controls.addView(column, LinearLayout.LayoutParams(0, -1, weight))
         }
-        effectsButton = makeAction("EFEITOS", Color.parseColor("#203047")).apply {
-            setOnClickListener { showPadEffectsDialog() }
-        }
-        knobsButton = makeAction("KNOBS K1–K8", surfaceRaised).apply {
-            setOnClickListener { showKnobMappingDialog() }
-        }
-        quickReverbButton = makeAction("REVERB OFF", surfaceRaised).apply {
-            setOnClickListener { setReverbEnabled(!reverbEnabled) }
-        }
-        quickDelayButton = makeAction("DELAY OFF", surfaceRaised).apply {
-            setOnClickListener { setDelayEnabled(!delayEnabled) }
-        }
-        val actionViews = listOf(effectsButton, quickReverbButton!!, quickDelayButton!!, knobsButton)
-        actionViews.forEachIndexed { index, button ->
-            shortcuts.addView(button, LinearLayout.LayoutParams(
-                dp(when (index) {
-                    0 -> 82
-                    1, 2 -> 92
-                    else -> 106
-                }),
-                dp(34)
-            ).apply {
-                setMargins(dp(2), 0, dp(5), 0)
-            })
-        }
-        updateQuickEffectButtons()
-        mainPanel.addView(shortcutsScroll, LinearLayout.LayoutParams(-1, dp(36)).apply {
-            bottomMargin = dp(4)
-        })
 
-        grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(2), 0, dp(4))
-        }
-        val gridScroll = ScrollView(this).apply {
-            isFillViewport = false
-            isVerticalScrollBarEnabled = false
-            clipToPadding = false
-            addView(grid)
-        }
-        mainPanel.addView(gridScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val masterCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = flatSurface(surfaceRaised, lineColor, 13)
-            setPadding(dp(10), dp(5), dp(10), dp(5))
-        }
-        val masterRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        masterRow.addView(label("MASTER", 9, ink, true), LinearLayout.LayoutParams(dp(58), dp(26)))
-        masterVolumeSeek = SeekBar(this).apply {
-            max = 100
-            progress = (masterLevel / 1.5f * 100f).toInt().coerceIn(0, 100)
-            progressTintList = android.content.res.ColorStateList.valueOf(accent)
-            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(b: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) setMasterLevel(p / 100f * 1.5f)
-                }
-                override fun onStartTrackingTouch(b: SeekBar?) {}
-                override fun onStopTrackingTouch(b: SeekBar?) {}
-            })
-        }
-        masterRow.addView(masterVolumeSeek, LinearLayout.LayoutParams(0, dp(30), 1f))
-        masterCard.addView(masterRow)
-
-        val meters = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(1), dp(1), dp(1), 0)
-        }
-        padMeterText = label("PAD · 45%", 8, secondary, true)
-        delayMeterText = label("DELAY · 0%", 8, secondary, true)
-        reverbMeterText = label("REVERB · 0%", 8, secondary, true)
-        listOf(padMeterText!!, delayMeterText!!, reverbMeterText!!).forEachIndexed { index, view ->
-            view.gravity = Gravity.CENTER
-            view.background = rounded(Color.parseColor("#111B27"), r = 7)
-            meters.addView(view, LinearLayout.LayoutParams(0, dp(20), 1f).apply {
-                if (index < 2) rightMargin = dp(5)
-            })
-        }
-        masterCard.addView(meters, LinearLayout.LayoutParams(-1, dp(21)))
-        root.addView(masterCard, LinearLayout.LayoutParams(-1, dp(64)).apply {
-            topMargin = dp(7)
-        })
-        updatePadMeter()
-        updateDelayMeter()
-        updateReverbMeter()
-
-        val pianoSection = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = flatSurface(surface, lineColor, 14)
-            setPadding(dp(8), dp(4), dp(8), dp(5))
-        }
-        val pianoHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        pianoHeader.addView(label("TECLADO VIRTUAL", 9, ink, true), LinearLayout.LayoutParams(0, dp(25), 1f))
-        val octaveDown = makeAction("−", Color.parseColor("#173448")).apply {
-            textSize = 13f
+        val octaveControl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val octaveDown = action("−").apply {
             setOnClickListener {
+                octaveShift = (octaveShift - 1).coerceIn(-3, 3)
                 synthPianoKeyboard?.shiftOctave(-1)
-                pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3 – C5"
+                octaveValueLabel?.text = octaveShift.toString()
+                pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3–C6"
             }
         }
-        pianoRangeLabel = label("C3 – C5", 8, secondary, true).apply {
-            gravity = Gravity.CENTER
-        }
-        val octaveUp = makeAction("+", Color.parseColor("#173448")).apply {
-            textSize = 13f
+        octaveValueLabel = label(octaveShift.toString(), 10, ink, true).apply { gravity = Gravity.CENTER }
+        val octaveUp = action("+").apply {
             setOnClickListener {
+                octaveShift = (octaveShift + 1).coerceIn(-3, 3)
                 synthPianoKeyboard?.shiftOctave(1)
-                pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3 – C5"
+                octaveValueLabel?.text = octaveShift.toString()
+                pianoRangeLabel?.text = synthPianoKeyboard?.rangeLabel() ?: "C3–C6"
             }
         }
-        pianoHeader.addView(octaveDown, LinearLayout.LayoutParams(dp(30), dp(27)))
-        pianoHeader.addView(pianoRangeLabel, LinearLayout.LayoutParams(dp(56), dp(27)))
-        pianoHeader.addView(octaveUp, LinearLayout.LayoutParams(dp(30), dp(27)))
-        pianoSection.addView(pianoHeader)
+        octaveControl.addView(octaveDown, LinearLayout.LayoutParams(dp(32), dp(32)))
+        octaveControl.addView(octaveValueLabel, LinearLayout.LayoutParams(0, dp(32), 1f))
+        octaveControl.addView(octaveUp, LinearLayout.LayoutParams(dp(32), dp(32)))
+        group("OITAVA", octaveControl, 1f)
 
-        val virtualKeyboard = SynthPianoKeyboard(
+        val transposeControl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val transposeDown = action("−").apply {
+            setOnClickListener {
+                transposeSemitones = (transposeSemitones - 1).coerceIn(-12, 12)
+                transposeValueLabel?.text = transposeSemitones.toString()
+            }
+        }
+        transposeValueLabel = label(transposeSemitones.toString(), 10, ink, true).apply { gravity = Gravity.CENTER }
+        val transposeUp = action("+").apply {
+            setOnClickListener {
+                transposeSemitones = (transposeSemitones + 1).coerceIn(-12, 12)
+                transposeValueLabel?.text = transposeSemitones.toString()
+            }
+        }
+        transposeControl.addView(transposeDown, LinearLayout.LayoutParams(dp(32), dp(32)))
+        transposeControl.addView(transposeValueLabel, LinearLayout.LayoutParams(0, dp(32), 1f))
+        transposeControl.addView(transposeUp, LinearLayout.LayoutParams(dp(32), dp(32)))
+        group("TRANSPOSIÇÃO", transposeControl, 1.1f)
+
+        sustainButton = action(if (sustainEnabled) "SUSTAIN ON" else "SUSTAIN OFF", Color.parseColor("#39B9E8"), sustainEnabled).apply {
+            setOnClickListener { setSustainEnabled(!sustainEnabled) }
+        }
+        group("SUSTAIN", sustainButton!!, 0.85f)
+        splitButton = action(if (splitEnabled) "SPLIT ON" else "SPLIT OFF", Color.parseColor("#A78BFA"), splitEnabled).apply {
+            setOnClickListener { setSplitEnabled(!splitEnabled) }
+        }
+        group("DIVISÃO", splitButton!!, 0.85f)
+        page.addView(controls, LinearLayout.LayoutParams(-1, dp(55)).apply { bottomMargin = dp(7) })
+
+        val piano = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#131820"), edge, 1, 10)
+            setPadding(dp(7), dp(4), dp(7), dp(6))
+        }
+        val pianoHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        pianoHead.addView(label("TECLADO VIRTUAL", 9, secondary, true), LinearLayout.LayoutParams(0, dp(22), 1f))
+        pianoRangeLabel = label("C3 – C6", 8, amber, true).apply { gravity = Gravity.CENTER }
+        pianoHead.addView(pianoRangeLabel)
+        piano.addView(pianoHead)
+        synthPianoKeyboard = SynthPianoKeyboard(
             this,
-            { note, velocity -> if (ready) NativeSynth.noteOn(activeMidiChannel, note, shapeVelocity(velocity)) },
-            { note -> if (ready) NativeSynth.noteOff(activeMidiChannel, note) },
+            { note, velocity ->
+                if (ready) NativeSynth.noteOn(activeMidiChannel, transformVirtualNote(note), shapeVelocity(velocity))
+            },
+            { note ->
+                if (ready) NativeSynth.noteOff(activeMidiChannel, transformVirtualNote(note))
+            },
             octaveCount = if (compactLayout) 2 else 3
         )
-        synthPianoKeyboard = virtualKeyboard
-        pianoSection.addView(
-            virtualKeyboard,
-            LinearLayout.LayoutParams(-1, dp(if (tightLandscape) 76 else if (compactLayout) 96 else 112))
-        )
-        root.addView(pianoSection, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(7)
-        })
+        piano.addView(synthPianoKeyboard, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(piano, LinearLayout.LayoutParams(-1, 0, 1f))
+        return page
+    }
 
-        val touchControls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = flatSurface(surface, lineColor, 13)
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+    private fun setMainScreen(index: Int, updateMode: Boolean = true) {
+        mainScreen = index.coerceIn(0, 2)
+        padsScreen?.visibility = if (mainScreen == 0) View.VISIBLE else View.GONE
+        mixerScreen?.visibility = if (mainScreen == 1) View.VISIBLE else View.GONE
+        keyboardScreen?.visibility = if (mainScreen == 2) View.VISIBLE else View.GONE
+        mainScreenTabs.forEachIndexed { i, tab ->
+            val selected = i == mainScreen
+            tab.background = if (selected) rounded(Color.parseColor("#FFB020"), Color.parseColor("#FFB020"), 1, 9)
+                else rounded(Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
+            tab.setTextColor(if (selected) Color.parseColor("#17130A") else Color.parseColor("#E8EBF0"))
         }
-        fun addTouchWheel(
-            title: String,
-            hint: String,
-            wheelAccent: Int,
-            centered: Boolean,
-            initial: Float,
-            onChange: (Float) -> Unit
-        ): Pair<TouchMidiWheel, TextView> {
-            val cardView = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(Color.parseColor("#111B27"), r = 10)
-                setPadding(dp(6), dp(2), dp(6), dp(2))
+        if (updateMode) {
+            when (mainScreen) {
+                0 -> setMode(true)
+                2 -> setMode(false)
             }
-            val wheel = TouchMidiWheel(this, wheelAccent, centered, initial, onChange)
-            val valueText = label(if (centered) "CENTRO" else "0%", 8, wheelAccent, true)
-            val infoColumn = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(6), 0, 0, 0)
-            }
-            infoColumn.addView(label(title, 8, ink, true))
-            infoColumn.addView(valueText, LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = dp(2)
-            })
-            infoColumn.addView(label(hint, 7, secondary, false).apply {
-                setPadding(0, dp(1), 0, 0)
-            })
-            cardView.addView(wheel, LinearLayout.LayoutParams(dp(34), dp(if (tightLandscape) 38 else 48)))
-            cardView.addView(infoColumn, LinearLayout.LayoutParams(0, -2, 1f))
-            touchControls.addView(cardView, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                setMargins(dp(3), 0, dp(3), 0)
-            })
-            return wheel to valueText
+        } else {
+            updateDrumLibraryHeader()
+            updateCategoryStrip()
         }
+        if (mainScreen == 2) toneNameLabel?.text = activeToneName.ifBlank { Presets.list[selectedPreset].name }
+    }
 
-        val (pitchWheel, pitchText) = addTouchWheel(
-            "PITCH", "volta ao centro", Color.parseColor("#39B9E8"), true, 0.5f
-        ) { value ->
-            val bend = (value * 16383f).toInt().coerceIn(0, 16383)
-            if (ready && !drumMode) NativeSynth.bend(activeMidiChannel, bend)
-            val offset = ((value - 0.5f) * 200f).toInt()
-            pitchValueLabel?.text = when {
-                offset > 0 -> "+" + offset + "%"
-                offset < 0 -> offset.toString() + "%"
-                else -> "CENTRO"
-            }
+    private fun setPadSensitivity(value: Float) {
+        padSensitivity = value.coerceIn(0.25f, 1.5f)
+        responsePreferences.edit().putFloat("pad_sensitivity", padSensitivity).apply()
+        padSensitivityValueLabel?.text = (padSensitivity * 100f).toInt().toString() + "%"
+    }
+
+    private fun shapePadVelocity(input: Int): Int =
+        (input.coerceIn(1, 127) * padSensitivity).toInt().coerceIn(1, 127)
+
+    private fun transformPhysicalNote(note: Int): Int {
+        val splitOffset = if (splitEnabled && note < 60) -12 else 0
+        return (note + octaveShift * 12 + transposeSemitones + splitOffset).coerceIn(0, 127)
+    }
+
+    private fun transformVirtualNote(note: Int): Int {
+        val splitOffset = if (splitEnabled && note < 60) -12 else 0
+        return (note + transposeSemitones + splitOffset).coerceIn(0, 127)
+    }
+
+    private fun setSustainEnabled(enabled: Boolean) {
+        sustainEnabled = enabled
+        if (ready) for (channel in 0 until 16) if (channel != 9) NativeSynth.cc(channel, 64, if (enabled) 127 else 0)
+        sustainButton?.apply {
+            text = if (enabled) "SUSTAIN ON" else "SUSTAIN OFF"
+            background = rounded(if (enabled) Color.parseColor("#39B9E8") else Color.parseColor("#202630"), edge, 1, 9)
+            setTextColor(if (enabled) Color.parseColor("#10151B") else Color.WHITE)
         }
-        pitchTouchWheel = pitchWheel
-        pitchValueLabel = pitchText
+    }
 
-        val (modWheel, modText) = addTouchWheel(
-            "MOD", "modulação", Color.parseColor("#A78BFA"), false, 0f
-        ) { value ->
-            val mod = (value * 127f).toInt().coerceIn(0, 127)
-            if (ready && !drumMode) NativeSynth.cc(activeMidiChannel, 1, mod)
-            modValueLabel?.text = (value * 100f).toInt().toString() + "%"
+    private fun setSplitEnabled(enabled: Boolean) {
+        splitEnabled = enabled
+        splitButton?.apply {
+            text = if (enabled) "SPLIT ON · C4" else "SPLIT OFF"
+            background = rounded(if (enabled) Color.parseColor("#A78BFA") else Color.parseColor("#202630"), edge, 1, 9)
+            setTextColor(if (enabled) Color.parseColor("#10151B") else Color.WHITE)
         }
-        modTouchWheel = modWheel
-        modValueLabel = modText
+    }
 
-        touchControlPanel = touchControls
-        root.addView(touchControls, LinearLayout.LayoutParams(-1, dp(if (tightLandscape) 48 else if (compactLayout) 60 else 66)).apply {
-            topMargin = dp(6)
-        })
+    private fun setMasterMuted(muted: Boolean) {
+        masterMuted = muted
+        if (ready) NativeSynth.gain(if (muted) 0f else masterLevel * audioFocusScale)
+        masterMuteButton?.text = if (muted) "ATIVAR ÁUDIO" else "MUDO"
+    }
 
-        renderGrid()
-        setMode(drumMode, persistProfile = false)
-        setUiProfile(liveProfile)
-        return root
+    private fun updateMasterUi() {
+        masterValueLabel?.text = (masterLevel * 100f).toInt().toString() + "%"
+        masterFader?.setValue((masterLevel / 1.5f).coerceIn(0f, 1f))
+        masterMuteButton?.text = if (masterMuted) "ATIVAR ÁUDIO" else "MUDO"
+        vuMeter?.progress = Regex("PK:(\\d+)%").find(lastAudioDiagnostics)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 100) ?: 0
+    }
+
+    private fun showToneCategoryPicker() {
+        val indices = Presets.list.indices.filter { toneMatchesCategory(Presets.list[it].prog) }
+        if (indices.isEmpty()) {
+            showSoundFontManager()
+            return
+        }
+        val names = indices.map { Presets.list[it].name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("ESCOLHER TIMBRE · " + selectedToneCategory)
+            .setItems(names) { _, selected -> indices.getOrNull(selected)?.let { choose(it) } }
+            .setNeutralButton("IMPORTAR PACK") { _, _ -> showSoundFontManager() }
+            .setNegativeButton("FECHAR", null)
+            .show()
     }
 
     private fun showPerformanceSettings() {
