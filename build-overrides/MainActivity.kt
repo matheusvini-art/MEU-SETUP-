@@ -5746,11 +5746,7 @@ class MainActivity : Activity() {
                         triggered.forEach { (ch, note, vel) ->
                             val activeKey = ch * 128 + note
                             synchronized(performanceActiveNotes) { performanceActiveNotes.add(activeKey) }
-                            NativeSynth.scheduleNoteOn(ch, note, vel, startDelayFrames)
-                            NativeSynth.scheduleNoteOff(
-                                ch, note, (startDelayFrames.toLong() + releaseFrames)
-                                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                            )
+                            NativeSynth.scheduleNotePair(ch, note, vel, startDelayFrames, releaseFrames)
                         }
                         val swingFrames = if (performanceStepIndex % 2 == 1)
                             (intervalFrames * performanceSwing / 100.0 * 0.45).toLong() else 0L
