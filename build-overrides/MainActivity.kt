@@ -2914,9 +2914,10 @@ class MainActivity : Activity() {
             } catch (error: Exception) {
                 failure = error.message ?: "Falha ao importar setlist."
             }
+            val errorMessage = failure
             runOnUiThread {
-                if (failure != null) {
-                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                if (errorMessage != null) {
+                    Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
                 } else {
                     imported.forEach { incoming ->
                         val index = stageSetlist.indexOfFirst { it.songName.equals(incoming.songName, true) }
