@@ -471,7 +471,15 @@ static void processCustomPads(float* samples, int32_t frames) {
                 (sound->stereo[nextIndex * 2] - sound->stereo[sourceIndex * 2]) * fraction;
             const float right = sound->stereo[sourceIndex * 2 + 1] +
                 (sound->stereo[nextIndex * 2 + 1] - sound->stereo[sourceIndex * 2 + 1]) * fraction;
-            const float gain = 0.72f * drumGain * padGain;
+            const double attackFrames = std::max(1.0, sound->sampleRate * 0.0015);
+            const double releaseFrames = std::max(1.0, sound->sampleRate * 0.004);
+            const float attackGain = static_cast<float>(
+                std::min(1.0, std::max(0.0, position / attackFrames)));
+            const double remainingFrames = static_cast<double>(count - 1 - sourceIndex);
+            const float releaseGain = static_cast<float>(
+                std::min(1.0, std::max(0.0, remainingFrames / releaseFrames)));
+            const float gain = 0.72f * drumGain * padGain *
+                std::min(attackGain, releaseGain);
             samples[frame * 2] += left * gain;
             samples[frame * 2 + 1] += right * gain;
             position += step;
