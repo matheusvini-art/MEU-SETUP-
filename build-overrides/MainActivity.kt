@@ -1779,7 +1779,7 @@ class MainActivity : Activity() {
                 val entries = arrayOf(
                     "Perfil Igreja / ao vivo", "Perfil Casa / estudo",
                     "Biblioteca de SoundFonts", "Meus presets",
-                    "Resposta e latência", "Controles MIDI K1–K8",
+                    "Resposta e latência", "Controles físicos SMK-37",
                     "Iluminação do SMK", "Diagnóstico", "Ajuda"
                 )
                 AlertDialog.Builder(this@MainActivity).setTitle("CONFIGURAÇÕES")
