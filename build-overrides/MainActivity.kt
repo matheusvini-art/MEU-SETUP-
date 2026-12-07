@@ -5693,6 +5693,7 @@ class MainActivity : Activity() {
 
         when (pendingWheelLearn) {
             1 -> {
+                removeDuplicatePhysicalBinding(channel, controller)
                 pitchWheelChannel = channel
                 pitchWheelController = controller
                 wheelPreferences.edit().putInt("pitch_channel", channel)
@@ -5706,6 +5707,7 @@ class MainActivity : Activity() {
                 return true
             }
             2 -> {
+                removeDuplicatePhysicalBinding(channel, controller)
                 modulationWheelChannel = channel
                 modulationWheelController = controller
                 wheelPreferences.edit().putInt("mod_channel", channel)
