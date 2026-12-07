@@ -721,6 +721,7 @@ class MainActivity : Activity() {
                     soundFontPacks.clear()
                     soundFontPacks.addAll(startupSoundFonts)
                     ready = true
+                    startAudioEngineService()
                     val startupActiveRoute = NativeSynth.activeOutputDeviceId()
                     if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
                     lastBackendCallbackCount = audioCallbackCount()
@@ -782,6 +783,19 @@ class MainActivity : Activity() {
             }
         }.start()
         tick()
+    }
+
+    private fun startAudioEngineService() {
+        val serviceIntent = Intent(this, AudioEngineService::class.java)
+            .setAction(AudioEngineService.ACTION_KEEP_ALIVE)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+        } catch (_: Exception) {
+            if (::statusLabel.isInitialized) {
+                status("Áudio ativo · proteção em segundo plano indisponível", false)
+            }
+        }
     }
 
     private fun requestMusicAudioFocus() {
@@ -8377,8 +8391,8 @@ class MainActivity : Activity() {
         clearPerformanceState()
         releasePhysicalMidiState()
         synthPianoKeyboard?.releaseAll()
-        // O motor nativo não é destruído ao pausar a tela; permanece vivo para retomada.
-        if (ready) NativeSynth.panic()
+        // As notas pressionadas são liberadas acima, mas o motor de áudio permanece vivo.
+        // O serviço em primeiro plano protege a sessão durante a troca de aplicativos.
         super.onPause()
     }
 
@@ -8404,8 +8418,8 @@ class MainActivity : Activity() {
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
         audioFocusHeld = false
-        stopTabletAudioTrack()
-        NativeSynth.stop()
+        // O serviço mantém o motor nativo ativo durante a sessão de palco.
+        // Ao encerrar a sessão, a ação correspondente interrompe o serviço e o backend.
         super.onDestroy()
     }
 }
