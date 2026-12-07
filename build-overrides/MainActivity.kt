@@ -162,6 +162,7 @@ class MainActivity : Activity() {
     @Volatile private var toneEqMid = 0.5f
     @Volatile private var toneEqHigh = 0.5f
     @Volatile private var masterCompressor = 0.0f
+    @Volatile private var toneChorus = 0.0f
     private data class PerformanceHeldNote(val channel: Int, val notes: IntArray, val velocity: Int)
     private val performanceHeldNotes = linkedMapOf<Int, PerformanceHeldNote>()
     private val directPerformanceNotes = mutableMapOf<Int, IntArray>()
@@ -755,6 +756,7 @@ class MainActivity : Activity() {
                     NativeSynth.setToneShaping(toneCutoff, toneDrive)
                     NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
                     NativeSynth.setMasterCompressor(masterCompressor)
+                    NativeSynth.setChorus(toneChorus)
                     restoreSavedPadSamples()
 
                     if (!outputManuallySelected) {
@@ -4730,6 +4732,7 @@ class MainActivity : Activity() {
             NativeSynth.setToneShaping(toneCutoff, toneDrive)
             NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
             NativeSynth.setMasterCompressor(masterCompressor)
+            NativeSynth.setChorus(toneChorus)
         }
     }
 
@@ -5422,6 +5425,7 @@ class MainActivity : Activity() {
         toneEqMid = p.getFloat("eq_mid", 0.5f).coerceIn(0f, 1f)
         toneEqHigh = p.getFloat("eq_high", 0.5f).coerceIn(0f, 1f)
         masterCompressor = p.getFloat("master_compressor", 0f).coerceIn(0f, 1f)
+        toneChorus = p.getFloat("tone_chorus", 0f).coerceIn(0f, 1f)
     }
 
     private fun savePerformanceControlSettings() {
@@ -5446,6 +5450,7 @@ class MainActivity : Activity() {
             .putFloat("eq_mid", toneEqMid)
             .putFloat("eq_high", toneEqHigh)
             .putFloat("master_compressor", masterCompressor)
+            .putFloat("tone_chorus", toneChorus)
             .apply()
     }
 
@@ -5689,6 +5694,12 @@ class MainActivity : Activity() {
         if (ready) NativeSynth.setMasterCompressor(masterCompressor)
     }
 
+    private fun setToneChorus(amount: Float) {
+        toneChorus = amount.coerceIn(0f, 1f)
+        savePerformanceControlSettings()
+        if (ready) NativeSynth.setChorus(toneChorus)
+    }
+
     private fun showAdvancedPerformanceControls() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5852,6 +5863,9 @@ class MainActivity : Activity() {
         addSlider("AGUDOS", (toneEqHigh * 100).toInt(), 100) { setToneEq(high = it / 100f) }
         addSlider("COMPRESSOR · MASTER", (masterCompressor * 100).toInt(), 100) {
             setMasterCompressor(it / 100f)
+        }
+        addSlider("CHORUS · MODULAÇÃO", (toneChorus * 100).toInt(), 100) {
+            setToneChorus(it / 100f)
         }
         addSlider("REVERB", (reverbLevel * 100).toInt(), 100) {
             setReverbLevel(it / 100f); if (it > 0 && !reverbEnabled) setReverbEnabled(true)
