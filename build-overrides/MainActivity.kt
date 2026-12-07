@@ -7270,6 +7270,10 @@ class MainActivity : Activity() {
         val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
         val maxMb = runtime.maxMemory() / (1024L * 1024L)
         val track = tabletAudioTrack
+        val eqLowDb = String.format(Locale.US, "%.1f", toneEqLow * 18f - 9f)
+        val eqMidDb = String.format(Locale.US, "%.1f", toneEqMid * 18f - 9f)
+        val eqHighDb = String.format(Locale.US, "%.1f", toneEqHigh * 18f - 9f)
+        val delayModeLabel = if (delaySyncMode == 0) "manual" else "BPM sync"
         return listOf(
             "KEYS WORSHIP · RELATÓRIO DE DIAGNÓSTICO",
             "Data: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}",
@@ -7287,6 +7291,8 @@ class MainActivity : Activity() {
             "Performance: ARP=$softwareArpEnabled · Repeat=$softwareRepeatEnabled · Scale=$softwareScaleEnabled · Chord=$softwareChordEnabled",
             "Performance clock: thread ativa=${performanceClockThread?.isAlive == true} · notas seguradas=${synchronized(performanceHeldNotes) { performanceHeldNotes.size }} · vozes agendadas=${synchronized(performanceActiveNotes) { performanceActiveNotes.size }}",
             "Performance settings: BPM=$performanceTempo · Gate=$performanceGate% · Swing=$performanceSwing% · divisão=1/$performanceRate",
+            "Tone FX: EQ=$eqLowDb/$eqMidDb/$eqHighDb dB · Chorus=$toneChorus · Compressor=$masterCompressor",
+            "Delay: modo=$delayModeLabel · tempo=" + currentDelayTimeMs() + " ms",
             "MIDI: $midiConnectionDetails",
             "Memória: $usedMb MB usados / $maxMb MB máximo",
             "Recuperações AudioTrack: $audioTrackRecoveryAttempts",
