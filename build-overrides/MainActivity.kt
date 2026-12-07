@@ -78,6 +78,15 @@ class MainActivity : Activity() {
     private var masterValueLabel: TextView? = null
     private var masterMuteButton: TextView? = null
     private var vuMeter: ProgressBar? = null
+    private var effectsBusLabel: TextView? = null
+    private var delayEffectSlider: SeekBar? = null
+    private var reverbEffectSlider: SeekBar? = null
+    private var delayEffectValue: TextView? = null
+    private var reverbEffectValue: TextView? = null
+    private var delayEffectToggle: TextView? = null
+    private var reverbEffectToggle: TextView? = null
+    private var keyboardFxTab: TextView? = null
+    private var padsFxTab: TextView? = null
     private var padVolumeValueLabel: TextView? = null
     private var padSensitivityValueLabel: TextView? = null
     private var delayValueLabel: TextView? = null
@@ -175,6 +184,12 @@ class MainActivity : Activity() {
     @Volatile private var delayLevel = 0f
     @Volatile private var reverbEnabled = false
     @Volatile private var delayEnabled = false
+    // Rack independente do banco de pads; começa desligado para evitar FX acidental.
+    @Volatile private var padReverbLevel = 0f
+    @Volatile private var padDelayLevel = 0f
+    @Volatile private var padReverbEnabled = false
+    @Volatile private var padDelayEnabled = false
+    @Volatile private var effectsTargetBus = 0
     private var selectedDrumKit = 0
     private var drumPresetLibraryVisible = false
     private var drumEditMode = false
