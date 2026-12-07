@@ -90,6 +90,10 @@ static std::atomic<int32_t> g_audioPeakPercent{0};
 // Ganho master aplicado no último estágio da mixagem para controlar também pads e efeitos.
 static std::atomic<float> g_masterGain{0.55f};
 static std::atomic<float> g_drumSampleGain{1.0f};
+static std::atomic<float> g_customPadVolume[16] = {
+    1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+    1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f
+};
 static aaudio_format_t g_format = AAUDIO_FORMAT_PCM_FLOAT;
 // 0 = AUTO (ajuste dinâmico); valores positivos representam múltiplos do burst AAudio.
 static std::atomic<int> g_bursts{0};
@@ -381,6 +385,7 @@ static void processCustomPads(float* samples, int32_t frames) {
     const float drumGain = g_drumSampleGain.load(std::memory_order_acquire);
     for (int pad = 0; pad < 16; ++pad) {
         if (!g_customPadPlaying[pad]) continue;
+        const float padGain = g_customPadVolume[pad].load(std::memory_order_acquire);
         CustomPadSample* sound = g_customPadSamples[pad].load(std::memory_order_acquire);
         if (!sound || sound->mono.empty() || sound->sampleRate <= 0) {
             g_customPadPlaying[pad] = false;
@@ -396,7 +401,7 @@ static void processCustomPads(float* samples, int32_t frames) {
                 position = 0.0;
                 break;
             }
-            const float value = sound->mono[sourceIndex] * 0.72f * drumGain;
+            const float value = sound->mono[sourceIndex] * 0.72f * drumGain * padGain;
             samples[frame * 2] += value;
             samples[frame * 2 + 1] += value;
             position += step;
@@ -1333,6 +1338,15 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetDrumVolume(
                            std::memory_order_release);
 }
 
+JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetCustomPadVolume(
+        JNIEnv*, jobject, jint pad, jfloat volume) {
+    if (pad < 0 || pad >= 16) return;
+    g_customPadVolume[pad].store(
+        std::max(0.0f, std::min(1.0f, volume)),
+        std::memory_order_release
+    );
+}
+
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetEffects(
         JNIEnv*, jobject, jfloat reverb, jfloat delay,
         jboolean reverbEnabled, jboolean delayEnabled) {
@@ -1667,6 +1681,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     }
     g_recRing.clear();
     g_padEnabled = false;
+    for (int i = 0; i < 16; ++i) g_customPadVolume[i].store(1.0f, std::memory_order_release);
     g_reverbAmount.store(0, std::memory_order_release);
     g_delayAmount.store(0, std::memory_order_release);
     g_reverbEnabled.store(false, std::memory_order_release);
