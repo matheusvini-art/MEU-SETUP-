@@ -139,23 +139,28 @@ class MainActivity : Activity() {
     @Volatile private var softwareScaleEnabled = false
     @Volatile private var softwareChordEnabled = false
     @Volatile private var softwareLatchEnabled = false
-    private var performanceTempo = 120
-    private var performanceGate = 62
-    private var performanceSwing = 0
-    private var performanceRate = 8
-    private var performanceArpMode = 0
-    private var performanceScaleRoot = 0
-    private var performanceScaleType = 0
-    private var performanceChordQuality = 0
-    private var performanceChordExtension = 0
-    private var toneCutoff = 1.0f
-    private var toneDrive = 0.0f
+    @Volatile private var performanceTempo = 120
+    @Volatile private var performanceGate = 62
+    @Volatile private var performanceSwing = 0
+    @Volatile private var performanceRate = 8
+    @Volatile private var performanceArpMode = 0
+    @Volatile private var performanceScaleRoot = 0
+    @Volatile private var performanceScaleType = 0
+    @Volatile private var performanceChordQuality = 0
+    @Volatile private var performanceChordExtension = 0
+    @Volatile private var toneCutoff = 1.0f
+    @Volatile private var toneDrive = 0.0f
     private data class PerformanceHeldNote(val channel: Int, val notes: IntArray, val velocity: Int)
     private val performanceHeldNotes = linkedMapOf<Int, PerformanceHeldNote>()
     private val directPerformanceNotes = mutableMapOf<Int, IntArray>()
     private val performanceActiveNotes = mutableSetOf<Int>()
-    private var performanceTicker: Runnable? = null
-    private var performanceStepIndex = 0
+    private val performanceActiveNoteTokens = mutableMapOf<Int, Long>()
+    private var performanceNoteToken = 0L
+    private val performanceClockLock = Any()
+    private var performanceClockThread: android.os.HandlerThread? = null
+    private var performanceClockHandler: Handler? = null
+    @Volatile private var performanceTicker: Runnable? = null
+    @Volatile private var performanceStepIndex = 0
     @Volatile private var pitchWheelChannel = -1
     @Volatile private var pitchWheelController = -1 // -1 = MIDI Pitch Bend (14-bit)
     @Volatile private var modulationWheelChannel = -1
@@ -397,7 +402,23 @@ class MainActivity : Activity() {
         val padReverb: Float = 0f,
         val padDelay: Float = 0f,
         val padReverbEnabled: Boolean = false,
-        val padDelayEnabled: Boolean = false
+        val padDelayEnabled: Boolean = false,
+        val performanceArpEnabled: Boolean = false,
+        val performanceRepeatEnabled: Boolean = false,
+        val performanceScaleEnabled: Boolean = false,
+        val performanceChordEnabled: Boolean = false,
+        val performanceLatchEnabled: Boolean = false,
+        val performanceTempo: Int = 120,
+        val performanceGate: Int = 62,
+        val performanceSwing: Int = 0,
+        val performanceRate: Int = 8,
+        val performanceArpMode: Int = 0,
+        val performanceScaleRoot: Int = 0,
+        val performanceScaleType: Int = 0,
+        val performanceChordQuality: Int = 0,
+        val performanceChordExtension: Int = 0,
+        val toneCutoff: Float = 1f,
+        val toneDrive: Float = 0f
     )
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
@@ -4540,7 +4561,7 @@ class MainActivity : Activity() {
             if (!softwareLatchEnabled) {
                 synchronized(performanceHeldNotes) { performanceHeldNotes.remove(key) }
                 val empty = synchronized(performanceHeldNotes) { performanceHeldNotes.isEmpty() }
-                if (empty) stopPerformanceTicker(releaseVoices = false)
+                if (empty) stopPerformanceTicker()
             }
             return
         }
@@ -4549,74 +4570,117 @@ class MainActivity : Activity() {
         notes.forEach { NativeSynth.noteOff(channel, it) }
     }
 
-    private fun startPerformanceTicker() {
-        if (performanceTicker != null) return
-        performanceStepIndex = 0
-        val task = object : Runnable {
-            override fun run() {
-                if (!softwareArpEnabled && !softwareRepeatEnabled) {
-                    performanceTicker = null
-                    return
-                }
-                val held = synchronized(performanceHeldNotes) { performanceHeldNotes.values.toList() }
-                if (held.isEmpty()) {
-                    performanceTicker = null
-                    return
-                }
-                val interval = (60000.0 * 4.0 / (performanceTempo.toDouble() * performanceRate))
-                    .toLong().coerceIn(35L, 2000L)
-                val swingOffset = if (performanceStepIndex % 2 == 1)
-                    (interval * performanceSwing / 100.0 * 0.45).toLong() else 0L
-                val all = held.flatMap { item ->
-                    item.notes.map { note -> Triple(item.channel, note, item.velocity) }
-                }
-                if (all.isNotEmpty()) {
-                    val triggered = if (softwareArpEnabled) {
-                        val ordered = when (performanceArpMode) {
-                            1 -> all.sortedByDescending { it.second }
-                            2 -> all.sortedBy { it.second }.let { sorted ->
-                                if (sorted.size <= 2) sorted else sorted + sorted.drop(1).dropLast(1).reversed()
-                            }
-                            3 -> all.shuffled()
-                            4 -> all
-                            else -> all.sortedBy { it.second }
-                        }
-                        listOf(ordered[performanceStepIndex % ordered.size])
-                    } else all
-                    val duration = (interval * performanceGate / 100L).coerceIn(20L, interval)
-                    triggered.forEach { (ch, note, vel) ->
-                        NativeSynth.noteOn(ch, note, vel)
-                        val activeKey = ch * 128 + note
-                        synchronized(performanceActiveNotes) { performanceActiveNotes.add(activeKey) }
-                        ui.postDelayed({
-                            val wasActive = synchronized(performanceActiveNotes) {
-                                performanceActiveNotes.remove(activeKey)
-                            }
-                            if (wasActive && ready) NativeSynth.noteOff(ch, note)
-                        }, duration)
-                    }
-                    performanceStepIndex++
-                }
-                ui.postDelayed(this, (interval + swingOffset).coerceIn(25L, 2500L))
-            }
+    private fun performanceClock(): Handler = synchronized(performanceClockLock) {
+        performanceClockHandler ?: run {
+            val thread = android.os.HandlerThread(
+                "KW-PerformanceClock",
+                android.os.Process.THREAD_PRIORITY_AUDIO
+            ).apply { start() }
+            performanceClockThread = thread
+            Handler(thread.looper).also { performanceClockHandler = it }
         }
-        performanceTicker = task
-        ui.post(task)
+    }
+
+    // Relógio dedicado para não competir com o desenho da interface. Continua sendo
+    // agendamento por milissegundos; não é um sequenciador sample-accurate no motor C++.
+    private fun startPerformanceTicker() {
+        synchronized(performanceClockLock) {
+            if (performanceTicker != null || activityDestroyed) return
+            val clock = performanceClock()
+            performanceStepIndex = 0
+            val task = object : Runnable {
+                override fun run() {
+                    if (performanceTicker !== this) return
+                    if (!softwareArpEnabled && !softwareRepeatEnabled) {
+                        performanceTicker = null
+                        return
+                    }
+                    val held = synchronized(performanceHeldNotes) { performanceHeldNotes.values.toList() }
+                    if (held.isEmpty()) {
+                        performanceTicker = null
+                        return
+                    }
+                    val interval = (60000.0 * 4.0 / (performanceTempo.toDouble() * performanceRate))
+                        .toLong().coerceIn(35L, 2000L)
+                    val swingOffset = if (performanceStepIndex % 2 == 1)
+                        (interval * performanceSwing / 100.0 * 0.45).toLong() else 0L
+                    val all = held.flatMap { item ->
+                        item.notes.map { note -> Triple(item.channel, note, item.velocity) }
+                    }
+                    if (all.isNotEmpty()) {
+                        val triggered = if (softwareArpEnabled) {
+                            val ordered = when (performanceArpMode) {
+                                1 -> all.sortedByDescending { it.second }
+                                2 -> all.sortedBy { it.second }.let { sorted ->
+                                    if (sorted.size <= 2) sorted else sorted + sorted.drop(1).dropLast(1).reversed()
+                                }
+                                3 -> all.shuffled()
+                                4 -> all
+                                else -> all.sortedBy { it.second }
+                            }
+                            listOf(ordered[performanceStepIndex % ordered.size])
+                        } else all
+                        val duration = (interval * performanceGate / 100L).coerceIn(20L, interval)
+                        triggered.forEach { (ch, note, vel) ->
+                            NativeSynth.noteOn(ch, note, vel)
+                            val activeKey = ch * 128 + note
+                            val token = synchronized(performanceActiveNotes) {
+                                performanceNoteToken += 1L
+                                performanceActiveNotes.add(activeKey)
+                                performanceActiveNoteTokens[activeKey] = performanceNoteToken
+                                performanceNoteToken
+                            }
+                            clock.postDelayed({
+                                val release = synchronized(performanceActiveNotes) {
+                                    if (performanceActiveNoteTokens[activeKey] == token) {
+                                        performanceActiveNoteTokens.remove(activeKey)
+                                        performanceActiveNotes.remove(activeKey)
+                                        true
+                                    } else false
+                                }
+                                if (release && ready) NativeSynth.noteOff(ch, note)
+                            }, duration)
+                        }
+                        performanceStepIndex++
+                    }
+                    if (performanceTicker === this) {
+                        clock.postDelayed(this, (interval + swingOffset).coerceIn(25L, 2500L))
+                    }
+                }
+            }
+            performanceTicker = task
+            clock.post(task)
+        }
     }
 
     private fun stopPerformanceTicker(releaseVoices: Boolean = true) {
-        performanceTicker?.let { ui.removeCallbacks(it) }
-        performanceTicker = null
-        performanceStepIndex = 0
-        if (releaseVoices) {
-            val active = synchronized(performanceActiveNotes) {
-                performanceActiveNotes.toList().also { performanceActiveNotes.clear() }
-            }
-            active.forEach { key ->
-                val ch = key / 128
-                val note = key % 128
-                if (ready) NativeSynth.noteOff(ch, note)
-            }
+        val active = synchronized(performanceClockLock) {
+            performanceTicker?.let { performanceClockHandler?.removeCallbacks(it) }
+            performanceTicker = null
+            performanceStepIndex = 0
+            if (releaseVoices) synchronized(performanceActiveNotes) {
+                performanceActiveNotes.toList().also {
+                    performanceActiveNotes.clear()
+                    performanceActiveNoteTokens.clear()
+                }
+            } else emptyList()
+        }
+        active.forEach { key ->
+            val ch = key / 128
+            val note = key % 128
+            if (ready) NativeSynth.noteOff(ch, note)
+        }
+    }
+
+    private fun clearPerformanceState() {
+        synchronized(performanceHeldNotes) { performanceHeldNotes.clear() }
+        val direct = synchronized(directPerformanceNotes) {
+            directPerformanceNotes.entries.map { it.key to it.value }.also { directPerformanceNotes.clear() }
+        }
+        stopPerformanceTicker()
+        direct.forEach { (key, notes) ->
+            val channel = key / 128
+            notes.forEach { note -> if (ready) NativeSynth.noteOff(channel, note) }
         }
     }
 
@@ -4923,7 +4987,23 @@ class MainActivity : Activity() {
                         padReverb = item.optDouble("padReverb", 0.0).toFloat().coerceIn(0f, 1f),
                         padDelay = item.optDouble("padDelay", 0.0).toFloat().coerceIn(0f, 1f),
                         padReverbEnabled = item.optBoolean("padReverbEnabled", false),
-                        padDelayEnabled = item.optBoolean("padDelayEnabled", false)
+                        padDelayEnabled = item.optBoolean("padDelayEnabled", false),
+                        performanceArpEnabled = item.optBoolean("performanceArpEnabled", false),
+                        performanceRepeatEnabled = item.optBoolean("performanceRepeatEnabled", false),
+                        performanceScaleEnabled = item.optBoolean("performanceScaleEnabled", false),
+                        performanceChordEnabled = item.optBoolean("performanceChordEnabled", false),
+                        performanceLatchEnabled = item.optBoolean("performanceLatchEnabled", false),
+                        performanceTempo = item.optInt("performanceTempo", 120).coerceIn(30, 240),
+                        performanceGate = item.optInt("performanceGate", 62).coerceIn(10, 100),
+                        performanceSwing = item.optInt("performanceSwing", 0).coerceIn(0, 70),
+                        performanceRate = item.optInt("performanceRate", 8).let { if (it in setOf(4, 8, 16, 32)) it else 8 },
+                        performanceArpMode = item.optInt("performanceArpMode", 0).coerceIn(0, 4),
+                        performanceScaleRoot = item.optInt("performanceScaleRoot", 0).coerceIn(0, 11),
+                        performanceScaleType = item.optInt("performanceScaleType", 0).coerceIn(0, 5),
+                        performanceChordQuality = item.optInt("performanceChordQuality", 0).coerceIn(0, 5),
+                        performanceChordExtension = item.optInt("performanceChordExtension", 0).coerceIn(0, 4),
+                        toneCutoff = item.optDouble("toneCutoff", 1.0).toFloat().coerceIn(0f, 1f),
+                        toneDrive = item.optDouble("toneDrive", 0.0).toFloat().coerceIn(0f, 1f)
                     )
                 )
             }
@@ -4956,6 +5036,22 @@ class MainActivity : Activity() {
                     .put("padDelay", preset.padDelay.toDouble())
                     .put("padReverbEnabled", preset.padReverbEnabled)
                     .put("padDelayEnabled", preset.padDelayEnabled)
+                    .put("performanceArpEnabled", preset.performanceArpEnabled)
+                    .put("performanceRepeatEnabled", preset.performanceRepeatEnabled)
+                    .put("performanceScaleEnabled", preset.performanceScaleEnabled)
+                    .put("performanceChordEnabled", preset.performanceChordEnabled)
+                    .put("performanceLatchEnabled", preset.performanceLatchEnabled)
+                    .put("performanceTempo", preset.performanceTempo)
+                    .put("performanceGate", preset.performanceGate)
+                    .put("performanceSwing", preset.performanceSwing)
+                    .put("performanceRate", preset.performanceRate)
+                    .put("performanceArpMode", preset.performanceArpMode)
+                    .put("performanceScaleRoot", preset.performanceScaleRoot)
+                    .put("performanceScaleType", preset.performanceScaleType)
+                    .put("performanceChordQuality", preset.performanceChordQuality)
+                    .put("performanceChordExtension", preset.performanceChordExtension)
+                    .put("toneCutoff", preset.toneCutoff.toDouble())
+                    .put("toneDrive", preset.toneDrive.toDouble())
             )
         }
         userTonePreferences.edit().putString(toneLibraryKey(), array.toString()).apply()
@@ -5381,7 +5477,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("SALVAR TIMBRE ATUAL")
-            .setMessage("O preset salva o instrumento, volume master, reverb, delay, pad de fundo e resposta das teclas.")
+            .setMessage("O timbre salva o instrumento, mixer, ambiente, resposta das teclas, ARP/Repeat, Scale/Chord e ajustes de timbre.")
             .setView(field)
             .setPositiveButton("SALVAR") { _, _ ->
                 val name = field.text.toString().trim().take(28)
@@ -5409,7 +5505,23 @@ class MainActivity : Activity() {
                         padReverb = padReverbLevel,
                         padDelay = padDelayLevel,
                         padReverbEnabled = padReverbEnabled,
-                        padDelayEnabled = padDelayEnabled
+                        padDelayEnabled = padDelayEnabled,
+                        performanceArpEnabled = softwareArpEnabled,
+                        performanceRepeatEnabled = softwareRepeatEnabled,
+                        performanceScaleEnabled = softwareScaleEnabled,
+                        performanceChordEnabled = softwareChordEnabled,
+                        performanceLatchEnabled = softwareLatchEnabled,
+                        performanceTempo = performanceTempo,
+                        performanceGate = performanceGate,
+                        performanceSwing = performanceSwing,
+                        performanceRate = performanceRate,
+                        performanceArpMode = performanceArpMode,
+                        performanceScaleRoot = performanceScaleRoot,
+                        performanceScaleType = performanceScaleType,
+                        performanceChordQuality = performanceChordQuality,
+                        performanceChordExtension = performanceChordExtension,
+                        toneCutoff = toneCutoff,
+                        toneDrive = toneDrive
                     )
                 )
                 persistUserTonePresets()
@@ -5509,6 +5621,24 @@ class MainActivity : Activity() {
         setVelocityCurve(preset.velocityCurve)
         transposeSemitones = preset.transpose.coerceIn(-12, 12)
         transposeValueLabel?.text = transposeSemitones.toString()
+        softwareArpEnabled = preset.performanceArpEnabled
+        softwareRepeatEnabled = preset.performanceRepeatEnabled && !softwareArpEnabled
+        softwareScaleEnabled = preset.performanceScaleEnabled
+        softwareChordEnabled = preset.performanceChordEnabled
+        softwareLatchEnabled = preset.performanceLatchEnabled
+        performanceTempo = preset.performanceTempo.coerceIn(30, 240)
+        performanceGate = preset.performanceGate.coerceIn(10, 100)
+        performanceSwing = preset.performanceSwing.coerceIn(0, 70)
+        performanceRate = preset.performanceRate.let { if (it in setOf(4, 8, 16, 32)) it else 8 }
+        performanceArpMode = preset.performanceArpMode.coerceIn(0, 4)
+        performanceScaleRoot = preset.performanceScaleRoot.coerceIn(0, 11)
+        performanceScaleType = preset.performanceScaleType.coerceIn(0, 5)
+        performanceChordQuality = preset.performanceChordQuality.coerceIn(0, 5)
+        performanceChordExtension = preset.performanceChordExtension.coerceIn(0, 4)
+        toneCutoff = preset.toneCutoff.coerceIn(0f, 1f)
+        toneDrive = preset.toneDrive.coerceIn(0f, 1f)
+        NativeSynth.setToneShaping(toneCutoff, toneDrive)
+        savePerformanceControlSettings()
         saveProfileEffects()
         saveProfilePerformance()
         updateDrumLibraryHeader()
@@ -6779,6 +6909,7 @@ class MainActivity : Activity() {
      * Mapeamentos MIDI continuam salvos; somente os estados transitórios são zerados.
      */
     private fun releasePhysicalMidiState() {
+        clearPerformanceState()
         val notesToRelease = ArrayList<Pair<Int, Int>>()
         synchronized(this) {
             for (channel in 0 until 16) {
@@ -7499,8 +7630,23 @@ class MainActivity : Activity() {
         openName = "Teclado MIDI"
     }
 
+    override fun onPause() {
+        clearPerformanceState()
+        releasePhysicalMidiState()
+        synthPianoKeyboard?.releaseAll()
+        if (ready) NativeSynth.panic()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         activityDestroyed = true
+        clearPerformanceState()
+        synchronized(performanceClockLock) {
+            performanceClockHandler?.removeCallbacksAndMessages(null)
+            performanceClockHandler = null
+            performanceClockThread?.quitSafely()
+            performanceClockThread = null
+        }
         outputRouteRequest.incrementAndGet()
         outputRouteExecutor.shutdownNow()
         diagnosticsExecutor.shutdownNow()
