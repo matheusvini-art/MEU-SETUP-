@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private var keyboardScreen: View? = null
     private var performanceScreen: View? = null
     private var libraryScreen: View? = null
+    private var performanceScreenRefresh: (() -> Unit)? = null
     private var masterFader: VerticalFader? = null
     private var masterValueLabel: TextView? = null
     private var masterMuteButton: TextView? = null
@@ -2284,15 +2285,19 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(9), dp(12), dp(10))
         }
         rhythmCard.addView(label("CONTROLE RÍTMICO", 11, amber, true))
-        fun addPerformanceSlider(title: String, initial: Int, maxValue: Int, suffix: String, onChange: (Int) -> Unit) {
+        fun addPerformanceSlider(
+            title: String, initial: Int, maxValue: Int, suffix: String,
+            minValue: Int = 0, onChange: (Int) -> Unit
+        ) {
             val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val value = label(initial.toString() + suffix, 10, ink, true)
             header.addView(label(title, 10, ink, true), LinearLayout.LayoutParams(0, dp(24), 1f))
             header.addView(value)
             rhythmCard.addView(header, LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(5) })
             rhythmCard.addView(SeekBar(this).apply {
+                min = minValue
                 max = maxValue
-                progress = initial.coerceIn(0, maxValue)
+                progress = initial.coerceIn(minValue, maxValue)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                         value.text = progress.toString() + suffix
@@ -2306,12 +2311,16 @@ class MainActivity : Activity() {
                 })
             }, LinearLayout.LayoutParams(-1, dp(38)))
         }
-        addPerformanceSlider("ANDAMENTO", performanceTempo, 240, " BPM") {
-            performanceTempo = it.coerceAtLeast(30)
+        addPerformanceSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
+            performanceTempo = it
             savePerformanceControlSettings()
         }
-        addPerformanceSlider("GATE / DURAÇÃO", performanceGate, 100, "%") {
-            performanceGate = it.coerceAtLeast(10)
+        addPerformanceSlider("GATE / DURAÇÃO", performanceGate, 100, "%", 10) {
+            performanceGate = it
+            savePerformanceControlSettings()
+        }
+        addPerformanceSlider("SWING", performanceSwing, 70, "%") {
+            performanceSwing = it
             savePerformanceControlSettings()
         }
         content.addView(rhythmCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
@@ -2363,6 +2372,7 @@ class MainActivity : Activity() {
             minHeight = dp(48)
             setOnClickListener { showAdvancedPerformanceControls() }
         }, LinearLayout.LayoutParams(-1, dp(50)))
+        performanceScreenRefresh = { refresh() }
         refresh()
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
@@ -2596,6 +2606,7 @@ class MainActivity : Activity() {
             updateCategoryStrip()
         }
         if (mainScreen == 2) toneNameLabel?.text = activeToneName.ifBlank { Presets.list[selectedPreset].name }
+        if (mainScreen == 3) performanceScreenRefresh?.invoke()
     }
 
     private fun setPadSensitivity(value: Float) {
