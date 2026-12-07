@@ -61,7 +61,8 @@ static std::atomic<uint64_t> g_eventDropped{0};
 
 static fluid_settings_t* g_set = nullptr;
 static fluid_synth_t* g_syn = nullptr;
-static int g_sf[2] = {-1, -1};
+static constexpr int MAX_SOUND_FONTS = 10;
+static int g_sf[MAX_SOUND_FONTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 struct StreamErrorContext { uint64_t generation; };
 static StreamErrorContext* g_streamErrorContext = nullptr; // vive até AAudioStream_close concluir os callbacks.
 static std::atomic<uint64_t> g_routeGeneration{1};
@@ -225,11 +226,11 @@ static void apply(const Ev& e) {
         case EV_PROG: {
             // Se o SoundFont solicitado não carregou, usa o outro que estiver disponível.
             int sfIndex = e.a;
-            if (sfIndex < 0 || sfIndex >= 2 || g_sf[sfIndex] < 0) {
-                const int alternate = (sfIndex == 0) ? 1 : 0;
+            if (sfIndex < 0 || sfIndex >= MAX_SOUND_FONTS || g_sf[sfIndex] < 0) {
+                const int alternate = (g_sf[0] >= 0) ? 0 : 1;
                 if (g_sf[alternate] >= 0) sfIndex = alternate;
             }
-            if (sfIndex >= 0 && sfIndex < 2 && g_sf[sfIndex] >= 0) {
+            if (sfIndex >= 0 && sfIndex < MAX_SOUND_FONTS && g_sf[sfIndex] >= 0) {
                 const int bank = (e.ch == 9) ? 128 : 0;
                 int rc = fluid_synth_program_select(g_syn, e.ch, g_sf[sfIndex], bank, e.b);
                 if (rc != 0)
@@ -992,6 +993,7 @@ JNIEXPORT jboolean JNICALL Java_com_keysworship_NativeSynth_nativeInit(
 
     const char* gmPath = env->GetStringUTFChars(gm, nullptr);
     const char* kawaiPath = env->GetStringUTFChars(kawai, nullptr);
+    for (int i = 0; i < MAX_SOUND_FONTS; ++i) g_sf[i] = -1;
     g_sf[0] = fluid_synth_sfload(g_syn, gmPath, 1);
     g_sf[1] = fluid_synth_sfload(g_syn, kawaiPath, 1);
     env->ReleaseStringUTFChars(gm, gmPath);
@@ -1102,6 +1104,79 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeTestTone(
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
         JNIEnv*, jobject, jint type, jint channel, jint a, jint b) {
     if (g_syn) push(Ev{type, channel, a, b});
+}
+
+JNIEXPORT jint JNICALL Java_com_keysworship_NativeSynth_nativeLoadExtraSoundFont(
+        JNIEnv* env, jobject, jstring path) {
+    if (!path) return -1;
+    const char* rawPath = env->GetStringUTFChars(path, nullptr);
+    if (!rawPath) return -1;
+    const std::string filePath(rawPath);
+    env->ReleaseStringUTFChars(path, rawPath);
+
+    // AudioTrack compartilha este mutex; para AAudio, o stream é pausado
+    // durante o carregamento para não concorrer com o callback em tempo real.
+    std::lock_guard<std::mutex> lock(g_mx);
+    if (!g_syn) return -1;
+
+    int slot = -1;
+    for (int i = 2; i < MAX_SOUND_FONTS; ++i) {
+        if (g_sf[i] < 0) { slot = i; break; }
+    }
+    if (slot < 0) {
+        LOGE("Limite de SoundFonts extras atingido");
+        return -1;
+    }
+
+    const bool hadAaudioStream = (g_stream != nullptr);
+    const bool wasMuted = g_outputMuted.load(std::memory_order_acquire);
+    if (hadAaudioStream) {
+        g_outputMuted.store(true, std::memory_order_release);
+        closeStream();
+    }
+
+    for (int ch = 0; ch < 16; ++ch) fluid_synth_all_sounds_off(g_syn, ch);
+
+    const int soundFontId = fluid_synth_sfload(g_syn, filePath.c_str(), 0);
+    if (soundFontId >= 0) {
+        g_sf[slot] = soundFontId;
+        LOG("SoundFont extra carregado: slot=%d id=%d arquivo=%s",
+            slot, soundFontId, filePath.c_str());
+    } else {
+        LOGE("SoundFont inválido ou incompatível: %s", filePath.c_str());
+    }
+
+    if (hadAaudioStream) {
+        bool opened = openStream();
+        if (!opened) {
+            LOGE("Rota anterior não reabriu; tentando áudio automático");
+            g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+            opened = openStream();
+        }
+        if (opened && g_stream) {
+            aaudio_result_t startResult = AAudioStream_requestStart(g_stream);
+            if (startResult != AAUDIO_OK) {
+                LOGE("Falha ao retomar AAudio após carregar SoundFont: %d", startResult);
+                closeStream();
+                g_outputDeviceId.store(AAUDIO_UNSPECIFIED, std::memory_order_release);
+                if (openStream() && g_stream)
+                    startResult = AAudioStream_requestStart(g_stream);
+            }
+            if (startResult != AAUDIO_OK) {
+                g_routeFailed.store(true, std::memory_order_release);
+                g_outputMuted.store(true, std::memory_order_release);
+                LOGE("Saída não retomou depois de carregar SoundFont");
+            } else {
+                g_routeFailed.store(false, std::memory_order_release);
+                g_outputMuted.store(wasMuted, std::memory_order_release);
+            }
+        } else {
+            g_routeFailed.store(true, std::memory_order_release);
+            g_outputMuted.store(true, std::memory_order_release);
+        }
+    }
+
+    return soundFontId >= 0 ? slot : -1;
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeSetPad(
@@ -1402,7 +1477,7 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeStop(JNIEnv*, jobj
     closeStream();
     if (g_syn) { delete_fluid_synth(g_syn); g_syn = nullptr; }
     if (g_set) { delete_fluid_settings(g_set); g_set = nullptr; }
-    g_sf[0] = g_sf[1] = -1;
+    for (int i = 0; i < MAX_SOUND_FONTS; ++i) g_sf[i] = -1;
     g_activeDeviceId = 0;
     g_activeSharedOutput.store(false, std::memory_order_release);
     g_trackBackendRequested.store(false, std::memory_order_release);
