@@ -3039,8 +3039,17 @@ class MainActivity : Activity() {
                         val index = stageSetlist.indexOfFirst { it.songName.equals(incoming.songName, true) }
                         if (index >= 0) stageSetlist[index] = incoming else stageSetlist.add(incoming)
                     }
+                    val referencedSnapshots = stageSetlist.filter { it.custom }.map { it.toneName }.toSet()
+                    userTonePresets.removeAll {
+                        it.name.startsWith("SETLIST ") && it.name !in referencedSnapshots
+                    }
+                    persistUserTonePresets()
                     saveStageSetlist()
-                    Toast.makeText(this, imported.size.toString() + " músicas importadas", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this,
+                        imported.size.toString() + " músicas importadas. SoundFonts externos precisam estar nos mesmos slots.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     showStageSetlist()
                 }
             }
