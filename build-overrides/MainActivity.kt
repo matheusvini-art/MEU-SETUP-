@@ -1104,19 +1104,6 @@ class MainActivity : Activity() {
             ?.id ?: 0
     }
 
-    private fun preferredKeyboardOutputId(): Int? {
-        // O P2 de áudio do SMK é apresentado ao Android como uma saída USB.
-        // O P10 é apenas a conexão de sustain e não participa desta rota.
-        return outputChoices.firstOrNull {
-            it.deviceId > 0 && (
-                it.label.contains("SMK", true) ||
-                it.label.contains("M-VAVE", true) ||
-                it.label.contains("M VAVE", true) ||
-                it.label.startsWith("Saída de áudio USB")
-            )
-        }?.deviceId
-    }
-
     private fun selectedOutputLabel(): String =
         outputChoices.firstOrNull { it.deviceId == selectedOutputDeviceId }?.label
             ?: if (selectedOutputDeviceId <= 0) "Automático · Android"
@@ -1232,21 +1219,22 @@ class MainActivity : Activity() {
     private fun onAudioDevicesChanged() {
         outputChoices = queryOutputChoices()
 
+        var manualRouteWasLost = false
         if (outputManuallySelected) {
             val selectedStillAvailable = selectedOutputDeviceId <= 0 ||
                 outputChoices.any { it.deviceId == selectedOutputDeviceId }
             if (!selectedStillAvailable) {
                 selectedOutputDeviceId = -1
                 outputManuallySelected = false
+                manualRouteWasLost = true
             }
         }
 
         // Em AUTO, não fixa um dispositivo. O Android administra a rota ativa.
-        // Só renegocia explicitamente quando uma rota manual foi desconectada.
+        // Se a rota manual sumiu, limpa a preferência anterior do motor.
         if (!outputManuallySelected && ready) {
-            val wasPinned = selectedOutputDeviceId > 0
             selectedOutputDeviceId = -1
-            if (wasPinned) {
+            if (manualRouteWasLost) {
                 requestOutputRoute(-1, "Rota automática Android restaurada")
             }
         }
