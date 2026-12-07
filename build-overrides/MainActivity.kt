@@ -6265,16 +6265,14 @@ class MainActivity : Activity() {
     private fun setSoftwareArp(enabled: Boolean) {
         if (enabled && softwareRepeatEnabled) softwareRepeatEnabled = false
         softwareArpEnabled = enabled
-        synchronized(performanceHeldNotes) { performanceHeldNotes.clear() }
-        stopPerformanceTicker()
+        clearPerformanceState()
         savePerformanceControlSettings()
     }
 
     private fun setSoftwareRepeat(enabled: Boolean) {
         if (enabled && softwareArpEnabled) softwareArpEnabled = false
         softwareRepeatEnabled = enabled
-        synchronized(performanceHeldNotes) { performanceHeldNotes.clear() }
-        stopPerformanceTicker()
+        clearPerformanceState()
         savePerformanceControlSettings()
     }
 
