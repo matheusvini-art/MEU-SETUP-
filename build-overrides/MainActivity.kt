@@ -58,7 +58,7 @@ class MainActivity : Activity() {
     private val card = Color.parseColor("#171F2A")
     private val muted = Color.parseColor("#9AA8B8")
     private lateinit var dot: View
-    private lateinit var status: TextView
+    private lateinit var statusLabel: TextView
     private lateinit var info: TextView
     private lateinit var grid: LinearLayout
     private val drumPadViews = mutableMapOf<Int, TextView>()
@@ -1598,8 +1598,8 @@ class MainActivity : Activity() {
             }
         }
         line.addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(5) })
-        status = label("CONECTANDO", 9, ink, true)
-        line.addView(status)
+        statusLabel = label("CONECTANDO", 9, ink, true)
+        line.addView(statusLabel)
         connection.addView(line)
         info = label("USB / MIDI", 8, secondary, false).apply { setPadding(dp(12), dp(3), 0, 0) }
         connection.addView(info)
@@ -1732,7 +1732,7 @@ class MainActivity : Activity() {
         drumKitButton = smkAction(drumKits[selectedDrumKit].name, amber).apply {
             textSize = 10f
             setOnClickListener {
-                drumPresetLibraryVisible = true
+                drumPresetLibraryVisible = !drumPresetLibraryVisible
                 updateDrumLibraryHeader()
                 renderGrid()
             }
@@ -1931,6 +1931,7 @@ class MainActivity : Activity() {
     private fun buildKeyboardScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
+        if (selectedToneCategory == "TODOS") selectedToneCategory = "PIANO"
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -4022,7 +4023,7 @@ class MainActivity : Activity() {
     }
 
     private fun status(text: String, ok: Boolean) {
-        if (::status.isInitialized) status.text = text
+        if (::statusLabel.isInitialized) statusLabel.text = text
         if (::dot.isInitialized) dot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (ok) Color.parseColor("#3DDC84") else Color.parseColor("#FF5555"))
