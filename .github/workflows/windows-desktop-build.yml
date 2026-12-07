@@ -79,6 +79,28 @@ jobs:
           $fluidDll = Get-ChildItem -Path $publish -Filter "*fluidsynth*.dll" -File | Select-Object -First 1
           if ($null -eq $fluidDll) { throw "DLL do FluidSynth não foi incluída no pacote." }
 
+          # FluidSynth foi compilado com o runtime dinâmico do MSVC. Inclua o
+          # runtime app-local para que o programa também abra em PCs sem
+          # o Visual C++ Redistributable previamente instalado.
+          $vsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path $vsWhere)) { throw "vswhere.exe não foi encontrado para localizar o runtime do Visual C++." }
+          $vsInstall = & $vsWhere -latest -products * -property installationPath
+          if ([string]::IsNullOrWhiteSpace($vsInstall)) { throw "Instalação do Visual Studio não encontrada." }
+          $redistRoot = Join-Path $vsInstall "VC\Redist\MSVC"
+          $crtFolder = Get-ChildItem -Path $redistRoot -Directory -Recurse |
+            Where-Object { $_.Name -eq "Microsoft.VC143.CRT" -and $_.FullName -match "[\\/]x64[\\/]Microsoft\.VC143\.CRT$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($null -eq $crtFolder) { throw "Runtime x64 do Visual C++ (VC143) não encontrado." }
+          Get-ChildItem -Path $crtFolder.FullName -File | Copy-Item -Destination $publish -Force
+
+          $requiredCrt = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+          foreach ($runtimeFile in $requiredCrt) {
+            if (!(Test-Path (Join-Path $publish $runtimeFile))) {
+              throw "Runtime obrigatório não incluído: $runtimeFile"
+            }
+          }
+
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE "desktop\KeysWorshipPC\README-PC.txt") $publish -Force
           Get-ChildItem $publish | Select-Object Name, Length | Format-Table
 
