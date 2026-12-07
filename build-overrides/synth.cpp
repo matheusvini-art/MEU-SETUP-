@@ -646,77 +646,121 @@ static uint64_t stopRecordingInternal() {
     return g_recDropped.load(std::memory_order_acquire);
 }
 
+static void renderPadBusInto(float* destination, int32_t frames, int32_t destinationOffsetFrames) {
+    if (!destination || frames <= 0 || !g_padSyn) return;
+    const int capacity = static_cast<int>(g_padRenderBuffer.size() / 2);
+    if (capacity <= 0) return;
+
+    int offset = 0;
+    while (offset < frames) {
+        const int count = std::min(capacity, frames - offset);
+        const size_t sampleCount = static_cast<size_t>(count) * 2;
+        std::fill(g_padRenderBuffer.begin(), g_padRenderBuffer.begin() + sampleCount, 0.0f);
+
+        const int rc = fluid_synth_write_float(
+            g_padSyn, count,
+            g_padRenderBuffer.data(), 0, 2,
+            g_padRenderBuffer.data(), 1, 2
+        );
+        if (rc != 0) {
+            std::fill(g_padRenderBuffer.begin(), g_padRenderBuffer.begin() + sampleCount, 0.0f);
+        } else {
+            processCustomPads(g_padRenderBuffer.data(), count);
+            processEffects(g_padRenderBuffer.data(), count, true);
+        }
+
+        const int targetOffset = (destinationOffsetFrames + offset) * 2;
+        for (size_t i = 0; i < sampleCount; ++i) {
+            destination[targetOffset + static_cast<int>(i)] += g_padRenderBuffer[i];
+        }
+        offset += count;
+    }
+}
+
 static aaudio_data_callback_result_t onAudio(AAudioStream*, void*, void* audio, int32_t frames) {
-    if (!g_syn || !audio || frames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    if (!g_syn || !g_padSyn || !audio || frames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
     drainEvents();
 
     if (g_format == AAUDIO_FORMAT_PCM_FLOAT) {
-        const int rc = fluid_synth_write_float(g_syn, frames, audio, 0, 2, audio, 1, 2);
-        if (rc == 0) {
-            processCustomPads(static_cast<float*>(audio), frames);
-            processEffects(static_cast<float*>(audio), frames);
-        } else {
-            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
-        }
-        // O ganho master controla o instrumento, os pads e os efeitos.
-        const float masterGain = g_masterGain.load(std::memory_order_acquire);
         auto* mixed = static_cast<float*>(audio);
-        for (int i = 0; i < frames * 2; ++i) {
-            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i] * masterGain));
-        }
-        // Tom de diagnóstico independente do master para verificar a rota mesmo com master em zero.
-        renderTestTone(mixed, frames);
-        for (int i = 0; i < frames * 2; ++i) {
-            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i]));
-        }
-        recordFloatSamples(static_cast<const float*>(audio), frames);
-        if (g_outputMuted.load(std::memory_order_acquire)) {
+        const int keyRc = fluid_synth_write_float(g_syn, frames, mixed, 0, 2, mixed, 1, 2);
+        if (keyRc != 0) {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+        } else {
+            // Efeitos de teclado são calculados antes de somar bateria e pads.
+            processEffects(mixed, frames, false);
         }
+
+        // O segundo barramento é renderizado e processado separadamente.
+        renderPadBusInto(mixed, frames, 0);
+
+        const float masterGain = g_masterGain.load(std::memory_order_acquire);
+        for (int i = 0; i < frames * 2; ++i)
+            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i] * masterGain));
+
+        renderTestTone(mixed, frames);
+        for (int i = 0; i < frames * 2; ++i)
+            mixed[i] = std::max(-1.0f, std::min(1.0f, mixed[i]));
+
+        recordFloatSamples(mixed, frames);
+        if (g_outputMuted.load(std::memory_order_acquire))
+            memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+
         g_audioPeakPercent.store(measurePeakPercent(static_cast<const float*>(audio), frames),
                                  std::memory_order_release);
     } else if (g_format == AAUDIO_FORMAT_PCM_I16) {
         auto* out = static_cast<int16_t*>(audio);
-        const int capacity = static_cast<int>(g_floatBuffer.size() / 2);
+        const int capacity = std::min(
+            static_cast<int>(g_floatBuffer.size() / 2),
+            static_cast<int>(g_padRenderBuffer.size() / 2)
+        );
         if (capacity <= 0) {
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
             return AAUDIO_CALLBACK_RESULT_CONTINUE;
         }
+
         int offset = 0;
         while (offset < frames) {
             const int count = std::min(capacity, frames - offset);
-            const int rc = fluid_synth_write_float(g_syn, count,
-                g_floatBuffer.data(), 0, 2, g_floatBuffer.data(), 1, 2);
-            if (rc != 0) {
-                std::fill(g_floatBuffer.begin(), g_floatBuffer.begin() + static_cast<size_t>(count) * 2, 0.0f);
+            const size_t sampleCount = static_cast<size_t>(count) * 2;
+            const int keyRc = fluid_synth_write_float(
+                g_syn, count,
+                g_floatBuffer.data(), 0, 2,
+                g_floatBuffer.data(), 1, 2
+            );
+            if (keyRc != 0) {
+                std::fill(g_floatBuffer.begin(), g_floatBuffer.begin() + sampleCount, 0.0f);
             } else {
-                processCustomPads(g_floatBuffer.data(), count);
-                processEffects(g_floatBuffer.data(), count);
+                processEffects(g_floatBuffer.data(), count, false);
             }
-            // O ganho master afeta o instrumento, mas não o tom independente de diagnóstico.
+
+            renderPadBusInto(g_floatBuffer.data(), count, 0);
+
             const float masterGain = g_masterGain.load(std::memory_order_acquire);
-            for (int i = 0; i < count * 2; ++i) {
+            for (size_t i = 0; i < sampleCount; ++i)
                 g_floatBuffer[i] *= masterGain;
-            }
+
             renderTestTone(g_floatBuffer.data(), count);
-            for (int i = 0; i < count * 2; ++i) {
+            for (size_t i = 0; i < sampleCount; ++i)
                 g_floatBuffer[i] = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
-            }
+
             recordFloatSamples(g_floatBuffer.data(), count);
-            for (int i = 0; i < count * 2; ++i) {
+            for (size_t i = 0; i < sampleCount; ++i) {
                 const float sample = std::max(-1.0f, std::min(1.0f, g_floatBuffer[i]));
-                out[static_cast<size_t>(offset) * 2 + i] = static_cast<int16_t>(lrintf(sample * 32767.0f));
+                out[static_cast<size_t>(offset) * 2 + i] =
+                    static_cast<int16_t>(lrintf(sample * 32767.0f));
             }
             offset += count;
         }
-        if (g_outputMuted.load(std::memory_order_acquire)) {
+
+        if (g_outputMuted.load(std::memory_order_acquire))
             memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
-        }
         g_audioPeakPercent.store(measurePeakPercent(static_cast<const int16_t*>(audio), frames),
                                  std::memory_order_release);
     } else {
         memset(audio, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
     }
+
     g_audioCallbackCount.fetch_add(1, std::memory_order_relaxed);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
