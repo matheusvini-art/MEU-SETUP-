@@ -6667,10 +6667,9 @@ class MainActivity : Activity() {
                     loadUserTonePresets(liveProfile)
                     Toast.makeText(
                         this,
-                        userTonePresets.size.toString() + " timbres disponíveis. SoundFonts extras precisam estar nos mesmos slots.",
+                        userTonePresets.size.toString() + " timbres disponíveis. Feche e reabra a biblioteca. SoundFonts extras precisam estar nos mesmos slots.",
                         Toast.LENGTH_LONG
                     ).show()
-                    showTonePresetManager()
                 }
             }
         }.start()
