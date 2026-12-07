@@ -1991,7 +1991,7 @@ class MainActivity : Activity() {
         }
         val columns = when {
             presetLibrary -> 3
-            drumMode -> 4
+            drumMode -> if (compactLayout) 4 else 8
             compactLayout -> 3
             else -> 6
         }
