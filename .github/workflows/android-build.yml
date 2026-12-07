@@ -16,6 +16,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Download the licensed GeneralUser GS sound bank
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets
+          BASE="https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60"
+          curl --fail --location --retry 3 "$BASE/GeneralUser-GS.sf2" -o app/src/main/assets/GeneralUser-GS.sf2
+          curl --fail --location --retry 3 "$BASE/documentation/LICENSE.txt" -o app/src/main/assets/GeneralUser-GS-LICENSE.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          font = Path("app/src/main/assets/GeneralUser-GS.sf2")
+          data = font.open("rb").read(12)
+          if data[:4] != b"RIFF" or data[8:12] != b"sfbk" or font.stat().st_size < 20_000_000:
+              raise SystemExit("SoundFont inválido ou incompleto")
+          license_file = Path("app/src/main/assets/GeneralUser-GS-LICENSE.txt")
+          if not license_file.is_file() or license_file.stat().st_size < 500:
+              raise SystemExit("Licença do SoundFont ausente")
+          print(f"SoundFont válido: {font.stat().st_size} bytes")
+          PY
+          sha256sum app/src/main/assets/GeneralUser-GS.sf2
+
       - name: Java 17
         uses: actions/setup-java@v4
         with:

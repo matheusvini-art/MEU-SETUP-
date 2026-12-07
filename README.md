@@ -8,15 +8,20 @@ Aplicativo Android de instrumentos MIDI para usar o M-VAVE SMK-37 Pro como contr
 - Android MIDI API para receber eventos do controlador USB.
 - Oboe para renderização de áudio PCM.
 - FluidSynth para instrumentos por arquivos SoundFont SF2.
+- Banco GeneralUser GS integrado como timbre inicial (General MIDI, pianos, teclas, baixos, cordas, metais e outros sons).
 - Reverb, Chorus, Delay estéreo e volume Master.
 - Seleção automática ou manual de dispositivos de áudio Android.
 - Teclado virtual de teste e 16 pads virtuais.
 - Catálogo de 128 programas General MIDI.
 - Diagnóstico básico do sintetizador, MIDI e rota de áudio.
 
-## Timbres
+## Timbres e licença
 
-O APK não embute SoundFonts de terceiros. Para tocar timbres, importe um arquivo SF2 que você tenha autorização para utilizar. O app guarda o arquivo no armazenamento privado e tenta restaurar o último SoundFont selecionado na próxima abertura. A variedade e a qualidade dos instrumentos dependem do arquivo carregado.
+O workflow baixa uma versão fixada do GeneralUser GS, de S. Christian Collins, e a inclui no APK junto com o arquivo de licença do autor. O banco upstream informa 261 presets e 13 kits de bateria; a interface atual lista os 128 programas General MIDI e usa o canal MIDI 10 para os pads. A seleção dos bancos extras de bateria ainda não está exposta na interface.
+
+O app copia o SoundFont integrado para o armazenamento privado e o carrega automaticamente na primeira abertura. Também é possível importar outros arquivos SF2 que você tenha autorização para usar. Créditos e licença do SoundFont ficam incluídos em `app/src/main/assets/GeneralUser-GS-LICENSE.txt`.
+
+Fonte e documentação do autor: https://github.com/mrbumpy409/GeneralUser-GS
 
 ## Conexão USB e saída P2
 
@@ -30,7 +35,7 @@ A tela RGB atual é apenas uma pré-visualização da interface. O controle dos 
 
 ## Gerar o APK
 
-O workflow **SMK 37 Pro — Android build** roda ao atualizar a branch `smk37-pro-clean`. Ele executa `assembleDebug`, verifica se o APK é um pacote ZIP válido, registra o SHA-256 e publica o artefato **SMK-37-Pro-APK** na execução do GitHub Actions.
+O workflow **SMK 37 Pro — Android build** roda ao atualizar a branch `smk37-pro-clean`. Ele baixa o banco integrado, executa `assembleDebug`, verifica o pacote, registra o SHA-256 e publica o artefato **SMK-37-Pro-APK** na execução do GitHub Actions.
 
 O artefato de CI é uma compilação debug, não uma certificação de funcionamento no SMK-37 Pro.
 
@@ -41,6 +46,7 @@ O artefato de CI é uma compilação debug, não uma certificação de funcionam
 3. Reconexão depois de retirar e recolocar o USB.
 4. Reprodução sustentada, troca de timbres e efeitos sem interrupções.
 5. Protocolo RGB V016 antes de implementar transmissão de comandos aos LEDs físicos.
+6. Seleção de bancos alternativos de bateria da GeneralUser GS pela interface.
 
 ## Requisitos de compilação
 

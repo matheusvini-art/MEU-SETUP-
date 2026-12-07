@@ -131,20 +131,42 @@ class MainActivity : ComponentActivity() {
         outputExecutor.execute {
             val started = runCatching { audioEngine.nativeStart(-1) }.getOrDefault(false)
             if (started) {
-                val savedName = getSharedPreferences("smk37pro_settings", MODE_PRIVATE)
-                    .getString("active_soundfont", null)
-                val savedFont = savedName?.let { File(File(filesDir, "soundfonts"), it) }
-                if (savedFont?.isFile == true) {
-                    val restored = runCatching {
-                        audioEngine.nativeLoadSoundFont(savedFont.absolutePath) >= 0
+                val preferences = getSharedPreferences("smk37pro_settings", MODE_PRIVATE)
+                val savedName = preferences.getString("active_soundfont", null)
+                val soundFontDirectory = File(filesDir, "soundfonts").apply { mkdirs() }
+                val savedFont = savedName?.let { File(soundFontDirectory, it) }
+                val fontToLoad = if (savedFont?.isFile == true) {
+                    savedFont
+                } else {
+                    runCatching {
+                        val bundledFont = File(soundFontDirectory, "GeneralUser-GS.sf2")
+                        if (!bundledFont.isFile) {
+                            assets.open("GeneralUser-GS.sf2").use { input ->
+                                bundledFont.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        }
+                        bundledFont
+                    }.onFailure { error ->
+                        log("Banco de timbres integrado indisponível: ${error.message}")
+                    }.getOrNull()
+                }
+
+                if (fontToLoad?.isFile == true) {
+                    val loaded = runCatching {
+                        audioEngine.nativeLoadSoundFont(fontToLoad.absolutePath) >= 0
                     }.getOrDefault(false)
-                    if (restored) {
+                    if (loaded) {
+                        preferences.edit().putString("active_soundfont", fontToLoad.name).apply()
                         mainHandler.post {
-                            soundFontNameState.value = savedFont.name
-                            operationState.value = "SoundFont restaurado: ${savedFont.name}"
+                            soundFontNameState.value = fontToLoad.name
+                            operationState.value = if (savedFont?.isFile == true) {
+                                "SoundFont restaurado: ${fontToLoad.name}"
+                            } else {
+                                "Banco integrado GeneralUser GS carregado."
+                            }
                         }
                     } else {
-                        log("Não foi possível restaurar o SoundFont salvo.")
+                        log("FluidSynth não conseguiu carregar: ${fontToLoad.name}")
                     }
                 }
             }
@@ -696,10 +718,12 @@ private fun InstrumentsScreen(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             PageTitle("BIBLIOTECA DE TIMBRES", "128 programas General MIDI · seleção pelo SoundFont ativo")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onImportSoundFont) { Text("Importar SoundFont SF2") }
+                Button(onClick = onImportSoundFont) { Text("Importar outro SF2") }
                 Text(soundFontName ?: "Nenhum SF2 carregado", color = Color(0xFFFFC266), fontSize = 11.sp,
                     modifier = Modifier.align(Alignment.CenterVertically))
             }
+            Text("Banco integrado: GeneralUser GS · S. Christian Collins · licença incluída.",
+                color = Color(0xFF9EA5B8), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
             if (soundFontName == null) {
                 Text("Para ouvir instrumentos reais, importe um arquivo SF2 que você tenha autorização para usar.",
                     color = Color(0xFF9EA5B8), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
