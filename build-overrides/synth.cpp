@@ -50,8 +50,8 @@ int fluid_synth_all_sounds_off(fluid_synth_t*, int);
 int fluid_synth_all_notes_off(fluid_synth_t*, int);
 }
 
-#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KeysSynth", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KeysSynth", __VA_ARGS__)
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KeysWorship", __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KeysWorship", __VA_ARGS__)
 
 enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS, EV_PROG_BANK, EV_CHANNEL_PRESSURE, EV_KEY_PRESSURE };
 static constexpr int PAD_CHANNEL = 14;
