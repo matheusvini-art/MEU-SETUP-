@@ -486,6 +486,8 @@ class MainActivity : Activity() {
     private val faderTargets = arrayOf("MASTER", "PAD_VOLUME", "REVERB", "DELAY")
     private val faderTargetLabels = arrayOf("Volume master", "Camada ambiente", "Reverb", "Delay")
     private val faderBindings = arrayOfNulls<KnobBinding>(4)
+    private val faderPickupArmed = BooleanArray(4)
+    private val faderLastMidiValues = IntArray(4) { -1 }
     private val faderTargetStatus = arrayOfNulls<TextView>(4)
     @Volatile private var pendingFaderLearn = -1
     private val knobBindings = arrayOfNulls<KnobBinding>(8)
@@ -4724,7 +4726,11 @@ class MainActivity : Activity() {
         for (index in 0 until 4) {
             val cc = faderPreferences.getInt("f${index + 1}_cc", -1)
             val channel = faderPreferences.getInt("f${index + 1}_channel", -1)
-            if (cc in 0..127 && channel in 0..15) faderBindings[index] = KnobBinding(channel, cc)
+            if (cc in 0..127 && channel in 0..15) {
+                faderBindings[index] = KnobBinding(channel, cc)
+                faderPickupArmed[index] = true
+            }
+            faderLastMidiValues[index] = -1
         }
         // Um mesmo CC físico nunca controla dois destinos.
         for (faderIndex in 0 until 4) {
@@ -4962,6 +4968,8 @@ class MainActivity : Activity() {
             val binding = KnobBinding(channel, controller)
             removeDuplicatePhysicalBinding(channel, controller, keepFader = faderLearning)
             faderBindings[faderLearning] = binding
+            faderPickupArmed[faderLearning] = true
+            faderLastMidiValues[faderLearning] = -1
             faderPreferences.edit()
                 .putInt("f${faderLearning + 1}_cc", controller)
                 .putInt("f${faderLearning + 1}_channel", channel).apply()
@@ -5045,7 +5053,29 @@ class MainActivity : Activity() {
 
     private fun applyFaderValue(index: Int, midiValue: Int) {
         if (index !in 0 until 4) return
-        val amount = midiValue.coerceIn(0, 127) / 127f
+        val safeValue = midiValue.coerceIn(0, 127)
+        val amount = safeValue / 127f
+
+        // Soft takeover evita saltos quando o usuário carrega uma cena com níveis diferentes.
+        if (faderPickupArmed[index]) {
+            val current = when (faderTargets[index]) {
+                "MASTER" -> (masterLevel / 1.5f).coerceIn(0f, 1f)
+                "PAD_VOLUME" -> padVolume.coerceIn(0f, 1f)
+                "REVERB" -> reverbLevel.coerceIn(0f, 1f)
+                "DELAY" -> delayLevel.coerceIn(0f, 1f)
+                else -> 0f
+            }
+            val previous = faderLastMidiValues[index]
+            val closeEnough = kotlin.math.abs(amount - current) <= 0.035f
+            val crossed = previous >= 0 &&
+                ((previous / 127f - current) * (amount - current) <= 0f)
+            faderLastMidiValues[index] = safeValue
+            if (!closeEnough && !crossed) return
+            faderPickupArmed[index] = false
+            ui.post { faderTargetStatus[index]?.text = "Controle assumido" }
+        } else {
+            faderLastMidiValues[index] = safeValue
+        }
         when (faderTargets[index]) {
             "MASTER" -> setMasterLevel(amount * 1.5f)
             "PAD_VOLUME" -> {
