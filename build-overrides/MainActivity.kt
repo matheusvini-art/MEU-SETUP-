@@ -1776,7 +1776,14 @@ class MainActivity : Activity() {
                 renderGrid()
             }
         }
-        side.addView(drumKitButton, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(7) })
+        side.addView(drumKitButton, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(5) })
+        val padPackButton = smkAction("PACK: " + selectedPadPackName, Color.parseColor("#36C9A5")).apply {
+            textSize = 9f
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setOnClickListener { showDrumPadPackManager() }
+        }
+        side.addView(padPackButton, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
 
         side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
         val padVolumeLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
@@ -2427,7 +2434,7 @@ class MainActivity : Activity() {
 
         val itemCount = when {
             presetLibrary -> filteredKitIndices.size
-            drumMode -> 12
+            drumMode -> 16
             else -> filteredToneIndices.size
         }
         if (itemCount == 0) {
@@ -2454,7 +2461,7 @@ class MainActivity : Activity() {
         val rows = (itemCount + columns - 1) / columns
         val rowHeight = when {
             presetLibrary -> 84
-            drumMode -> if (tightLandscape) 70 else 94
+            drumMode -> if (tightLandscape) 62 else 78
             compactLayout -> 78
             else -> 86
         }
@@ -2561,7 +2568,7 @@ class MainActivity : Activity() {
             gridSubtitle.text = if (drumEditMode)
                 "Modo de edição ativo · toque em um pad para configurar"
             else
-                "Kit " + drumKits[selectedDrumKit].name + " · 12 pads prontos para tocar"
+                "Pack " + selectedPadPackName + " · 16 pads prontos para tocar"
             drumKitButton.text = drumKits[selectedDrumKit].name
             editPadsButton.visibility = View.VISIBLE
             editPadsButton.text = if (drumEditMode) "CONCLUIR" else "EDITAR PADS"
@@ -4664,7 +4671,7 @@ class MainActivity : Activity() {
     }
 
     private fun playDrumPad(index: Int) {
-        if (index !in 0..11) return
+        if (index !in 0..15) return
         animateDrumPad(index, true, 190L)
         try { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Exception) {}
         if (customPadSamples.containsKey(index)) {
@@ -4682,8 +4689,9 @@ class MainActivity : Activity() {
     private fun drumPadTitle(index: Int): String =
         customPadSamples[index]?.title
             ?: customPadLabels[index]
-            ?: drumPads.firstOrNull { it.note == drumPadNote(index) }?.name
-            ?: drumPads[index].name
+            ?: if (customPadNotes.containsKey(index))
+                drumPads.firstOrNull { it.note == drumPadNote(index) }?.name ?: drumPads[index].name
+            else drumPads[index].name
 
     private fun configureDrumPad(index: Int) {
         if (!ready) {
@@ -4691,7 +4699,8 @@ class MainActivity : Activity() {
             return
         }
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions.add("ESCOLHER SOM DO KIT (BUMBO, CAIXA...)" to { choosePadKitSound(index) })
+        actions.add("APRENDER PAD FÍSICO DO SMK-37" to { startPhysicalPadLearn(index) })
+        actions.add("ESCOLHER FUNÇÃO / SOM DO KIT" to { choosePadKitSound(index) })
         actions.add("IMPORTAR ÁUDIO DO APARELHO" to { requestPadAudio(index) })
         actions.add("RENOMEAR PAD" to { renameDrumPad(index) })
         actions.add("PERSONALIZAR COR DO PAD" to { showPadColorPicker(index) })
