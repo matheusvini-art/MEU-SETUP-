@@ -2256,8 +2256,10 @@ class MainActivity : Activity() {
         }
         val main = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(panel, edge, 1, 11)
-            setPadding(dp(9), dp(8), dp(9), dp(7))
+            background = gradientSurface(
+                Color.parseColor("#1A2B3E"), Color.parseColor("#111D2B"), edge, 1, 15
+            )
+            setPadding(dp(11), dp(10), dp(11), dp(9))
         }
         val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titleColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2266,8 +2268,11 @@ class MainActivity : Activity() {
         titleColumn.addView(gridTitle)
         titleColumn.addView(gridSubtitle)
         heading.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(label("BANK 01", 9, amber, true))
-        main.addView(heading, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
+        heading.addView(label("16 SLOTS", 8, Color.parseColor("#78DFF4"), true).apply {
+            background = rounded(Color.parseColor("#193B50"), Color.parseColor("#39718A"), 1, 8)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+        })
+        main.addView(heading, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(7) })
 
         val padCategories = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         categoryStrip = padCategories
@@ -2291,10 +2296,12 @@ class MainActivity : Activity() {
 
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(panel, edge, 1, 11)
-            setPadding(dp(10), dp(9), dp(10), dp(8))
+            background = gradientSurface(
+                Color.parseColor("#1A2A3C"), Color.parseColor("#121D2A"), edge, 1, 15
+            )
+            setPadding(dp(11), dp(10), dp(11), dp(9))
         }
-        side.addView(label("CONFIGURAÇÃO", 9, secondary, true))
+        side.addView(label("PAINEL DE CONTROLE", 10, Color.parseColor("#78DFF4"), true))
         side.addView(label("KIT ATUAL", 9, secondary, true).apply { setPadding(0, dp(8), 0, dp(4)) })
         drumKitButton = smkAction(drumKits[selectedDrumKit].name, amber).apply {
             textSize = 10f
@@ -2324,7 +2331,11 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         side.addView(padAnimationStatusLabel)
-
+        side.addView(View(this).apply { setBackgroundColor(Color.parseColor("#30445A")) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(4); bottomMargin = dp(7)
+            })
+        side.addView(label("DINÂMICA", 9, Color.parseColor("#78DFF4"), true))
         side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
         val padVolumeLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
         padVolumeValueLabel = padVolumeLabel
@@ -2365,6 +2376,10 @@ class MainActivity : Activity() {
             })
         }
         side.addView(sensitivity, LinearLayout.LayoutParams(-1, dp(48)))
+        side.addView(View(this).apply { setBackgroundColor(Color.parseColor("#30445A")) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(7); bottomMargin = dp(7)
+            })
         side.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
         editPadsButton = smkAction("✎  EDITAR PAD", amber).apply {
             textSize = 9f
@@ -2391,8 +2406,10 @@ class MainActivity : Activity() {
         }
         val master = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(panel, edge, 1, 11)
-            setPadding(dp(10), dp(9), dp(10), dp(8))
+            background = gradientSurface(
+                Color.parseColor("#1B2B3E"), Color.parseColor("#111C2A"), edge, 1, 15
+            )
+            setPadding(dp(11), dp(10), dp(11), dp(9))
         }
         master.addView(label("VOLUME MASTER", 10, ink, true))
         masterValueLabel = label((masterLevel * 100f).toInt().toString() + "%", 25, amber, true).apply {
@@ -2446,8 +2463,10 @@ class MainActivity : Activity() {
 
         val rack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#131820"), edge, 1, 11)
-            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = gradientSurface(
+                Color.parseColor("#172638"), Color.parseColor("#0F1926"), edge, 1, 15
+            )
+            setPadding(dp(10), dp(9), dp(10), dp(9))
         }
 
         val targetRow = LinearLayout(this).apply {
@@ -2489,8 +2508,10 @@ class MainActivity : Activity() {
         ): LinearLayout {
             val cardView = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(Color.parseColor("#181D25"), edge, 1, 11)
-                setPadding(dp(9), dp(9), dp(9), dp(8))
+                background = gradientSurface(
+                    Color.parseColor("#202F42"), Color.parseColor("#172333"), edge, 1, 13
+                )
+                setPadding(dp(10), dp(10), dp(10), dp(9))
             }
             val top = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2678,8 +2699,10 @@ class MainActivity : Activity() {
 
         val toggleCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(panel, edge, 1, 11)
-            setPadding(dp(10), dp(9), dp(10), dp(10))
+            background = gradientSurface(
+                Color.parseColor("#1A2A3D"), Color.parseColor("#121E2D"), edge, 1, 14
+            )
+            setPadding(dp(12), dp(10), dp(12), dp(11))
         }
         toggleCard.addView(label("EXECUÇÃO E HARMONIA", 11, amber, true))
         val rowA = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2867,8 +2890,10 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = rounded(panel, edge, 1, 12)
-                setPadding(dp(13), dp(10), dp(10), dp(10))
+                background = gradientSurface(
+                    Color.parseColor("#1C2D41"), Color.parseColor("#142233"), edge, 1, 14
+                )
+                setPadding(dp(13), dp(11), dp(11), dp(11))
             }
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             texts.addView(label(title, 13, ink, true))
