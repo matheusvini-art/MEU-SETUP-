@@ -30,6 +30,7 @@ object NativeSynth {
     private external fun nativeSetCustomPadVolume(pad: Int, volume: Float)
     private external fun nativeSetEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
     private external fun nativeSetPadEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean)
+    private external fun nativeSetToneShaping(cutoff: Float, drive: Float)
     private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
     private external fun nativeClearCustomPad(pad: Int)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
@@ -72,6 +73,9 @@ object NativeSynth {
     /** Efeitos exclusivos do barramento dos pads e bateria. */
     fun setPadEffects(reverb: Float, delay: Float, reverbEnabled: Boolean, delayEnabled: Boolean) =
         nativeSetPadEffects(reverb.coerceIn(0f, 1f), delay.coerceIn(0f, 1f), reverbEnabled, delayEnabled)
+    /** Filtro passa-baixa e saturação do barramento melódico. */
+    fun setToneShaping(cutoff: Float, drive: Float) =
+        nativeSetToneShaping(cutoff.coerceIn(0f, 1f), drive.coerceIn(0f, 1f))
     fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
         nativeLoadCustomPad(pad, samples, sampleRate)
     fun playCustomPad(pad: Int) = nativeEvent(PAD_PLAY, pad, 0, 0)
