@@ -2986,6 +2986,7 @@ class MainActivity : Activity() {
                 .put("program", entry.program).put("custom", entry.custom))
         }
         root.put("entries", entries)
+        root.put("current_song", currentStageSong)
         persistUserTonePresets()
         val allPresets = JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]")
         val referencedSceneNames = stageSetlist.filter { it.custom }.map { it.toneName }.toSet()
@@ -3023,6 +3024,7 @@ class MainActivity : Activity() {
         Thread {
             var imported = mutableListOf<StageSetlistEntry>()
             var importedScenes = JSONArray()
+            var importedCurrentSong = ""
             var failure: String? = null
             try {
                 val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -3033,6 +3035,7 @@ class MainActivity : Activity() {
                     throw IllegalArgumentException("Este arquivo não é uma setlist Keys Worship compatível.")
                 }
                 importedScenes = root.optJSONArray("scenes") ?: JSONArray()
+                importedCurrentSong = root.optString("current_song").trim().take(48)
                 val entries = root.optJSONArray("entries")
                     ?: throw IllegalArgumentException("A lista de músicas está vazia ou inválida.")
                 for (i in 0 until entries.length()) {
@@ -3053,6 +3056,7 @@ class MainActivity : Activity() {
             }
             val errorMessage = failure
             val scenesToImport = importedScenes
+            val currentSongToImport = importedCurrentSong
             runOnUiThread {
                 if (errorMessage != null) {
                     Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
@@ -3082,6 +3086,12 @@ class MainActivity : Activity() {
                     imported.forEach { incoming ->
                         val index = stageSetlist.indexOfFirst { it.songName.equals(incoming.songName, true) }
                         if (index >= 0) stageSetlist[index] = incoming else stageSetlist.add(incoming)
+                    }
+                    if (currentSongToImport.isNotBlank() &&
+                        stageSetlist.any { it.songName.equals(currentSongToImport, true) }) {
+                        currentStageSong = currentSongToImport
+                    } else if (stageSetlist.none { it.songName == currentStageSong }) {
+                        currentStageSong = ""
                     }
                     val referencedSnapshots = stageSetlist.filter { it.custom }.map { it.toneName }.toSet()
                     userTonePresets.removeAll {
