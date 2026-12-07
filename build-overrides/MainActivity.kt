@@ -492,6 +492,7 @@ class MainActivity : Activity() {
             var startupError: String? = null
             var ok = false
             var outputOk = false
+            var startupSoundFonts: List<SoundFontPack> = emptyList()
             try {
                 val gm = copyAsset("GeneralUser-GS.sf2")
                 val kw = copyAsset("KawaiStereoGrand.sf3")
@@ -541,8 +542,13 @@ class MainActivity : Activity() {
                 ok = false
                 outputOk = false
             }
+            if (ok && outputOk) {
+                startupSoundFonts = restoreSavedSoundFontsNative()
+            }
             ui.post {
                 if (ok && outputOk) {
+                    soundFontPacks.clear()
+                    soundFontPacks.addAll(startupSoundFonts)
                     ready = true
                     val startupActiveRoute = NativeSynth.activeOutputDeviceId()
                     if (startupActiveRoute > 0) lastWorkingOutputDeviceId = startupActiveRoute
@@ -2324,7 +2330,7 @@ class MainActivity : Activity() {
         ) ?: fallbackTone.name
         activeToneSf = profilePerformancePreferences.getInt(
             profilePerformanceKey("tone_sf", live), fallbackTone.sf
-        ).let { if (it in 0..1) it else fallbackTone.sf }
+        ).let { if (it in 0 until MAX_SOUND_FONT_SLOTS) it else fallbackTone.sf }
         activeToneProgram = profilePerformancePreferences.getInt(
             profilePerformanceKey("tone_program", live), fallbackTone.prog
         ).let { if (it in 0..127) it else fallbackTone.prog }
@@ -2953,7 +2959,7 @@ class MainActivity : Activity() {
                 val item = array.optJSONObject(index) ?: continue
                 val sf = item.optInt("sf", -1)
                 val program = item.optInt("program", -1)
-                if (sf !in 0..1 || program !in 0..127) continue
+                if (sf !in 0 until MAX_SOUND_FONT_SLOTS || program !in 0..127) continue
                 userTonePresets.add(
                     UserTonePreset(
                         name = item.optString("name", "Timbre ${index + 1}").take(28),
@@ -3002,7 +3008,7 @@ class MainActivity : Activity() {
 
     private fun applyActiveTone() {
         if (!ready) return
-        if (activeToneSf !in 0..1 || activeToneProgram !in 0..127) {
+        if (activeToneSf !in 0 until MAX_SOUND_FONT_SLOTS || activeToneProgram !in 0..127) {
             val fallback = Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)]
             activeToneName = fallback.name
             activeToneSf = fallback.sf
