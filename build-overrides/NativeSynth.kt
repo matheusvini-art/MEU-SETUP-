@@ -11,9 +11,11 @@ object NativeSynth {
     private const val GAIN = 5
     private const val PANIC = 6
     private const val PAD_PLAY = 9
+    private const val PROG_BANK = 12
 
     private external fun nativeInit(gmPath: String, kawaiPath: String, outputDeviceId: Int): Boolean
     private external fun nativeLoadExtraSoundFont(path: String): Int
+    private external fun nativeListSoundFontPresets(slot: Int): String
     private external fun nativeEvent(t: Int, ch: Int, a: Int, b: Int)
     private external fun nativeTestTone()
     private external fun nativeActivateAudioTrackOutput(): Boolean
@@ -38,6 +40,8 @@ object NativeSynth {
     fun start(gm: String, kawai: String, outputDeviceId: Int) = nativeInit(gm, kawai, outputDeviceId)
     /** Loads an additional SF2/SF3 pack outside the audio-render callback and returns its slot. */
     fun loadExtraSoundFont(path: String): Int = nativeLoadExtraSoundFont(path)
+    /** Returns the actual preset names, banks and programs stored inside a SoundFont. */
+    fun listSoundFontPresets(slot: Int): String = nativeListSoundFontPresets(slot)
     fun stop() = nativeStop()
     fun noteOn(ch: Int, key: Int, vel: Int) = nativeEvent(ON, ch, key, vel)
     fun testTone() = nativeTestTone()
@@ -79,6 +83,15 @@ object NativeSynth {
     /** Programas melódicos; canal 10 (índice 9) fica reservado à bateria GM. */
     fun program(sf: Int, prog: Int) {
         for (ch in 0 until 16) if (ch != 9 && ch != 14) nativeEvent(PROG, ch, sf, prog)
+    }
+
+    /** Selects a concrete SoundFont bank and preset on every melodic channel. */
+    fun programBank(sf: Int, bank: Int, prog: Int) {
+        val packedBankAndProgram =
+            (bank.coerceIn(0, 16383) shl 7) or prog.coerceIn(0, 127)
+        for (ch in 0 until 16) {
+            if (ch != 9 && ch != 14) nativeEvent(PROG_BANK, ch, sf, packedBankAndProgram)
+        }
     }
 
     /** Seleciona o banco GM de percussão no canal 10 (índice MIDI 9). */
