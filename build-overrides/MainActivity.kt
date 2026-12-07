@@ -2943,6 +2943,14 @@ class MainActivity : Activity() {
                 .put("program", entry.program).put("custom", entry.custom))
         }
         root.put("entries", entries)
+        val allPresets = JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]")
+        val referencedSceneNames = stageSetlist.filter { it.custom }.map { it.toneName }.toSet()
+        val scenes = JSONArray()
+        for (i in 0 until allPresets.length()) {
+            val preset = allPresets.optJSONObject(i) ?: continue
+            if (preset.optString("name") in referencedSceneNames) scenes.put(preset)
+        }
+        root.put("scenes", scenes)
         val share = Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(Intent.EXTRA_SUBJECT, "Keys Worship · Setlist")
@@ -2970,6 +2978,7 @@ class MainActivity : Activity() {
     private fun importStageSetlist(uri: Uri) {
         Thread {
             var imported = mutableListOf<StageSetlistEntry>()
+            var importedScenes = JSONArray()
             var failure: String? = null
             try {
                 val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -2979,6 +2988,7 @@ class MainActivity : Activity() {
                     root.optInt("version", -1) != 1) {
                     throw IllegalArgumentException("Este arquivo não é uma setlist Keys Worship compatível.")
                 }
+                importedScenes = root.optJSONArray("scenes") ?: JSONArray()
                 val entries = root.optJSONArray("entries")
                     ?: throw IllegalArgumentException("A lista de músicas está vazia ou inválida.")
                 for (i in 0 until entries.length()) {
@@ -2998,10 +3008,29 @@ class MainActivity : Activity() {
                 failure = error.message ?: "Falha ao importar setlist."
             }
             val errorMessage = failure
+            val scenesToImport = importedScenes
             runOnUiThread {
                 if (errorMessage != null) {
                     Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
                 } else {
+                    val currentScenes = try {
+                        JSONArray(userTonePreferences.getString(toneLibraryKey(), "[]") ?: "[]")
+                    } catch (_: Exception) { JSONArray() }
+                    val scenesByName = linkedMapOf<String, JSONObject>()
+                    fun keepScene(item: JSONObject) {
+                        val sceneName = item.optString("name").trim()
+                        val sf = item.optInt("sf", -1)
+                        val program = item.optInt("program", -1)
+                        val bank = item.optInt("bank", 0)
+                        if (sceneName.startsWith("SETLIST ") && sf in 0 until MAX_SOUND_FONT_SLOTS &&
+                            program in 0..127 && bank in 0..16383) scenesByName[sceneName] = item
+                    }
+                    for (i in 0 until currentScenes.length()) currentScenes.optJSONObject(i)?.let(::keepScene)
+                    for (i in 0 until scenesToImport.length()) scenesToImport.optJSONObject(i)?.let(::keepScene)
+                    val mergedScenes = JSONArray()
+                    scenesByName.values.take(MAX_USER_TONE_PRESETS).forEach { mergedScenes.put(it) }
+                    userTonePreferences.edit().putString(toneLibraryKey(), mergedScenes.toString()).apply()
+                    loadUserTonePresets(liveProfile)
                     imported.forEach { incoming ->
                         val index = stageSetlist.indexOfFirst { it.songName.equals(incoming.songName, true) }
                         if (index >= 0) stageSetlist[index] = incoming else stageSetlist.add(incoming)
