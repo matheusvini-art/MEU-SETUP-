@@ -3278,8 +3278,11 @@ class MainActivity : Activity() {
             setOnClickListener { showStageSetlist() }
         }, LinearLayout.LayoutParams(dp(86), dp(44)).apply { rightMargin = dp(6) })
         header.addView(smkAction("CENAS", Color.parseColor("#A78BFA")).apply {
-            setOnClickListener { showTonePresetManager() }
-        }, LinearLayout.LayoutParams(dp(82), dp(44)))
+            setOnClickListener { showStageSetlist() }
+        }, LinearLayout.LayoutParams(dp(82), dp(44)).apply { rightMargin = dp(5) })
+        header.addView(smkAction("TAP", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { tapTempo() }
+        }, LinearLayout.LayoutParams(dp(54), dp(44)))
         content.addView(header, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
 
         val statusCard = LinearLayout(this).apply {
@@ -3410,6 +3413,7 @@ class MainActivity : Activity() {
             stageSongStatusLabel?.text = "MÚSICA: " + currentStageSong.ifBlank { "NÃO SELECIONADA" }
             toneTitle.text = activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name }
             toneSub.text = "Perfil " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO") +
+                "  ·  BPM " + performanceTempo +
                 (if (padEnabled) "  ·  CAMADA AMBIENTE ATIVA" else "  ·  CAMADA AMBIENTE OFF")
             statusDot.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
