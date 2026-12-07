@@ -34,6 +34,14 @@ void fluid_synth_set_gen(fluid_synth_t*, int, int, float);
 int fluid_synth_cc(fluid_synth_t*, int, int, int);
 int fluid_synth_pitch_bend(fluid_synth_t*, int, int);
 int fluid_synth_program_select(fluid_synth_t*, int, int, int, int);
+struct fluid_sfont_t;
+struct fluid_preset_t;
+fluid_sfont_t* fluid_synth_get_sfont_by_id(fluid_synth_t*, int);
+void fluid_sfont_iteration_start(fluid_sfont_t*);
+fluid_preset_t* fluid_sfont_iteration_next(fluid_sfont_t*);
+const char* fluid_preset_get_name(fluid_preset_t*);
+int fluid_preset_get_banknum(fluid_preset_t*);
+int fluid_preset_get_num(fluid_preset_t*);
 int fluid_synth_write_float(fluid_synth_t*, int, void*, int, int, void*, int, int);
 void fluid_synth_set_gain(fluid_synth_t*, float);
 int fluid_synth_all_sounds_off(fluid_synth_t*, int);
@@ -43,7 +51,7 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KeysSynth", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KeysSynth", __VA_ARGS__)
 
-enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS };
+enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS, EV_PROG_BANK };
 static constexpr int PAD_CHANNEL = 14;
 // SoundFont generator 38 (volEnvRelease): +1200 timecents dobra o tempo de cauda após soltar a tecla.
 static constexpr int GEN_VOLENVRELEASE = 38;
@@ -277,6 +285,29 @@ static void apply(const Ev& e) {
                 }
             } else {
                 LOGE("Nenhum SoundFont disponível para o canal %d (solicitado=%d)", e.ch, e.a);
+            }
+            break;
+        }
+        case EV_PROG_BANK: {
+            const bool drumChannel = (e.ch == 9);
+            fluid_synth_t* target = drumChannel ? g_padSyn : g_syn;
+            int* soundFonts = drumChannel ? g_padSf : g_sf;
+            const int sfIndex = e.a;
+            const int bank = static_cast<unsigned int>(e.b) >> 7;
+            const int program = e.b & 0x7f;
+            if (sfIndex >= 0 && sfIndex < MAX_SOUND_FONTS && soundFonts[sfIndex] >= 0) {
+                const int selectedBank = drumChannel ? 128 : bank;
+                const int rc = fluid_synth_program_select(
+                    target, e.ch, soundFonts[sfIndex], selectedBank, program
+                );
+                if (rc != 0) {
+                    LOGE("Falha ao selecionar preset SoundFont: canal=%d sf=%d banco=%d programa=%d rc=%d",
+                        e.ch, sfIndex, selectedBank, program, rc);
+                } else if (!drumChannel) {
+                    fluid_synth_set_gen(target, e.ch, GEN_VOLENVRELEASE, KEY_RELEASE_BOOST);
+                }
+            } else {
+                LOGE("SoundFont indisponível para seleção: slot=%d", sfIndex);
             }
             break;
         }
@@ -1238,6 +1269,60 @@ JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeTestTone(
     g_testToneTotalFrames.store(duration, std::memory_order_release);
     g_testToneFrames.store(duration, std::memory_order_release);
     LOG("Tom de teste independente disparado: 660 Hz por 750 ms");
+}
+
+static std::string jsonEscapeSoundFontName(const char* value) {
+    std::string escaped;
+    if (!value) return escaped;
+    for (const unsigned char c : std::string(value)) {
+        switch (c) {
+            case '"': escaped += "\\\""; break;
+            case '\\': escaped += "\\\\"; break;
+            case '\b': escaped += "\\b"; break;
+            case '\f': escaped += "\\f"; break;
+            case '\n': escaped += "\\n"; break;
+            case '\r': escaped += "\\r"; break;
+            case '\t': escaped += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char code[7];
+                    snprintf(code, sizeof(code), "\\u%04x", static_cast<unsigned int>(c));
+                    escaped += code;
+                } else {
+                    escaped += static_cast<char>(c);
+                }
+        }
+    }
+    return escaped;
+}
+
+JNIEXPORT jstring JNICALL Java_com_keysworship_NativeSynth_nativeListSoundFontPresets(
+        JNIEnv* env, jobject, jint slot) {
+    std::string json = "[";
+    {
+        std::lock_guard<std::mutex> lock(g_mx);
+        if (g_syn && slot >= 0 && slot < MAX_SOUND_FONTS && g_sf[slot] >= 0) {
+            fluid_sfont_t* soundFont = fluid_synth_get_sfont_by_id(g_syn, g_sf[slot]);
+            if (soundFont) {
+                bool first = true;
+                fluid_sfont_iteration_start(soundFont);
+                fluid_preset_t* preset = nullptr;
+                while ((preset = fluid_sfont_iteration_next(soundFont)) != nullptr) {
+                    const char* name = fluid_preset_get_name(preset);
+                    const int bank = fluid_preset_get_banknum(preset);
+                    const int program = fluid_preset_get_num(preset);
+                    if (!name || bank < 0 || bank > 16383 || program < 0 || program > 127) continue;
+                    if (!first) json += ",";
+                    first = false;
+                    json += "{\"bank\":" + std::to_string(bank) +
+                            ",\"program\":" + std::to_string(program) +
+                            ",\"name\":\"" + jsonEscapeSoundFontName(name) + "\"}";
+                }
+            }
+        }
+    }
+    json += "]";
+    return env->NewStringUTF(json.c_str());
 }
 
 JNIEXPORT void JNICALL Java_com_keysworship_NativeSynth_nativeEvent(
