@@ -37,6 +37,7 @@ object NativeSynth {
     private external fun nativeSetToneEq(low: Float, mid: Float, high: Float)
     private external fun nativeSetMasterCompressor(amount: Float)
     private external fun nativeSetChorus(amount: Float)
+    private external fun nativeSetDelayTimeMs(milliseconds: Int)
     private external fun nativeLoadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean
     private external fun nativeClearCustomPad(pad: Int)
     private external fun nativeStartRecording(fileDescriptor: Int): Boolean
@@ -94,6 +95,7 @@ object NativeSynth {
     fun setMasterCompressor(amount: Float) =
         nativeSetMasterCompressor(amount.coerceIn(0f, 1f))
     fun setChorus(amount: Float) = nativeSetChorus(amount.coerceIn(0f, 1f))
+    fun setDelayTimeMs(milliseconds: Int) = nativeSetDelayTimeMs(milliseconds.coerceIn(20, 1550))
     fun loadCustomPad(pad: Int, samples: FloatArray, sampleRate: Int): Boolean =
         nativeLoadCustomPad(pad, samples, sampleRate)
     fun playCustomPad(pad: Int) = nativeEvent(PAD_PLAY, pad, 0, 0)
