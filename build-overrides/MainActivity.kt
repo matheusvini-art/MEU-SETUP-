@@ -4958,6 +4958,192 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renderGrid() {
+        if (!::grid.isInitialized) return
+        grid.removeAllViews()
+        drumPadViews.clear()
+        drumPadGradients.clear()
+
+        val presetLibrary = drumMode && drumPresetLibraryVisible
+        val filteredToneIndices = if (!drumMode) {
+            Presets.list.indices.filter { toneMatchesCategory(Presets.list[it].prog) }
+        } else emptyList()
+        val filteredKitIndices = if (presetLibrary) {
+            drumKits.indices.filter { selectedDrumCategory == "TODOS" ||
+                drumKits[it].category == selectedDrumCategory }
+        } else emptyList()
+
+        val itemCount = when {
+            presetLibrary -> filteredKitIndices.size
+            drumMode -> 16
+            else -> filteredToneIndices.size
+        }
+        if (itemCount == 0) {
+            val emptyText = if (presetLibrary)
+                "Nenhum kit nesta categoria."
+            else
+                "Nenhum timbre nesta categoria."
+            grid.addView(
+                label(emptyText, 11, Color.parseColor("#9AA3B2"), false).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(24), dp(12), dp(24))
+                },
+                LinearLayout.LayoutParams(-1, dp(76))
+            )
+            return
+        }
+
+        val columns = when {
+            presetLibrary -> 3
+            drumMode -> 4
+            compactLayout -> 4
+            else -> 6
+        }
+        val rows = (itemCount + columns - 1) / columns
+        val rowHeight = when {
+            presetLibrary -> 84
+            drumMode -> if (tightLandscape) 62 else 78
+            compactLayout -> 78
+            else -> 86
+        }
+
+        for (r in 0 until rows) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            grid.addView(line, LinearLayout.LayoutParams(-1, dp(rowHeight)))
+            for (col in 0 until columns) {
+                val idx = r * columns + col
+                if (idx >= itemCount) {
+                    line.addView(View(this), LinearLayout.LayoutParams(0, -1, 1f))
+                    continue
+                }
+
+                val tileView: TextView
+                if (presetLibrary) {
+                    val kitIndex = filteredKitIndices[idx]
+                    val kit = drumKits[kitIndex]
+                    val selected = kitIndex == selectedDrumKit
+                    tileView = tile(kit.name + "\n" + kit.description, 10).apply {
+                        background = colorButtonSurface(drumPads[(kitIndex * 2) % drumPads.size].color, selected, 10)
+                        setTextColor(Color.parseColor("#F1F5FA"))
+                        setPadding(dp(7), dp(6), dp(7), dp(6))
+                        isAllCaps = false
+                        maxLines = 2
+                        includeFontPadding = false
+                    }
+                    tileView.setOnClickListener {
+                        selectedDrumKit = kitIndex
+                        saveProfilePerformance()
+                        if (ready) {
+                            NativeSynth.panic()
+                            NativeSynth.drumKit(kit.program)
+                        }
+                        drumPresetLibraryVisible = false
+                        updateDrumLibraryHeader()
+                        renderGrid()
+                        drumKitButton.text = kit.name
+                        Toast.makeText(this, "Preset " + kit.name + " carregado", Toast.LENGTH_SHORT).show()
+                    }
+                } else if (drumMode) {
+                    val labelText = (idx + 1).toString().padStart(2, '0') + "\n" +
+                        drumPadTitle(idx) + "\nTOQUE"
+                    val padInk = contrastingTextColor(padColor(idx))
+                    val accent = padColor(idx)
+                    val padGradient = padAnimationGradient(accent, drumEditMode)
+                    tileView = tile(labelText, 11).apply {
+                        background = padGradient
+                        setTextColor(padInk)
+                        setPadding(dp(5), dp(5), dp(5), dp(5))
+                        gravity = Gravity.CENTER
+                        maxLines = 3
+                        includeFontPadding = false
+                        letterSpacing = 0.01f
+                        setLineSpacing(dp(2).toFloat(), 1f)
+                        contentDescription = "Pad " + (idx + 1) + ": " + drumPadTitle(idx)
+                        elevation = dp(1).toFloat()
+                    }
+                    tileView.setOnClickListener {
+                        if (!ready) return@setOnClickListener
+                        if (drumEditMode) configureDrumPad(idx) else playDrumPad(idx)
+                    }
+                    tileView.setOnLongClickListener {
+                        configureDrumPad(idx)
+                        true
+                    }
+                    drumPadGradients[idx] = padGradient
+                } else {
+                    val presetIndex = filteredToneIndices[idx]
+                    val preset = Presets.list[presetIndex]
+                    val selected = presetIndex == selectedPreset
+                    tileView = tile(preset.name, 10).apply {
+                        background = colorButtonSurface(preset.color, selected, 10)
+                        setTextColor(if (selected) Color.WHITE else Color.parseColor("#E4EBF4"))
+                        setPadding(dp(6), dp(5), dp(6), dp(5))
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        includeFontPadding = false
+                    }
+                    tileView.setOnClickListener { if (ready) choose(presetIndex) }
+                }
+                if (drumMode && !presetLibrary) drumPadViews[idx] = tileView
+                line.addView(tileView, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+        }
+        updatePadAnimationLoop()
+    }
+
+        private fun updateDrumLibraryHeader() {
+        if (!::gridTitle.isInitialized) return
+        drumKitButton.visibility = View.VISIBLE
+        padPackButton?.text = "PACK: " + selectedPadPackName
+        returnTimbresButton.visibility = View.VISIBLE
+        returnTimbresButton.text = "TIMBRES"
+
+        if (drumMode && drumPresetLibraryVisible) {
+            editPadsButton.visibility = View.GONE
+            gridTitle.text = "ESCOLHER KIT"
+            gridSubtitle.text = "Selecione uma categoria e carregue um banco de bateria"
+            drumKitButton.text = "VOLTAR"
+        } else if (drumMode) {
+            gridTitle.text = "DRUM PADS"
+            gridSubtitle.text = if (drumEditMode)
+                "Modo de edição ativo · toque em um pad para configurar"
+            else
+                "Pack " + selectedPadPackName + " · 16 pads prontos para tocar"
+            drumKitButton.text = drumKits[selectedDrumKit].name
+            editPadsButton.visibility = View.VISIBLE
+            editPadsButton.text = if (drumEditMode) "CONCLUIR" else "EDITAR PADS"
+            editPadsButton.background = if (drumEditMode)
+                accentSurface(Color.parseColor("#29915D"), 9)
+            else gradientSurface(
+                Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
+                Color.parseColor("#3D5877"), 1, 9
+            )
+        } else {
+            editPadsButton.visibility = View.GONE
+            gridTitle.text = if (liveProfile) "TIMBRES · IGREJA AO VIVO" else "TIMBRES · CASA / ESTUDO"
+            val currentTone = activeToneName.ifBlank { Presets.list[selectedPreset].name }
+            gridSubtitle.text = if (liveProfile)
+                "Ativo: $currentTone · biblioteca do perfil da igreja"
+            else
+                "Ativo: $currentTone · biblioteca do perfil de estudo"
+            drumKitButton.text = "PADS"
+        }
+        returnTimbresButton.background = if (!drumMode)
+            rounded(Color.parseColor("#173F55"), Color.parseColor("#39B9E8"), 1, 11)
+        else
+            rounded(Color.parseColor("#182432"), Color.parseColor("#293B4F"), 1, 11)
+        drumKitButton.background = if (drumMode)
+            rounded(Color.parseColor("#173F55"), Color.parseColor("#39B9E8"), 1, 11)
+        else
+            rounded(Color.parseColor("#182432"), Color.parseColor("#293B4F"), 1, 11)
+        updateCategoryStrip()
+    }
+
     private fun setMode(drums: Boolean, persistProfile: Boolean = true) {
         drumMode = drums
         synthPianoKeyboard?.clearExternalNotes()
