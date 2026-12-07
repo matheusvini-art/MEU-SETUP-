@@ -386,6 +386,34 @@ class MainActivity : Activity() {
     private var openingId = -1
     private var openName = "Teclado MIDI"
     private val triedDevices = mutableSetOf<Int>()
+    @Volatile private var midiConnectionGeneration = 0
+    private var midiReconnectAttempts = 0
+    private val midiReconnectTask = object : Runnable {
+        override fun run() {
+            if (activityDestroyed || !midiStarted || openId >= 0) {
+                midiReconnectAttempts = 0
+                return
+            }
+            val manager = midi ?: return
+            val available = try { manager.devices } catch (_: Exception) { emptyList() }
+            val availableIds = available.map { it.id }.toSet()
+            if (openingId >= 0 && openingId !in availableIds) openingId = -1
+            triedDevices.retainAll(availableIds)
+            if (openingId < 0) {
+                // USB devices may be announced before Android finishes publishing
+                // their ports. Retry the current enumeration instead of requiring
+                // the user to unplug and reboot the tablet.
+                triedDevices.clear()
+                connectAvailableMidi()
+            }
+            if (openId < 0 && openingId < 0 && midiReconnectAttempts < 4) {
+                midiReconnectAttempts += 1
+                ui.postDelayed(this, 350L * midiReconnectAttempts)
+            } else {
+                midiReconnectAttempts = 0
+            }
+        }
+    }
     private val midiNotes = AtomicInteger(0)
     private val firstMidiNote = AtomicBoolean(false)
     private val physicalHeldNotes = Array(16) { BooleanArray(128) }
@@ -396,6 +424,7 @@ class MainActivity : Activity() {
     @Volatile private var selectedOutputDeviceId = -1
     @Volatile private var outputManuallySelected = false
     @Volatile private var lastWorkingOutputDeviceId = -1
+    @Volatile private var lastDetectedSmkAudioOutputId = -1
     private var outputChoices: List<OutputChoice> = emptyList()
     private val outputRouteExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "KW-AudioRoute").apply { isDaemon = true }
