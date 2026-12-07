@@ -158,6 +158,9 @@ class MainActivity : Activity() {
     @Volatile private var performanceChordExtension = 0
     @Volatile private var toneCutoff = 1.0f
     @Volatile private var toneDrive = 0.0f
+    @Volatile private var toneEqLow = 0.5f
+    @Volatile private var toneEqMid = 0.5f
+    @Volatile private var toneEqHigh = 0.5f
     private data class PerformanceHeldNote(val channel: Int, val notes: IntArray, val velocity: Int)
     private val performanceHeldNotes = linkedMapOf<Int, PerformanceHeldNote>()
     private val directPerformanceNotes = mutableMapOf<Int, IntArray>()
@@ -4719,6 +4722,7 @@ class MainActivity : Activity() {
             NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
             NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
             NativeSynth.setToneShaping(toneCutoff, toneDrive)
+            NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
         }
     }
 
@@ -5407,6 +5411,9 @@ class MainActivity : Activity() {
         performanceChordExtension = p.getInt("chord_extension", 0).coerceIn(0, 4)
         toneCutoff = p.getFloat("cutoff", 1.0f).coerceIn(0f, 1f)
         toneDrive = p.getFloat("drive", 0.0f).coerceIn(0f, 1f)
+        toneEqLow = p.getFloat("eq_low", 0.5f).coerceIn(0f, 1f)
+        toneEqMid = p.getFloat("eq_mid", 0.5f).coerceIn(0f, 1f)
+        toneEqHigh = p.getFloat("eq_high", 0.5f).coerceIn(0f, 1f)
     }
 
     private fun savePerformanceControlSettings() {
@@ -5427,6 +5434,9 @@ class MainActivity : Activity() {
             .putInt("chord_extension", performanceChordExtension)
             .putFloat("cutoff", toneCutoff)
             .putFloat("drive", toneDrive)
+            .putFloat("eq_low", toneEqLow)
+            .putFloat("eq_mid", toneEqMid)
+            .putFloat("eq_high", toneEqHigh)
             .apply()
     }
 
@@ -5653,6 +5663,14 @@ class MainActivity : Activity() {
         if (ready) NativeSynth.setToneShaping(toneCutoff, toneDrive)
     }
 
+    private fun setToneEq(low: Float = toneEqLow, mid: Float = toneEqMid, high: Float = toneEqHigh) {
+        toneEqLow = low.coerceIn(0f, 1f)
+        toneEqMid = mid.coerceIn(0f, 1f)
+        toneEqHigh = high.coerceIn(0f, 1f)
+        savePerformanceControlSettings()
+        if (ready) NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
+    }
+
     private fun showAdvancedPerformanceControls() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5810,6 +5828,10 @@ class MainActivity : Activity() {
         addSlider("DRIVE · SATURAÇÃO", (toneDrive * 100).toInt(), 100) {
             setToneDrive(it / 100f)
         }
+        section("EQ · TIMBRE", "Centro = neutro. Ajuste cada faixa gradualmente.")
+        addSlider("GRAVES", (toneEqLow * 100).toInt(), 100) { setToneEq(low = it / 100f) }
+        addSlider("MÉDIOS", (toneEqMid * 100).toInt(), 100) { setToneEq(mid = it / 100f) }
+        addSlider("AGUDOS", (toneEqHigh * 100).toInt(), 100) { setToneEq(high = it / 100f) }
         addSlider("REVERB", (reverbLevel * 100).toInt(), 100) {
             setReverbLevel(it / 100f); if (it > 0 && !reverbEnabled) setReverbEnabled(true)
         }
