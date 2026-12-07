@@ -141,6 +141,7 @@ class MainActivity : Activity() {
     private var tabletAudioRoutingListener: AudioTrack.OnRoutingChangedListener? = null
     private var tabletTrackThread: Thread? = null
     private val tabletRouteRefreshTask = Runnable { refreshTabletAudioRouteNow() }
+    private val audioDeviceChangeTask = Runnable { if (!activityDestroyed) onAudioDevicesChanged() }
     private var liveProfile = false
     private var velocityCurve = 1 // 0 = natural, 1 = expressiva, 2 = firme
     private var audioBufferMode = 0 // 0 = AUTO adaptativo, 2 = normal, 4 = seguro
@@ -381,6 +382,10 @@ class MainActivity : Activity() {
     private var midiLedInputPortCount = 0
     private var midiLedOutputPortCount = 0
     private var midiLedPortLabel = "porta RGB ainda não selecionada"
+    private var midiLedSentMessages = 0L
+    private var midiLedLastBytes = 0
+    private var midiLedLastError = "nenhum erro registrado"
+    private var midiLedLastTestStatus = "nenhum teste executado"
     private var midiConnectionDetails = "Nenhum controlador MIDI conectado"
     private val midiLedQueue = java.util.ArrayDeque<ByteArray>()
     private var midiLedSending = false
@@ -1067,6 +1072,8 @@ class MainActivity : Activity() {
                 // Tablets Android podem manter o callback AAudio ativo mesmo quando a
                 // rota USB muda e o fluxo deixa de chegar à saída física. Neles usamos
                 // AudioTrack desde o início: o mixer do Android administra USB, P2 e alto-falantes.
+                // Se uma saída USB já estiver presente, seleciona modo seguro antes de abrir AAudio.
+                try { NativeSynth.setSafeRouting(usbAudioOutputPresent()) } catch (_: Exception) { }
                 // Celulares usam AAudio primeiro para manter baixa latência.
                 // Tablets usam AudioTrack por compatibilidade com a política de mídia Android.
                 // Em AUTO, nunca fixamos o ID USB: o Android gerencia a rota ativa,
@@ -1500,23 +1507,34 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) tabletAudioRoutingListener?.let { try { track?.removeOnRoutingChangedListener(it) } catch (_: Exception) { } }
         tabletAudioRoutingListener = null
         lastTabletActualRouteId = -1
-        try { track?.pause(); track?.flush(); track?.stop() } catch (_: Exception) { }
+        // Interrompe o worker e para a escrita bloqueante antes de liberar o track.
         tabletTrackThread?.interrupt()
-        try { tabletTrackThread?.join(1200) } catch (_: InterruptedException) {
+        try { track?.pause(); track?.flush(); track?.stop() } catch (_: Exception) { }
+        val worker = tabletTrackThread
+        try { worker?.join(1800) } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        try { track?.release() } catch (_: Exception) { }
+        if (worker?.isAlive == true) {
+            android.util.Log.e("KeysWorship", "AudioTrack worker não encerrou; release será usado para desbloquear write")
+            try { track?.release() } catch (_: Exception) { }
+            try { worker.join(800) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        } else {
+            try { track?.release() } catch (_: Exception) { }
+        }
+        if (worker?.isAlive == true) android.util.Log.e("KeysWorship", "AudioTrack worker ainda ativo após release")
         tabletTrackThread = null
         tabletAudioTrack = null
     }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            ui.post { onAudioDevicesChanged() }
+            ui.removeCallbacks(audioDeviceChangeTask)
+            ui.postDelayed(audioDeviceChangeTask, 300L)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-            ui.post { onAudioDevicesChanged() }
+            ui.removeCallbacks(audioDeviceChangeTask)
+            ui.postDelayed(audioDeviceChangeTask, 450L)
         }
     }
 
@@ -1762,6 +1780,13 @@ class MainActivity : Activity() {
     }
 
     private fun onAudioDevicesChanged() {
+        if (ready && !useAudioTrackBackend) {
+            val usbNow = try { usbAudioOutputPresent() } catch (_: Exception) { false }
+            if (usbNow) {
+                try { NativeSynth.setSafeRouting(true) } catch (_: Exception) { }
+                android.util.Log.i("KeysWorship", "USB audio detectado; modo seguro solicitado")
+            }
+        }
         outputChoices = queryOutputChoices()
         val currentSmkId = preferredKeyboardOutputId() ?: -1
         lastDetectedSmkAudioOutputId = currentSmkId
@@ -8592,6 +8617,9 @@ class MainActivity : Activity() {
             "Tone FX: EQ=$eqLowDb/$eqMidDb/$eqHighDb dB · Chorus=$toneChorus · Compressor=$masterCompressor",
             "Delay: modo=$delayModeLabel · tempo=" + currentDelayTimeMs() + " ms",
             "MIDI: $midiConnectionDetails",
+            "RGB Private: porta=$midiLedPortLabel · inputPorts=$midiLedInputPortCount · outputPorts=$midiLedOutputPortCount",
+            "RGB envio: mensagens=$midiLedSentMessages · últimos bytes=$midiLedLastBytes · erro=$midiLedLastError",
+            "RGB teste: $midiLedLastTestStatus · fila=${midiLedQueue.size} · enviando=$midiLedSending · animação=$smkRgbAnimationRunning · modo=$smkRgbAnimationMode",
             "Memória: $usedMb MB usados / $maxMb MB máximo",
             "Recuperações AudioTrack: $audioTrackRecoveryAttempts",
             "Recuperações AAudio → AudioTrack: $audioBackendRecoveryAttempts",
@@ -10437,6 +10465,31 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun testSmkRgbPadOne() {
+        if (!supportsSmkPhysicalRgb()) {
+            midiLedLastTestStatus = "Falhou: porta MIDI Private não encontrada ou não aberta"
+            AlertDialog.Builder(this).setTitle("TESTE RGB NÃO DISPONÍVEL")
+                .setMessage("$midiConnectionDetails\n\nA porta Private precisa aparecer como entrada MIDI para o app enviar SysEx.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        confirmSmkRgbAndRun {
+            midiLedQueue.clear()
+            val before = midiLedSentMessages
+            midiLedLastError = "nenhum erro"
+            midiLedLastTestStatus = "Enviando vermelho fixo para o pad 1"
+            enqueueSmkPadColor(0, Color.rgb(255, 32, 32))
+            ui.postDelayed({
+                val sent = midiLedSentMessages - before
+                midiLedLastTestStatus = "Pad 1: $sent/3 mensagens aceitas pela API MIDI Android; sem confirmação de hardware"
+                AlertDialog.Builder(this)
+                    .setTitle("RESULTADO DO TESTE RGB")
+                    .setMessage("Porta: $midiLedPortLabel\nMensagens aceitas: $sent de 3\nÚltimo tamanho: $midiLedLastBytes bytes\nErro: $midiLedLastError\n\nO envio aceito pelo Android não comprova que o firmware V016 aplicou a cor.")
+                    .setPositiveButton("OK", null).show()
+            }, 350L)
+        }
+    }
+
     private fun showSmkPhysicalColorsDialog() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -10456,6 +10509,11 @@ class MainActivity : Activity() {
         panel.addView(label(midiConnectionDetails, 9, muted, false).apply {
             setPadding(0, 0, 0, dp(8))
         })
+        panel.addView(Button(this).apply {
+            text = "TESTAR RGB · PAD 1 (VERMELHO)"
+            isAllCaps = false
+            setOnClickListener { testSmkRgbPadOne() }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
 
         panel.addView(label(
             "Pads físicos na mesma disposição do SMK-37: fileira superior 01–08 e fileira inferior 09–16. Você pode espelhar as cores-base do app neste teclado.",
@@ -10873,7 +10931,12 @@ class MainActivity : Activity() {
             updates.add(index to animatedColor)
         }
 
-        updates.forEach { (pad, color) -> queueSmkPadColor(pad, color) }
+        // Atualiza no máximo dois pads por quadro (6 SysEx), em vez de enfileirar
+        // 48 mensagens a cada tick. A fila consegue esvaziar e a animação progride.
+        val firstPad = (smkRgbAnimationCycle * 2) % 16
+        val secondPad = (firstPad + 1) % 16
+        updates.filter { it.first == firstPad || it.first == secondPad }
+            .forEach { (pad, color) -> queueSmkPadColor(pad, color) }
         smkRgbAnimationStep = (smkRgbAnimationStep + 1) % 16
         smkRgbAnimationCycle += 1
         drainSmkRgbQueue()
@@ -11069,7 +11132,11 @@ class MainActivity : Activity() {
         midiLedSending = true
         try {
             port.send(message, 0, message.size)
-        } catch (_: Exception) {
+            midiLedSentMessages += 1
+            midiLedLastBytes = message.size
+            midiLedLastError = "nenhum erro"
+        } catch (error: Exception) {
+            midiLedLastError = error.message ?: error.javaClass.simpleName
             midiLedQueue.clear()
             midiLedSending = false
             stopSmkPhysicalRgbAnimation()
@@ -11170,6 +11237,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(midiReconnectTask)
         try { midi?.unregisterDeviceCallback(midiCallback) } catch (_: Exception) { }
         ui.removeCallbacks(tabletRouteRefreshTask)
+        ui.removeCallbacks(audioDeviceChangeTask)
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         releaseMusicAudioFocus()
         // O serviço mantém o motor nativo ativo durante a sessão de palco.
