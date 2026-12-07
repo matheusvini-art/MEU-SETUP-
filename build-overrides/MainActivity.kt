@@ -3030,7 +3030,7 @@ class MainActivity : Activity() {
                     for (i in 0 until currentScenes.length())
                         currentScenes.optJSONObject(i)?.let { keepScene(it, false) }
                     for (i in 0 until scenesToImport.length())
-                        scenesToImport.optJSONObject(i)?.let { keepScene(it, true) }
+                        scenesToImport.optJSONObject(i)?.let { keepScene(it, false) }
                     val mergedScenes = JSONArray()
                     scenesByName.values.take(MAX_USER_TONE_PRESETS).forEach { mergedScenes.put(it) }
                     userTonePreferences.edit().putString(toneLibraryKey(), mergedScenes.toString()).apply()
