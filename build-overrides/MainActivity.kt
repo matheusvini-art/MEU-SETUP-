@@ -8027,18 +8027,16 @@ class MainActivity : Activity() {
             visibleTonePresets.forEachIndexed { visibleIndex, indexedPreset ->
                 val index = indexedPreset.index
                 val preset = indexedPreset.value
-                val row = tile(
-                    "${visibleIndex + 1}. ${preset.name}\nPrograma ${preset.program + 1} · ${if (preset.reverbEnabled) "Reverb" else "Sem reverb"} · ${if (preset.delayEnabled) "Delay" else "Sem delay"}",
-                    10
-                ).apply {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     background = gradientSurface(
                         Color.parseColor("#1C2836"), Color.parseColor("#161F2B"),
                         Color.parseColor("#344B65"), 1, 12
                     )
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12), dp(7), dp(12), dp(7))
-                    maxLines = 2
-                    minHeight = dp(58)
+                    setPadding(dp(10), dp(7), dp(10), dp(7))
+                    isClickable = true
+                    isFocusable = true
                     setOnClickListener {
                         applyUserTonePreset(preset)
                         dialog.dismiss()
@@ -8048,6 +8046,18 @@ class MainActivity : Activity() {
                         true
                     }
                 }
+                row.addView(label("♫", 21, Color.parseColor("#71D4EE"), true).apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(Color.parseColor("#293D51"), Color.parseColor("#405B73"), 1, 10)
+                }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(10) })
+                val presetInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                presetInfo.addView(label(preset.name, 10, Color.WHITE, true).apply { maxLines = 1 })
+                presetInfo.addView(label(
+                    "Programa ${preset.program + 1} · ${if (preset.reverbEnabled) "Reverb" else "Sem reverb"} · ${if (preset.delayEnabled) "Delay" else "Sem delay"}",
+                    8, Color.parseColor("#9EAFBF"), false
+                ).apply { setPadding(0, dp(3), 0, 0); maxLines = 1 })
+                row.addView(presetInfo, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(label("›", 21, Color.parseColor("#8197AB"), true))
                 items.addView(row, LinearLayout.LayoutParams(-1, dp(62)).apply {
                     bottomMargin = dp(6)
                 })
