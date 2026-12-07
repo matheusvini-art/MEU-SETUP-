@@ -2793,6 +2793,51 @@ class MainActivity : Activity() {
         stageSetlistPreferences.edit().putString("entries", array.toString()).apply()
     }
 
+
+    private fun snapshotCurrentTone(name: String): UserTonePreset = UserTonePreset(
+        name = name.take(28),
+        sourcePreset = selectedPreset,
+        soundFont = activeToneSf,
+        bank = activeToneBank,
+        program = activeToneProgram,
+        master = masterLevel,
+        reverb = reverbLevel,
+        delay = delayLevel,
+        reverbEnabled = reverbEnabled,
+        delayEnabled = delayEnabled,
+        padEnabled = padEnabled,
+        padVolume = padVolume,
+        velocityCurve = velocityCurve,
+        transpose = transposeSemitones,
+        padReverb = padReverbLevel,
+        padDelay = padDelayLevel,
+        padReverbEnabled = padReverbEnabled,
+        padDelayEnabled = padDelayEnabled,
+        performanceArpEnabled = softwareArpEnabled,
+        performanceRepeatEnabled = softwareRepeatEnabled,
+        performanceScaleEnabled = softwareScaleEnabled,
+        performanceChordEnabled = softwareChordEnabled,
+        performanceLatchEnabled = softwareLatchEnabled,
+        performanceTempo = performanceTempo,
+        performanceGate = performanceGate,
+        performanceSwing = performanceSwing,
+        performanceRate = performanceRate,
+        performanceArpMode = performanceArpMode,
+        performanceScaleRoot = performanceScaleRoot,
+        performanceScaleType = performanceScaleType,
+        performanceChordQuality = performanceChordQuality,
+        performanceChordExtension = performanceChordExtension,
+        toneCutoff = toneCutoff,
+        toneDrive = toneDrive,
+        toneEqLow = toneEqLow,
+        toneEqMid = toneEqMid,
+        toneEqHigh = toneEqHigh,
+        masterCompressor = masterCompressor,
+        toneChorus = toneChorus,
+        delaySyncMode = delaySyncMode,
+        delayManualMs = delayManualMs
+    )
+
     private fun addCurrentToneToSetlist() {
         if (!ready) {
             Toast.makeText(this, "Aguarde o áudio ficar pronto", Toast.LENGTH_SHORT).show()
@@ -2818,16 +2863,34 @@ class MainActivity : Activity() {
                     return@setPositiveButton
                 }
                 loadStageSetlist()
+                val snapshotName = ("SETLIST " + name.take(12) + " " +
+                    Integer.toHexString(name.lowercase(Locale.ROOT).hashCode())).take(28)
+                val snapshotIndex = userTonePresets.indexOfFirst { it.name == snapshotName }
+                if (snapshotIndex < 0 && userTonePresets.size >= MAX_USER_TONE_PRESETS) {
+                    Toast.makeText(this, "Biblioteca cheia: remova timbres antigos antes de salvar cenas na setlist.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val snapshot = snapshotCurrentTone(snapshotName)
+                if (snapshotIndex >= 0) userTonePresets[snapshotIndex] = snapshot
+                else userTonePresets.add(0, snapshot)
                 val entry = StageSetlistEntry(
-                    name,
-                    activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name },
+                    name, snapshotName,
                     activeToneSf.coerceIn(0, MAX_SOUND_FONT_SLOTS - 1),
                     activeToneBank.coerceIn(0, 16383),
                     activeToneProgram.coerceIn(0, 127),
-                    activeToneCustom
+                    true
                 )
                 val existing = stageSetlist.indexOfFirst { it.songName.equals(name, true) }
-                if (existing >= 0) stageSetlist[existing] = entry else stageSetlist.add(entry)
+                if (existing >= 0) {
+                    val old = stageSetlist[existing]
+                    stageSetlist[existing] = entry
+                    if (old.custom && old.toneName != snapshotName &&
+                        stageSetlist.none { it.custom && it.toneName == old.toneName } &&
+                        old.toneName.startsWith("SETLIST ")) {
+                        userTonePresets.removeAll { it.name == old.toneName }
+                    }
+                } else stageSetlist.add(entry)
+                persistUserTonePresets()
                 saveStageSetlist()
                 Toast.makeText(this, "Música salva na setlist", Toast.LENGTH_SHORT).show()
                 showStageSetlist()
