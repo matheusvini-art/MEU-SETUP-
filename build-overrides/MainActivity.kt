@@ -3123,6 +3123,234 @@ class MainActivity : Activity() {
         NativeSynth.program(activeToneSf, activeToneProgram)
     }
 
+    private fun persistSoundFontPacks() {
+        val array = JSONArray()
+        soundFontPacks.sortedBy { it.slot }.forEach { pack ->
+            array.put(
+                JSONObject()
+                    .put("name", pack.name)
+                    .put("path", pack.path)
+            )
+        }
+        soundFontLibraryPreferences.edit()
+            .putString("packs", array.toString())
+            .apply()
+    }
+
+    // Chamado fora da UI depois que o sintetizador base já iniciou.
+    // Os packs são carregados na mesma ordem em que foram importados para
+    // manter os slots usados pelos timbres salvos.
+    private fun restoreSavedSoundFontsNative(): List<SoundFontPack> {
+        val restored = mutableListOf<SoundFontPack>()
+        val raw = soundFontLibraryPreferences.getString("packs", "[]") ?: "[]"
+        try {
+            val array = JSONArray(raw)
+            val maxPacks = MAX_SOUND_FONT_SLOTS - 2
+            for (index in 0 until minOf(array.length(), maxPacks)) {
+                val item = array.optJSONObject(index) ?: break
+                val path = item.optString("path", "")
+                val name = item.optString("name", "SoundFont \${index + 1}")
+                val file = File(path)
+                if (!file.isFile || file.length() <= 0L) break
+                val slot = NativeSynth.loadExtraSoundFont(file.absolutePath)
+                if (slot < 2) break
+                restored.add(SoundFontPack(slot, name, file.absolutePath))
+            }
+        } catch (_: Exception) {
+            // A biblioteca base continua funcionando mesmo se um pack adicional falhar.
+        }
+        return restored
+    }
+
+    private fun showSoundFontManager() {
+        val options = mutableListOf("IMPORTAR SOUNDFONT · SF2 / SF3")
+        options.addAll(soundFontPacks.sortedBy { it.slot }.map { "\${it.name} · PACK \${it.slot - 1}" })
+        AlertDialog.Builder(this)
+            .setTitle("BIBLIOTECA DE SOUNDFONTS")
+            .setItems(options.toTypedArray()) { _, selected ->
+                if (selected == 0) {
+                    requestSoundFontImport()
+                } else {
+                    soundFontPacks.sortedBy { it.slot }.getOrNull(selected - 1)?.let {
+                        showSoundFontFamilyPicker(it)
+                    }
+                }
+            }
+            .setNeutralButton("COMO FUNCIONA") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("SOUNDFONTS")
+                    .setMessage(
+                        "Importe arquivos SF2 ou SF3 que você tenha direito de usar. " +
+                        "O Keys Worship carrega até oito packs extras, além dos dois sons originais. " +
+                        "Depois escolha uma família e um instrumento General MIDI. " +
+                        "Para melhor compatibilidade, use SoundFonts com organização GM."
+                    )
+                    .setPositiveButton("ENTENDI", null)
+                    .show()
+            }
+            .setNegativeButton("FECHAR", null)
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestSoundFontImport() {
+        if (soundFontPacks.size >= MAX_SOUND_FONT_SLOTS - 2) {
+            Toast.makeText(this, "A biblioteca já tem o limite de oito packs extras.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_SOUNDFONT_IMPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir o seletor de arquivos.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importSoundFont(uri: Uri) {
+        if (soundFontPacks.size >= MAX_SOUND_FONT_SLOTS - 2) {
+            Toast.makeText(this, "A biblioteca já tem o limite de oito packs extras.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(
+            this,
+            "Importando SoundFont. Evite tocar enquanto o pack é carregado.",
+            Toast.LENGTH_LONG
+        ).show()
+
+        Thread {
+            var copiedFile: File? = null
+            var failure: String? = null
+            var pack: SoundFontPack? = null
+            try {
+                val displayName = queryAudioDisplayName(uri)
+                val extension = displayName.substringAfterLast('.', "").lowercase(Locale.US)
+                if (extension != "sf2" && extension != "sf3") {
+                    throw IllegalArgumentException("Escolha um arquivo .SF2 ou .SF3.")
+                }
+                val folder = File(filesDir, "soundfonts")
+                if (!folder.exists() && !folder.mkdirs()) {
+                    throw IllegalStateException("Não foi possível criar a biblioteca de timbres.")
+                }
+                val safeName = displayName
+                    .substringBeforeLast('.')
+                    .replace(Regex("[^A-Za-z0-9À-ÿ _-]"), "")
+                    .trim()
+                    .take(36)
+                    .ifBlank { "SoundFont" }
+                copiedFile = File(folder, "\${System.currentTimeMillis()}_\${safeName}.$extension")
+
+                contentResolver.openInputStream(uri)?.use { input ->
+                    copiedFile!!.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > 180L * 1024L * 1024L) {
+                                throw IllegalArgumentException("SoundFont maior que 180 MB.")
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                } ?: throw IllegalStateException("Não foi possível ler o arquivo.")
+                if (copiedFile!!.length() <= 0L) {
+                    throw IllegalArgumentException("O arquivo está vazio.")
+                }
+
+                val slot = NativeSynth.loadExtraSoundFont(copiedFile!!.absolutePath)
+                if (slot !in 2 until MAX_SOUND_FONT_SLOTS) {
+                    throw IllegalArgumentException(
+                        "O arquivo não é um SoundFont compatível ou não há slot disponível."
+                    )
+                }
+                pack = SoundFontPack(slot, safeName, copiedFile!!.absolutePath)
+            } catch (error: Exception) {
+                failure = error.message ?: "Falha ao importar SoundFont."
+            } catch (_: OutOfMemoryError) {
+                failure = "Memória insuficiente para carregar esse SoundFont."
+            }
+
+            val loadedPack = pack
+            val copied = copiedFile
+            val problem = failure
+            ui.post {
+                if (problem != null || loadedPack == null) {
+                    copied?.delete()
+                    Toast.makeText(
+                        this,
+                        problem ?: "Não foi possível carregar o SoundFont.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@post
+                }
+                soundFontPacks.removeAll { it.slot == loadedPack.slot }
+                soundFontPacks.add(loadedPack)
+                soundFontPacks.sortBy { it.slot }
+                persistSoundFontPacks()
+                status("SoundFont \${loadedPack.name} carregado", true)
+                Toast.makeText(this, "\${loadedPack.name} adicionado à biblioteca.", Toast.LENGTH_LONG).show()
+                showSoundFontFamilyPicker(loadedPack)
+            }
+        }.start()
+    }
+
+    private fun gmProgramsForFamily(family: GmFamily): List<Int> =
+        if (family.name == "JAZZ") {
+            listOf(
+                0, 1, 2, 4, 5, 16, 17, 18, 19, 24, 26, 27,
+                32, 33, 34, 35, 36, 40, 41, 42, 48, 56, 57, 58,
+                60, 61, 65, 66, 67, 68, 80, 81, 88, 89, 90, 91
+            )
+        } else {
+            family.programs.toList()
+        }
+
+    private fun showSoundFontFamilyPicker(pack: SoundFontPack) {
+        val families = soundFontFamilies.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("\${pack.name} · ESCOLHA UMA FAMÍLIA")
+            .setItems(families) { _, selected ->
+                soundFontFamilies.getOrNull(selected)?.let {
+                    showSoundFontProgramPicker(pack, it)
+                }
+            }
+            .setNegativeButton("VOLTAR") { _, _ -> showSoundFontManager() }
+            .show()
+    }
+
+    private fun showSoundFontProgramPicker(pack: SoundFontPack, family: GmFamily) {
+        val programs = gmProgramsForFamily(family)
+        val names = programs.map { program ->
+            "\${(program + 1).toString().padStart(3, '0')} · \${gmInstrumentNames[program]}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("\${pack.name} · \${family.name}")
+            .setItems(names) { _, selected ->
+                val program = programs.getOrNull(selected) ?: return@setItems
+                applyImportedSoundFont(pack, program)
+            }
+            .setNegativeButton("FAMÍLIAS") { _, _ -> showSoundFontFamilyPicker(pack) }
+            .show()
+    }
+
+    private fun applyImportedSoundFont(pack: SoundFontPack, program: Int) {
+        activeToneName = "\${pack.name} · \${gmInstrumentNames[program]}"
+        activeToneSf = pack.slot
+        activeToneProgram = program.coerceIn(0, 127)
+        activeToneCustom = true
+        selectedToneCategory = "TODOS"
+        if (ready) NativeSynth.program(activeToneSf, activeToneProgram)
+        saveProfilePerformance()
+        updateDrumLibraryHeader()
+        renderGrid()
+        Toast.makeText(this, "Timbre \${gmInstrumentNames[program]} carregado.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun showTonePresetManager() {
         lateinit var dialog: AlertDialog
         val panel = LinearLayout(this).apply {
