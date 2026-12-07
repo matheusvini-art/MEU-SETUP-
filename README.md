@@ -26,13 +26,13 @@ Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multit
 1. Instale o APK em um aparelho Android compatível.
 2. Abra o aplicativo e leia a ajuda inicial.
 3. Conecte um teclado MIDI por USB/OTG ou use o teclado virtual.
-4. Comece com **Automático · Android** em **SAÍDA**.
-5. Toque em **TESTAR**. Caso a rota de áudio fique muda ou instável, tente **Compatibilidade de áudio** no seletor de saída.
+4. Comece com **Automático · SMK P2 quando conectado** em **SAÍDA**. Quando o SMK-37 Pro estiver conectado, o aplicativo prioriza a saída USB de áudio do teclado, que alimenta o conector P2; sem o SMK, usa a rota padrão do Android.
+5. Toque em **TESTAR**. No seletor de saída, o destino identificado como **Saída AUDIO do SMK · P2 3,5 mm** representa o conector P2 do teclado.
 6. Escolha um timbre, ajuste os efeitos e salve sua combinação em **MEUS TIMBRES**.
 
 ## Compatibilidade de áudio
 
-A arquitetura não presume que tablet e celular precisem de motores diferentes. Em qualquer formato de aparelho, o aplicativo tenta primeiro AAudio (PCM Float/PCM 16-bit, compartilhado/exclusivo e alternativas de desempenho). Após iniciar, verifica se os callbacks estão realmente processando áudio. Se a abertura falhar ou os callbacks não começarem, encerra a tentativa e reinicializa o mesmo FluidSynth usando AudioTrack PCM16 pelo mixer de mídia do Android. Assim a escolha é feita pela capacidade observada do dispositivo, não pelo tamanho da tela. A rota automática deixa o Android escolher o destino ativo; a seleção manual depende dos dispositivos que o próprio Android expõe ao aplicativo.
+A arquitetura não presume que tablet e celular precisem de motores diferentes. Em qualquer formato de aparelho, o aplicativo tenta primeiro AAudio (PCM Float/PCM 16-bit, compartilhado/exclusivo e alternativas de desempenho). Após iniciar, verifica se os callbacks estão realmente processando áudio. Se a abertura falhar ou os callbacks não começarem, reinicializa o mesmo FluidSynth usando AudioTrack PCM16 pelo mixer de mídia do Android. A rota automática segue uma prioridade explícita: se o Android expuser a saída USB de áudio do **SMK-37 Pro**, o aplicativo solicita esse dispositivo para enviar o som ao **P2 do teclado**; se o SMK não estiver conectado, usa a rota padrão do Android. A escolha manual permanece disponível para outros destinos.
 
 O funcionamento de USB-C, adaptadores P2/DAC, interfaces, Bluetooth e saídas do teclado depende do hardware, do firmware, do driver e da versão do Android. Nenhum aplicativo consegue garantir todos os acessórios em todos os aparelhos sem validação física de cada combinação. Para uso ao vivo, teste o conjunto real de telefone/tablet, controlador, adaptador e fone antes de uma apresentação.
 
