@@ -1409,7 +1409,7 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(6))
+            setPadding(dp(2), 0, dp(2), dp(if (tightLandscape) 0 else 6))
         }
         val brandMark = TextView(this).apply {
             text = "KW"
@@ -1478,7 +1478,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = flatSurface(surface, lineColor, 13)
-            setPadding(dp(10), dp(6), dp(7), dp(6))
+            setPadding(dp(10), dp(if (tightLandscape) 2 else 6), dp(7), dp(if (tightLandscape) 2 else 6))
         }
         val statusColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1518,7 +1518,7 @@ class MainActivity : Activity() {
         systemRow.addView(outputButton, LinearLayout.LayoutParams(dp(if (compactLayout) 112 else 146), dp(38)).apply {
             leftMargin = dp(8)
         })
-        root.addView(systemRow, LinearLayout.LayoutParams(-1, dp(if (tightLandscape) 40 else 46)).apply {
+        root.addView(systemRow, LinearLayout.LayoutParams(-1, dp(if (tightLandscape) 42 else 50)).apply {
             bottomMargin = dp(7)
         })
 
@@ -1702,7 +1702,7 @@ class MainActivity : Activity() {
             })
         }
         masterCard.addView(meters, LinearLayout.LayoutParams(-1, dp(21)))
-        root.addView(masterCard, LinearLayout.LayoutParams(-1, dp(58)).apply {
+        root.addView(masterCard, LinearLayout.LayoutParams(-1, dp(64)).apply {
             topMargin = dp(7)
         })
         updatePadMeter()
