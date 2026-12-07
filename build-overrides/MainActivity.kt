@@ -1706,13 +1706,15 @@ class MainActivity : Activity() {
         heading.addView(label("BANK 01", 9, amber, true))
         main.addView(heading, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(5) })
 
-        categoryStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        categoryScroll = HorizontalScrollView(this).apply {
+        val padCategories = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        categoryStrip = padCategories
+        val padCategoryScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(categoryStrip, android.view.ViewGroup.LayoutParams(-2, -1))
+            addView(padCategories, android.view.ViewGroup.LayoutParams(-2, -1))
             visibility = View.GONE
         }
-        main.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(4) })
+        categoryScroll = padCategoryScroll
+        main.addView(padCategoryScroll, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(4) })
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(1), dp(1), dp(1), dp(1)) }
         val gridScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -1740,8 +1742,9 @@ class MainActivity : Activity() {
         side.addView(drumKitButton, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(7) })
 
         side.addView(label("VOLUME DOS PADS", 9, secondary, true).apply { setPadding(0, dp(5), 0, dp(2)) })
-        padVolumeValueLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
-        side.addView(padVolumeValueLabel)
+        val padVolumeLabel = label((drumLevel * 100f).toInt().toString() + "%", 11, amber, true)
+        padVolumeValueLabel = padVolumeLabel
+        side.addView(padVolumeLabel)
         val volume = SeekBar(this).apply {
             max = 100
             progress = (drumLevel * 100f).toInt()
@@ -1761,8 +1764,9 @@ class MainActivity : Activity() {
         side.addView(volume, LinearLayout.LayoutParams(-1, dp(34)))
 
         side.addView(label("SENSIBILIDADE", 9, secondary, true).apply { setPadding(0, dp(8), 0, dp(2)) })
-        padSensitivityValueLabel = label((padSensitivity * 100f).toInt().toString() + "%", 11, amber, true)
-        side.addView(padSensitivityValueLabel)
+        val padSensitivityLabel = label((padSensitivity * 100f).toInt().toString() + "%", 11, amber, true)
+        padSensitivityValueLabel = padSensitivityLabel
+        side.addView(padSensitivityLabel)
         val sensitivity = SeekBar(this).apply {
             max = 150
             progress = (padSensitivity * 100f).toInt().coerceIn(25, 150)
@@ -1813,27 +1817,30 @@ class MainActivity : Activity() {
         }
         master.addView(masterValueLabel)
         val faderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        masterFader = VerticalFader((masterLevel / 1.5f).coerceIn(0f, 1f)) { value ->
+        val masterFaderView = VerticalFader((masterLevel / 1.5f).coerceIn(0f, 1f)) { value ->
             if (masterMuted && value > 0f) setMasterMuted(false)
             setMasterLevel(value * 1.5f)
         }
-        faderRow.addView(masterFader, LinearLayout.LayoutParams(dp(60), 0, 1f).apply { rightMargin = dp(5) })
+        masterFader = masterFaderView
+        faderRow.addView(masterFaderView, LinearLayout.LayoutParams(dp(60), 0, 1f).apply { rightMargin = dp(5) })
         val vuColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         vuColumn.addView(label("VU", 8, secondary, true))
-        vuMeter = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        val vuMeterView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#34D399"))
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(edge)
             rotation = -90f
         }
-        vuColumn.addView(vuMeter, LinearLayout.LayoutParams(dp(18), dp(126)).apply { topMargin = dp(10) })
+        vuMeter = vuMeterView
+        vuColumn.addView(vuMeterView, LinearLayout.LayoutParams(dp(18), dp(126)).apply { topMargin = dp(10) })
         faderRow.addView(vuColumn, LinearLayout.LayoutParams(dp(28), -1))
         master.addView(faderRow, LinearLayout.LayoutParams(-1, 0, 1f))
-        masterMuteButton = smkAction(if (masterMuted) "ATIVAR" else "MUDO", Color.parseColor("#E35B63")).apply {
+        val masterMute = smkAction(if (masterMuted) "ATIVAR" else "MUDO", Color.parseColor("#E35B63")).apply {
             textSize = 9f
             setOnClickListener { setMasterMuted(!masterMuted) }
         }
-        master.addView(masterMuteButton, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
+        masterMuteButton = masterMute
+        master.addView(masterMute, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
         master.addView(label("ARRASTE PARA AJUSTAR", 8, secondary, false).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, 0)
@@ -1954,13 +1961,15 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(82), dp(38)))
         page.addView(titleRow, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
 
-        categoryStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        categoryScroll = HorizontalScrollView(this).apply {
+        val toneCategories = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        categoryStrip = toneCategories
+        val toneCategoryScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
-            addView(categoryStrip, android.view.ViewGroup.LayoutParams(-2, -1))
+            addView(toneCategories, android.view.ViewGroup.LayoutParams(-2, -1))
         }
-        page.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(6) })
+        categoryScroll = toneCategoryScroll
+        page.addView(toneCategoryScroll, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(6) })
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2034,10 +2043,11 @@ class MainActivity : Activity() {
         }
         val pianoHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         pianoHead.addView(label("TECLADO VIRTUAL", 9, secondary, true), LinearLayout.LayoutParams(0, dp(22), 1f))
-        pianoRangeLabel = label("C3 – C6", 8, amber, true).apply { gravity = Gravity.CENTER }
-        pianoHead.addView(pianoRangeLabel)
+        val pianoRange = label("C3 – C6", 8, amber, true).apply { gravity = Gravity.CENTER }
+        pianoRangeLabel = pianoRange
+        pianoHead.addView(pianoRange)
         piano.addView(pianoHead)
-        synthPianoKeyboard = SynthPianoKeyboard(
+        val keyboardView = SynthPianoKeyboard(
             this,
             { note, velocity ->
                 if (ready) NativeSynth.noteOn(activeMidiChannel, transformVirtualNote(note), shapeVelocity(velocity))
@@ -2047,7 +2057,8 @@ class MainActivity : Activity() {
             },
             octaveCount = if (compactLayout) 2 else 3
         )
-        piano.addView(synthPianoKeyboard, LinearLayout.LayoutParams(-1, 0, 1f))
+        synthPianoKeyboard = keyboardView
+        piano.addView(keyboardView, LinearLayout.LayoutParams(-1, 0, 1f))
         page.addView(piano, LinearLayout.LayoutParams(-1, 0, 1f))
         return page
     }
