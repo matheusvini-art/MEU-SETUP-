@@ -134,6 +134,28 @@ class MainActivity : Activity() {
     private var pitchWheelLearnStatus: TextView? = null
     private var modWheelLearnStatus: TextView? = null
     @Volatile private var pendingWheelLearn = 0 // 1 = pitch, 2 = mod
+    @Volatile private var softwareArpEnabled = false
+    @Volatile private var softwareRepeatEnabled = false
+    @Volatile private var softwareScaleEnabled = false
+    @Volatile private var softwareChordEnabled = false
+    @Volatile private var softwareLatchEnabled = false
+    private var performanceTempo = 120
+    private var performanceGate = 62
+    private var performanceSwing = 0
+    private var performanceRate = 8
+    private var performanceArpMode = 0
+    private var performanceScaleRoot = 0
+    private var performanceScaleType = 0
+    private var performanceChordQuality = 0
+    private var performanceChordExtension = 0
+    private var toneCutoff = 1.0f
+    private var toneDrive = 0.0f
+    private data class PerformanceHeldNote(val channel: Int, val notes: IntArray, val velocity: Int)
+    private val performanceHeldNotes = linkedMapOf<Int, PerformanceHeldNote>()
+    private val directPerformanceNotes = mutableMapOf<Int, IntArray>()
+    private val performanceActiveNotes = mutableSetOf<Int>()
+    private var performanceTicker: Runnable? = null
+    private var performanceStepIndex = 0
     @Volatile private var pitchWheelChannel = -1
     @Volatile private var pitchWheelController = -1 // -1 = MIDI Pitch Bend (14-bit)
     @Volatile private var modulationWheelChannel = -1
@@ -410,6 +432,7 @@ class MainActivity : Activity() {
     private val padPreferences: SharedPreferences
         get() = getSharedPreferences(padBankPreferenceName(liveProfile), MODE_PRIVATE)
     private val knobPreferences by lazy { getSharedPreferences("midi_knob_mapping", MODE_PRIVATE) }
+    private val performanceControlPreferences by lazy { getSharedPreferences("kw_performance_controls", MODE_PRIVATE) }
     private val wheelPreferences by lazy { getSharedPreferences("midi_wheel_mapping", MODE_PRIVATE) }
     private val responsePreferences by lazy { getSharedPreferences("synth_response", MODE_PRIVATE) }
     private val profileEffectsPreferences by lazy { getSharedPreferences("profile_effects", MODE_PRIVATE) }
@@ -573,6 +596,7 @@ class MainActivity : Activity() {
         audioBufferMode = responsePreferences.getInt("audio_buffer_mode", 0)
             .let { if (it in 0..4) it else 0 }
         loadWheelSettings()
+        loadPerformanceControlSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         requestMusicAudioFocus()
@@ -670,6 +694,7 @@ class MainActivity : Activity() {
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
                     NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
+                    NativeSynth.setToneShaping(toneCutoff, toneDrive)
                     restoreSavedPadSamples()
 
                     if (!outputManuallySelected) {
@@ -2142,7 +2167,11 @@ class MainActivity : Activity() {
         titleRow.addView(smkAction("PACKS +", Color.parseColor("#3CA7F5")).apply {
             textSize = 9f
             setOnClickListener { showSoundFontManager() }
-        }, LinearLayout.LayoutParams(dp(82), dp(38)))
+        }, LinearLayout.LayoutParams(dp(68), dp(38)).apply { rightMargin = dp(4) })
+        titleRow.addView(smkAction("CONTROLES", Color.parseColor("#16B8C8")).apply {
+            textSize = 8f
+            setOnClickListener { showPerformanceControlCenter() }
+        }, LinearLayout.LayoutParams(dp(92), dp(38)))
         page.addView(titleRow, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(5) })
 
         val toneCategories = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -2236,10 +2265,12 @@ class MainActivity : Activity() {
         val keyboardView = SynthPianoKeyboard(
             this,
             { note, velocity ->
-                if (ready) NativeSynth.noteOn(activeMidiChannel, transformVirtualNote(note), shapeVelocity(velocity))
+                if (ready) performanceNoteOn(
+                    activeMidiChannel, note, transformVirtualNote(note), shapeVelocity(velocity)
+                )
             },
             { note ->
-                if (ready) NativeSynth.noteOff(activeMidiChannel, transformVirtualNote(note))
+                if (ready) performanceNoteOff(activeMidiChannel, note)
             },
             octaveCount = if (compactLayout) 2 else 3
         )
@@ -3903,6 +3934,7 @@ class MainActivity : Activity() {
         if (ready) {
             NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
             NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
+            NativeSynth.setToneShaping(toneCutoff, toneDrive)
         }
     }
 
@@ -4392,6 +4424,423 @@ class MainActivity : Activity() {
             .setView(panel)
             .setPositiveButton("FECHAR", null)
             .show()
+    }
+
+    private fun loadPerformanceControlSettings() {
+        val p = performanceControlPreferences
+        softwareArpEnabled = p.getBoolean("arp", false)
+        softwareRepeatEnabled = p.getBoolean("repeat", false)
+        if (softwareArpEnabled && softwareRepeatEnabled) softwareRepeatEnabled = false
+        softwareScaleEnabled = p.getBoolean("scale", false)
+        softwareChordEnabled = p.getBoolean("chord", false)
+        softwareLatchEnabled = p.getBoolean("latch", false)
+        performanceTempo = p.getInt("tempo", 120).coerceIn(30, 240)
+        performanceGate = p.getInt("gate", 62).coerceIn(10, 100)
+        performanceSwing = p.getInt("swing", 0).coerceIn(0, 70)
+        performanceRate = p.getInt("rate", 8).let { if (it in setOf(4, 8, 16, 32)) it else 8 }
+        performanceArpMode = p.getInt("arp_mode", 0).coerceIn(0, 4)
+        performanceScaleRoot = p.getInt("scale_root", 0).coerceIn(0, 11)
+        performanceScaleType = p.getInt("scale_type", 0).coerceIn(0, 5)
+        performanceChordQuality = p.getInt("chord_quality", 0).coerceIn(0, 5)
+        performanceChordExtension = p.getInt("chord_extension", 0).coerceIn(0, 4)
+        toneCutoff = p.getFloat("cutoff", 1.0f).coerceIn(0f, 1f)
+        toneDrive = p.getFloat("drive", 0.0f).coerceIn(0f, 1f)
+    }
+
+    private fun savePerformanceControlSettings() {
+        performanceControlPreferences.edit()
+            .putBoolean("arp", softwareArpEnabled)
+            .putBoolean("repeat", softwareRepeatEnabled)
+            .putBoolean("scale", softwareScaleEnabled)
+            .putBoolean("chord", softwareChordEnabled)
+            .putBoolean("latch", softwareLatchEnabled)
+            .putInt("tempo", performanceTempo)
+            .putInt("gate", performanceGate)
+            .putInt("swing", performanceSwing)
+            .putInt("rate", performanceRate)
+            .putInt("arp_mode", performanceArpMode)
+            .putInt("scale_root", performanceScaleRoot)
+            .putInt("scale_type", performanceScaleType)
+            .putInt("chord_quality", performanceChordQuality)
+            .putInt("chord_extension", performanceChordExtension)
+            .putFloat("cutoff", toneCutoff)
+            .putFloat("drive", toneDrive)
+            .apply()
+    }
+
+    private fun scaleIntervals(type: Int): IntArray = when (type) {
+        1 -> intArrayOf(0, 2, 3, 5, 7, 8, 10)
+        2 -> intArrayOf(0, 2, 3, 5, 7, 9, 10)
+        3 -> intArrayOf(0, 2, 4, 6, 7, 9, 11)
+        4 -> intArrayOf(0, 2, 4, 7, 9)
+        5 -> intArrayOf(0, 3, 5, 7, 10)
+        else -> intArrayOf(0, 2, 4, 5, 7, 9, 11)
+    }
+
+    private fun correctToSoftwareScale(note: Int): Int {
+        if (!softwareScaleEnabled) return note.coerceIn(0, 127)
+        val intervals = scaleIntervals(performanceScaleType)
+        val relative = Math.floorMod(note - performanceScaleRoot, 12)
+        if (relative in intervals) return note.coerceIn(0, 127)
+        for (distance in 1..6) {
+            if (Math.floorMod(relative - distance, 12) in intervals)
+                return (note - distance).coerceIn(0, 127)
+            if (Math.floorMod(relative + distance, 12) in intervals)
+                return (note + distance).coerceIn(0, 127)
+        }
+        return note.coerceIn(0, 127)
+    }
+
+    private fun chordIntervals(): IntArray {
+        val triad = when (performanceChordQuality) {
+            1 -> intArrayOf(0, 3, 7)
+            2 -> intArrayOf(0, 3, 6)
+            3 -> intArrayOf(0, 4, 8)
+            4 -> intArrayOf(0, 2, 7)
+            5 -> intArrayOf(0, 5, 7)
+            else -> intArrayOf(0, 4, 7)
+        }
+        val extension = when (performanceChordExtension) {
+            1 -> if (performanceChordQuality == 1) 10 else 11
+            2 -> 14
+            3 -> 17
+            4 -> 21
+            else -> -1
+        }
+        return if (extension < 0) triad else triad + extension
+    }
+
+    private fun performanceNotesFor(note: Int): IntArray {
+        val root = correctToSoftwareScale(note)
+        if (!softwareChordEnabled) return intArrayOf(root)
+        return chordIntervals().map { (root + it).coerceIn(0, 127) }.distinct().toIntArray()
+    }
+
+    private fun performanceNoteKey(channel: Int, inputNote: Int): Int =
+        channel.coerceIn(0, 15) * 128 + inputNote.coerceIn(0, 127)
+
+    private fun performanceNoteOn(channel: Int, inputNote: Int, outputNote: Int, velocity: Int) {
+        if (!ready || channel !in 0..15 || channel == 9) return
+        val key = performanceNoteKey(channel, inputNote)
+        val notes = performanceNotesFor(outputNote)
+        if (softwareArpEnabled || softwareRepeatEnabled) {
+            synchronized(performanceHeldNotes) {
+                performanceHeldNotes[key] = PerformanceHeldNote(channel, notes, velocity.coerceIn(1, 127))
+            }
+            startPerformanceTicker()
+            return
+        }
+        synchronized(directPerformanceNotes) { directPerformanceNotes[key] = notes }
+        notes.forEach { NativeSynth.noteOn(channel, it, velocity.coerceIn(1, 127)) }
+    }
+
+    private fun performanceNoteOff(channel: Int, inputNote: Int) {
+        val key = performanceNoteKey(channel, inputNote)
+        if (softwareArpEnabled || softwareRepeatEnabled) {
+            if (!softwareLatchEnabled) {
+                synchronized(performanceHeldNotes) { performanceHeldNotes.remove(key) }
+                val empty = synchronized(performanceHeldNotes) { performanceHeldNotes.isEmpty() }
+                if (empty) stopPerformanceTicker(releaseVoices = false)
+            }
+            return
+        }
+        val notes = synchronized(directPerformanceNotes) { directPerformanceNotes.remove(key) }
+            ?: return
+        notes.forEach { NativeSynth.noteOff(channel, it) }
+    }
+
+    private fun startPerformanceTicker() {
+        if (performanceTicker != null) return
+        performanceStepIndex = 0
+        val task = object : Runnable {
+            override fun run() {
+                if (!softwareArpEnabled && !softwareRepeatEnabled) {
+                    performanceTicker = null
+                    return
+                }
+                val held = synchronized(performanceHeldNotes) { performanceHeldNotes.values.toList() }
+                if (held.isEmpty()) {
+                    performanceTicker = null
+                    return
+                }
+                val interval = (60000.0 * 4.0 / (performanceTempo.toDouble() * performanceRate))
+                    .toLong().coerceIn(35L, 2000L)
+                val swingOffset = if (performanceStepIndex % 2 == 1)
+                    (interval * performanceSwing / 100.0 * 0.45).toLong() else 0L
+                val all = held.flatMap { item ->
+                    item.notes.map { note -> Triple(item.channel, note, item.velocity) }
+                }
+                if (all.isNotEmpty()) {
+                    val triggered = if (softwareArpEnabled) {
+                        val ordered = when (performanceArpMode) {
+                            1 -> all.sortedByDescending { it.second }
+                            2 -> all.sortedBy { it.second }.let { sorted ->
+                                if (sorted.size <= 2) sorted else sorted + sorted.drop(1).dropLast(1).reversed()
+                            }
+                            3 -> all.shuffled()
+                            4 -> all
+                            else -> all.sortedBy { it.second }
+                        }
+                        listOf(ordered[performanceStepIndex % ordered.size])
+                    } else all
+                    val duration = (interval * performanceGate / 100L).coerceIn(20L, interval)
+                    triggered.forEach { (ch, note, vel) ->
+                        NativeSynth.noteOn(ch, note, vel)
+                        val activeKey = ch * 128 + note
+                        synchronized(performanceActiveNotes) { performanceActiveNotes.add(activeKey) }
+                        ui.postDelayed({
+                            val wasActive = synchronized(performanceActiveNotes) {
+                                performanceActiveNotes.remove(activeKey)
+                            }
+                            if (wasActive && ready) NativeSynth.noteOff(ch, note)
+                        }, duration)
+                    }
+                    performanceStepIndex++
+                }
+                ui.postDelayed(this, (interval + swingOffset).coerceIn(25L, 2500L))
+            }
+        }
+        performanceTicker = task
+        ui.post(task)
+    }
+
+    private fun stopPerformanceTicker(releaseVoices: Boolean = true) {
+        performanceTicker?.let { ui.removeCallbacks(it) }
+        performanceTicker = null
+        performanceStepIndex = 0
+        if (releaseVoices) {
+            val active = synchronized(performanceActiveNotes) {
+                performanceActiveNotes.toList().also { performanceActiveNotes.clear() }
+            }
+            active.forEach { key ->
+                val ch = key / 128
+                val note = key % 128
+                if (ready) NativeSynth.noteOff(ch, note)
+            }
+        }
+    }
+
+    private fun setSoftwareArp(enabled: Boolean) {
+        if (enabled && softwareRepeatEnabled) softwareRepeatEnabled = false
+        softwareArpEnabled = enabled
+        synchronized(performanceHeldNotes) { performanceHeldNotes.clear() }
+        stopPerformanceTicker()
+        savePerformanceControlSettings()
+    }
+
+    private fun setSoftwareRepeat(enabled: Boolean) {
+        if (enabled && softwareArpEnabled) softwareArpEnabled = false
+        softwareRepeatEnabled = enabled
+        synchronized(performanceHeldNotes) { performanceHeldNotes.clear() }
+        stopPerformanceTicker()
+        savePerformanceControlSettings()
+    }
+
+    private fun setToneCutoff(value: Float) {
+        toneCutoff = value.coerceIn(0f, 1f)
+        savePerformanceControlSettings()
+        if (ready) NativeSynth.setToneShaping(toneCutoff, toneDrive)
+    }
+
+    private fun setToneDrive(value: Float) {
+        toneDrive = value.coerceIn(0f, 1f)
+        savePerformanceControlSettings()
+        if (ready) NativeSynth.setToneShaping(toneCutoff, toneDrive)
+    }
+
+    private fun showPerformanceControlCenter() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        lateinit var dialog: AlertDialog
+
+        fun section(title: String, subtitle: String? = null) {
+            panel.addView(label(title, 12, Color.parseColor("#65C8EE"), true).apply {
+                setPadding(0, dp(12), 0, dp(3))
+            })
+            if (subtitle != null) panel.addView(label(subtitle, 9, muted, false).apply {
+                setPadding(0, 0, 0, dp(5))
+            })
+        }
+
+        fun controlButton(text: String, selected: Boolean, color: Int, action: () -> Unit): TextView =
+            tile(text, 10).apply {
+                setTextColor(if (selected) Color.parseColor("#10151B") else Color.WHITE)
+                background = rounded(
+                    if (selected) color else Color.parseColor("#202630"),
+                    if (selected) color else Color.parseColor("#3A4656"), 1, 9
+                )
+                setOnClickListener { dialog.dismiss(); action(); showPerformanceControlCenter() }
+            }
+
+        section("PERFORMANCE", "Ative os recursos no aplicativo; não é necessário apertar o botão físico para usá-los.")
+        val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val modeButtons = listOf(
+            controlButton("ARP", softwareArpEnabled, Color.parseColor("#39B9E8")) {
+                setSoftwareArp(!softwareArpEnabled)
+            },
+            controlButton("NOTE REPEAT", softwareRepeatEnabled, Color.parseColor("#39B9E8")) {
+                setSoftwareRepeat(!softwareRepeatEnabled)
+            }
+        )
+        modeButtons.forEach { modes.addView(it, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+            leftMargin = dp(3); rightMargin = dp(3)
+        }) }
+        panel.addView(modes)
+
+        val harmonic = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        harmonic.addView(controlButton("SCALE \${if (softwareScaleEnabled) "ON" else "OFF"}", softwareScaleEnabled, Color.parseColor("#A78BFA")) {
+            softwareScaleEnabled = !softwareScaleEnabled; savePerformanceControlSettings()
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(3) })
+        harmonic.addView(controlButton("CHORD \${if (softwareChordEnabled) "ON" else "OFF"}", softwareChordEnabled, Color.parseColor("#A78BFA")) {
+            softwareChordEnabled = !softwareChordEnabled; savePerformanceControlSettings()
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(3) })
+        panel.addView(harmonic)
+
+        fun addSlider(title: String, initial: Int, maxValue: Int, suffix: String = "", minValue: Int = 0,
+                      onChanged: (Int) -> Unit) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val value = label("$initial$suffix", 10, Color.WHITE, true)
+            line.addView(label(title, 10, Color.WHITE, true), LinearLayout.LayoutParams(0, dp(24), 1f))
+            line.addView(value)
+            panel.addView(line, LinearLayout.LayoutParams(-1, dp(25)))
+            val slider = SeekBar(this).apply {
+                max = (maxValue - minValue).coerceAtLeast(1)
+                progress = (initial - minValue).coerceIn(0, max)
+                value.text = "\${progress + minValue}$suffix"
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        value.text = "\${progress + minValue}$suffix"
+                        if (fromUser) onChanged(progress + minValue)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            }
+            panel.addView(slider, LinearLayout.LayoutParams(-1, dp(34)))
+        }
+
+        section("ARPEGIADOR E REPETIÇÃO", "Os parâmetros são salvos e compartilhados pelos dois modos.")
+        addSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
+            performanceTempo = it; savePerformanceControlSettings()
+        }
+        addSlider("DURAÇÃO / GATE", performanceGate, 100, "%", 10) {
+            performanceGate = it; savePerformanceControlSettings()
+        }
+        addSlider("SWING", performanceSwing, 70, "%", 0) {
+            performanceSwing = it; savePerformanceControlSettings()
+        }
+        val rateChoices = arrayOf("1/4", "1/8", "1/16", "1/32")
+        panel.addView(tile("DIVISÃO RÍTMICA · 1/\${performanceRate}", 10).apply {
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("DIVISÃO RÍTMICA")
+                    .setSingleChoiceItems(rateChoices, rateChoices.indexOf("1/\${performanceRate}")) { d, which ->
+                        performanceRate = intArrayOf(4, 8, 16, 32)[which]
+                        savePerformanceControlSettings(); d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
+                    }.setNegativeButton("FECHAR", null).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+
+        val arpModes = arrayOf("SUBIR", "DESCER", "SUBIR E DESCER", "ALEATÓRIO", "ORDEM DE TOQUE")
+        panel.addView(tile("MODO ARP · \${arpModes[performanceArpMode]}", 10).apply {
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("MODO DO ARPEGIADOR")
+                    .setSingleChoiceItems(arpModes, performanceArpMode) { d, which ->
+                        performanceArpMode = which; savePerformanceControlSettings()
+                        d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
+                    }.setNegativeButton("FECHAR", null).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+
+        val latch = Switch(this).apply {
+            text = "LATCH · continuar após soltar as teclas"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            isChecked = softwareLatchEnabled
+            setOnCheckedChangeListener { _, checked ->
+                softwareLatchEnabled = checked
+                if (!checked) {
+                    synchronized(performanceHeldNotes) { performanceHeldNotes.clear() }
+                    stopPerformanceTicker(releaseVoices = true)
+                }
+                savePerformanceControlSettings()
+            }
+        }
+        panel.addView(latch, LinearLayout.LayoutParams(-1, dp(42)))
+
+        section("SCALE E CHORD", "As notas são processadas antes de chegar ao sintetizador.")
+        val noteNames = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+        val scaleNames = arrayOf("MAIOR", "MENOR", "DÓRICA", "LÍDIA", "PENTATÔNICA MAIOR", "PENTATÔNICA MENOR")
+        val chordNames = arrayOf("MAIOR", "MENOR", "DIMINUTO", "AUMENTADO", "SUS2", "SUS4")
+        val extensionNames = arrayOf("TRÍADE", "7ª", "9ª", "11ª", "13ª")
+        fun choiceButton(text: String, choices: Array<String>, initial: Int, apply: (Int) -> Unit) {
+            panel.addView(tile(text, 10).apply {
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity).setTitle(text)
+                        .setSingleChoiceItems(choices, initial) { d, which ->
+                            apply(which); savePerformanceControlSettings()
+                            d.dismiss(); dialog.dismiss(); showPerformanceControlCenter()
+                        }.setNegativeButton("FECHAR", null).show()
+                }
+            }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+        }
+        choiceButton("TONALIDADE · \${noteNames[performanceScaleRoot]}", noteNames, performanceScaleRoot) {
+            performanceScaleRoot = it
+        }
+        choiceButton("ESCALA · \${scaleNames[performanceScaleType]}", scaleNames, performanceScaleType) {
+            performanceScaleType = it
+        }
+        choiceButton("ACORDE · \${chordNames[performanceChordQuality]}", chordNames, performanceChordQuality) {
+            performanceChordQuality = it
+        }
+        choiceButton("EXTENSÃO · \${extensionNames[performanceChordExtension]}", extensionNames, performanceChordExtension) {
+            performanceChordExtension = it
+        }
+
+        section("FX DO TIMBRE", "Filtro e saturação reais no áudio do sintetizador. Pads e bateria permanecem em barramento separado.")
+        addSlider("CUTOFF · ABERTO ↔ FECHADO", (toneCutoff * 100).toInt(), 100) {
+            setToneCutoff(it / 100f)
+        }
+        addSlider("DRIVE · SATURAÇÃO", (toneDrive * 100).toInt(), 100) {
+            setToneDrive(it / 100f)
+        }
+        addSlider("REVERB", (reverbLevel * 100).toInt(), 100) {
+            setReverbLevel(it / 100f); if (it > 0 && !reverbEnabled) setReverbEnabled(true)
+        }
+        addSlider("DELAY", (delayLevel * 100).toInt(), 100) {
+            setDelayLevel(it / 100f); if (it > 0 && !delayEnabled) setDelayEnabled(true)
+        }
+
+        section("FADERS VIRTUAIS · MAPA PADRÃO", "Use no aplicativo sem precisar configurar os controles físicos.")
+        addSlider("FADER 1 · MASTER", (masterLevel / 1.5f * 100).toInt(), 100) {
+            setMasterLevel(it / 100f * 1.5f)
+        }
+        addSlider("FADER 2 · CAMADA AMBIENTE", (padVolume * 100).toInt(), 100) {
+            setPadVolume(it / 100f); if (it > 0 && !padEnabled) setPadEnabled(true)
+        }
+        addSlider("FADER 3 · REVERB", (reverbLevel * 100).toInt(), 100) {
+            setReverbLevel(it / 100f); if (it > 0 && !reverbEnabled) setReverbEnabled(true)
+        }
+        addSlider("FADER 4 · DELAY", (delayLevel * 100).toInt(), 100) {
+            setDelayLevel(it / 100f); if (it > 0 && !delayEnabled) setDelayEnabled(true)
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(panel, android.view.ViewGroup.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("KEYS WORSHIP · CENTRAL DE CONTROLES")
+            .setView(scroll)
+            .setPositiveButton("FECHAR", null)
+            .create()
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.84f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.86f).toInt()
+        )
     }
 
     private fun label(text: String, sp: Int, color: Int, bold: Boolean) = TextView(this).apply {
@@ -6408,7 +6857,7 @@ class MainActivity : Activity() {
                 val note = transformPhysicalNote(a)
                 if (note in 0..127) physicalHeldNotes[inputChannel][note] = false
                 ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, false) }
-                NativeSynth.noteOff(inputChannel, note)
+                performanceNoteOff(inputChannel, a)
                 return
             }
 
@@ -6479,7 +6928,7 @@ class MainActivity : Activity() {
             val note = transformPhysicalNote(a)
             physicalHeldNotes[inputChannel][note] = true
             ui.post { synthPianoKeyboard?.setExternalNotePressed(note, inputChannel, true) }
-            NativeSynth.noteOn(inputChannel, note, shapeVelocity(b))
+            performanceNoteOn(inputChannel, a, note, shapeVelocity(b))
             midiNotes.incrementAndGet()
             if (firstMidiNote.compareAndSet(false, true)) {
                 ui.post { if (openId >= 0) status(openName + " · recebendo notas", true) }
