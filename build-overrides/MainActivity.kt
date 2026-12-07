@@ -3278,7 +3278,7 @@ class MainActivity : Activity() {
             setOnClickListener { showStageSetlist() }
         }, LinearLayout.LayoutParams(dp(86), dp(44)).apply { rightMargin = dp(6) })
         header.addView(smkAction("CENAS", Color.parseColor("#A78BFA")).apply {
-            setOnClickListener { showStageSetlist() }
+            setOnClickListener { showTonePresetManager() }
         }, LinearLayout.LayoutParams(dp(82), dp(44)).apply { rightMargin = dp(5) })
         header.addView(smkAction("TAP", Color.parseColor("#39B9E8")).apply {
             setOnClickListener { tapTempo() }
