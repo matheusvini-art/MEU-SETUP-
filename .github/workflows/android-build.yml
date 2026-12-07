@@ -1,9 +1,15 @@
-name: Build KeysWorship2 APK
+name: Validate KeysWorship2 Android Sources
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_apk:
+        description: "Gerar o APK final (usar somente quando as 46 melhorias estiverem concluídas)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -75,12 +81,20 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
+      - name: Compile Kotlin, native audio engine and Android manifest (no APK)
+        if: github.event_name == 'push' || github.event.inputs.build_apk != 'true'
+        run: |
+          cd KeysWorship2
+          gradle --no-daemon --stacktrace processDebugManifest compileDebugKotlin externalNativeBuildDebug
+
+      - name: Build final debug APK
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true'
         run: |
           cd KeysWorship2
           gradle --no-daemon --stacktrace assembleDebug
 
-      - name: Validate APK and generate checksum
+      - name: Validate final APK and generate checksum
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -89,10 +103,11 @@ jobs:
           unzip -t "$APK" >/dev/null
           sha256sum "$APK" > "KeysWorship2/app/build/outputs/apk/debug/SHA256SUMS.txt"
 
-      - name: Upload public beta APK and checksum
+      - name: Upload final APK and checksum
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_apk == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: KeysWorship-Public-Beta
+          name: KeysWorship-Final-APK
           path: |
             KeysWorship2/app/build/outputs/apk/debug/app-debug.apk
             KeysWorship2/app/build/outputs/apk/debug/SHA256SUMS.txt
