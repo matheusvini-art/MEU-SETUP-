@@ -391,7 +391,11 @@ static void apply(const Ev& e) {
             }
             break;
         case EV_PANIC:
+            // Invalida também eventos futuros de ARP/Repeat, não apenas as vozes atuais.
+            g_scheduledCount = 0;
             for (int ch = 0; ch < 16; ++ch) {
+                for (int note = 0; note < 128; ++note)
+                    g_noteGeneration[ch][note].fetch_add(1, std::memory_order_acq_rel);
                 fluid_synth_all_sounds_off(g_syn, ch);
                 fluid_synth_all_sounds_off(g_padSyn, ch);
             }
