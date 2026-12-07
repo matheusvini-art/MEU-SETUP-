@@ -2636,6 +2636,174 @@ class MainActivity : Activity() {
         return page
     }
 
+
+    /**
+     * Visão de palco: conexão, timbre ativo, níveis essenciais e liberação de emergência.
+     * O fluxo principal de execução permanece no controlador MIDI físico.
+     */
+    private fun buildStageScreen(
+        ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
+    ): View {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(8))
+        }
+        scroll.addView(content, android.view.ViewGroup.LayoutParams(-1, -2))
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleBlock.addView(label("PALCO", 20, ink, true))
+        titleBlock.addView(label("Instrumento pronto para execução física", 10, secondary, false))
+        header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(smkAction("TIMBRES", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { setMainScreen(2) }
+        }, LinearLayout.LayoutParams(dp(96), dp(44)).apply { rightMargin = dp(6) })
+        header.addView(smkAction("CENAS", Color.parseColor("#A78BFA")).apply {
+            setOnClickListener { showTonePresetManager() }
+        }, LinearLayout.LayoutParams(dp(82), dp(44)))
+        content.addView(header, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
+
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.parseColor("#142331"), Color.parseColor("#34516A"), 1, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val statusDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#FFB020"))
+            }
+        }
+        statusCard.addView(statusDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(9) })
+        val statusText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val statusTitle = label("PREPARANDO ÁUDIO", 12, Color.WHITE, true)
+        val statusDetail = label("Verificando controlador e saída...", 10, secondary, false)
+        statusText.addView(statusTitle)
+        statusText.addView(statusDetail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        statusCard.addView(statusText, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val toneCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(panel, edge, 1, 12)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val toneInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        toneInfo.addView(label("TIMBRE ATIVO", 10, amber, true))
+        val toneTitle = label(activeToneName.ifBlank { "Piano acústico" }, 19, Color.WHITE, true)
+        toneInfo.addView(toneTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        val toneSub = label("Perfil " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO"), 10, secondary, false)
+        toneInfo.addView(toneSub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+        toneCard.addView(toneInfo, LinearLayout.LayoutParams(0, -2, 1f))
+        toneCard.addView(smkAction("ABRIR MIXER", Color.parseColor("#36C9A5")).apply {
+            setOnClickListener { setMainScreen(1) }
+        }, LinearLayout.LayoutParams(dp(116), dp(44)))
+        content.addView(toneCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val levelsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, edge, 1, 12)
+            setPadding(dp(12), dp(9), dp(12), dp(8))
+        }
+        levelsCard.addView(label("CONTROLES RÁPIDOS", 11, amber, true))
+        fun quickSlider(title: String, initial: Int, maxValue: Int = 100, suffix: String = "%",
+                        onChange: (Int) -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val valueLabel = label("$initial$suffix", 11, Color.WHITE, true)
+            row.addView(label(title, 10, ink, true), LinearLayout.LayoutParams(0, dp(26), 1f))
+            row.addView(valueLabel)
+            levelsCard.addView(row, LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(3) })
+            levelsCard.addView(SeekBar(this).apply {
+                max = maxValue
+                progress = initial.coerceIn(0, maxValue)
+                minHeight = dp(42)
+                splitTrack = false
+                progressTintList = android.content.res.ColorStateList.valueOf(amber)
+                thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                contentDescription = title
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                        valueLabel.text = "$progress$suffix"
+                        if (fromUser) onChange(progress)
+                    }
+                    override fun onStartTrackingTouch(seek: SeekBar?) {}
+                    override fun onStopTrackingTouch(seek: SeekBar?) {}
+                })
+            }, LinearLayout.LayoutParams(-1, dp(48)))
+        }
+        quickSlider("MASTER · FADER 1", (masterLevel / 1.5f * 100f).toInt(), 100) {
+            setMasterLevel(it / 100f * 1.5f)
+        }
+        quickSlider("AMBIENTE · FADER 2", (padVolume * 100f).toInt()) {
+            setPadVolume(it / 100f)
+            setPadEnabled(it > 0)
+        }
+        quickSlider("REVERB · FADER 3", (reverbLevel * 100f).toInt()) {
+            setReverbLevel(it / 100f)
+            setReverbEnabled(it > 0)
+        }
+        quickSlider("DELAY · FADER 4", (delayLevel * 100f).toInt()) {
+            setDelayLevel(it / 100f)
+            setDelayEnabled(it > 0)
+        }
+        content.addView(levelsCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bottomRow.addView(smkAction("MIDI / CONTROLES", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { setMainScreen(2) }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+        bottomRow.addView(smkAction("PANIC · LIBERAR NOTAS", Color.parseColor("#D9535D")).apply {
+            setOnClickListener {
+                releasePhysicalMidiState()
+                synthPianoKeyboard?.releaseAll()
+                if (ready) NativeSynth.panic()
+                Toast.makeText(this@MainActivity, "Todas as notas foram liberadas", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        content.addView(bottomRow, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
+
+        stageScreenRefresh = {
+            statusTitle.text = when {
+                !ready -> "ÁUDIO INDISPONÍVEL / INICIALIZANDO"
+                openId >= 0 -> "ÁUDIO PRONTO · MIDI CONECTADO"
+                else -> "ÁUDIO PRONTO · MIDI AGUARDANDO"
+            }
+            statusDetail.text = (if (openId >= 0) openName else "Conecte o SMK-37") +
+                "  ·  " + (if (useAudioTrackBackend) "AudioTrack" else "AAudio") +
+                "  ·  " + outputButton.text
+            toneTitle.text = activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name }
+            toneSub.text = "Perfil " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO") +
+                (if (padEnabled) "  ·  CAMADA AMBIENTE ATIVA" else "  ·  CAMADA AMBIENTE OFF")
+            statusDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (ready && openId >= 0) Color.parseColor("#27C982")
+                    else if (ready) Color.parseColor("#FFB020") else Color.parseColor("#E35B5D"))
+            }
+        }
+        stageScreenRefresh?.invoke()
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        return page
+    }
+
     private fun setMainScreen(index: Int, updateMode: Boolean = true) {
         mainScreen = index.coerceIn(0, 5)
         padsScreen?.visibility = if (mainScreen == 0) View.VISIBLE else View.GONE
