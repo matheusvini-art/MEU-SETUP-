@@ -1,15 +1,9 @@
-name: SMK 37 Pro — Android CI
+name: SMK 37 Pro — Android build
 
 on:
   push:
     branches: [smk37-pro-clean]
   workflow_dispatch:
-    inputs:
-      build_apk:
-        description: "Gerar o APK de teste manualmente"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -21,30 +15,30 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Android SDK
         uses: android-actions/setup-android@v4
+
       - name: Android build components
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.0.12077973"
+
       - name: Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Compile Kotlin and native audio engine
-        if: github.event_name != 'workflow_dispatch' || inputs.build_apk != true
-        run: |
-          gradle --no-daemon --stacktrace :app:processDebugManifest :app:compileDebugKotlin :app:externalNativeBuildDebug
-      - name: Build APK on manual request only
-        if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
+
+      - name: Build installable debug APK
         run: |
           gradle --no-daemon --stacktrace :app:assembleDebug
+
       - name: Validate APK
-        if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         shell: bash
         run: |
           set -euo pipefail
@@ -53,8 +47,8 @@ jobs:
           unzip -t "$APK" >/dev/null
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
           sha256sum "$APK" > "app/build/outputs/apk/debug/SHA256SUMS.txt"
+
       - name: Upload APK
-        if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
         uses: actions/upload-artifact@v4
         with:
           name: SMK-37-Pro-APK
