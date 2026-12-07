@@ -220,6 +220,11 @@ class MainActivity : Activity() {
     private var activeToneProgram = 0
     private var activeToneCustom = false
     private val userTonePresets = mutableListOf<UserTonePreset>()
+    private val stageSetlist = mutableListOf<StageSetlistEntry>()
+    private val stageSetlistPreferences by lazy {
+        getSharedPreferences("keys_worship_stage_setlist", MODE_PRIVATE)
+    }
+    private var stageSetlistLoaded = false
     private val MAX_USER_TONE_PRESETS = 48
     @Volatile private var padEnabled = false
     @Volatile private var padVolume = 0.45f
@@ -395,6 +400,10 @@ class MainActivity : Activity() {
     private data class DrumPad(val name: String, val note: Int, val color: Int)
     private data class KnobBinding(val channel: Int, val controller: Int)
     private data class CustomPad(val title: String, val path: String)
+    private data class StageSetlistEntry(
+        val songName: String, val toneName: String, val soundFont: Int,
+        val bank: Int, val program: Int, val custom: Boolean
+    )
     private data class UserTonePreset(
         val name: String,
         val sourcePreset: Int,
@@ -2713,9 +2722,174 @@ class MainActivity : Activity() {
      * Visão de palco: conexão, timbre ativo, níveis essenciais e liberação de emergência.
      * O fluxo principal de execução permanece no controlador MIDI físico.
      */
+
+    private fun loadStageSetlist() {
+        if (stageSetlistLoaded) return
+        stageSetlistLoaded = true
+        stageSetlist.clear()
+        try {
+            val array = org.json.JSONArray(stageSetlistPreferences.getString("entries", "[]") ?: "[]")
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val song = item.optString("song").trim().take(48)
+                val tone = item.optString("tone").trim().take(64)
+                val sf = item.optInt("sf", 0)
+                val bank = item.optInt("bank", 0)
+                val program = item.optInt("program", 0)
+                if (song.isNotBlank() && tone.isNotBlank() && sf in 0 until MAX_SOUND_FONT_SLOTS &&
+                    bank in 0..16383 && program in 0..127) {
+                    stageSetlist.add(StageSetlistEntry(song, tone, sf, bank, program, item.optBoolean("custom", false)))
+                }
+            }
+        } catch (_: Exception) {
+            stageSetlist.clear()
+        }
+    }
+
+    private fun saveStageSetlist() {
+        val array = org.json.JSONArray()
+        stageSetlist.forEach { entry ->
+            array.put(org.json.JSONObject().apply {
+                put("song", entry.songName)
+                put("tone", entry.toneName)
+                put("sf", entry.soundFont)
+                put("bank", entry.bank)
+                put("program", entry.program)
+                put("custom", entry.custom)
+            })
+        }
+        stageSetlistPreferences.edit().putString("entries", array.toString()).apply()
+    }
+
+    private fun addCurrentToneToSetlist() {
+        if (!ready) {
+            Toast.makeText(this, "Aguarde o áudio ficar pronto", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val field = EditText(this).apply {
+            hint = "Nome da música"
+            singleLine = true
+            setText(activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name })
+            setSelection(text.length)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+            addView(label("A música será associada ao timbre atual.", 10, muted, false))
+            addView(field, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+        }
+        AlertDialog.Builder(this).setTitle("ADICIONAR À SETLIST").setView(wrap)
+            .setPositiveButton("SALVAR") { _, _ ->
+                val name = field.text.toString().trim().take(48)
+                if (name.isBlank()) {
+                    Toast.makeText(this, "Informe o nome da música", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                loadStageSetlist()
+                val entry = StageSetlistEntry(
+                    name,
+                    activeToneName.ifBlank { Presets.list[selectedPreset.coerceIn(0, Presets.list.lastIndex)].name },
+                    activeToneSf.coerceIn(0, MAX_SOUND_FONT_SLOTS - 1),
+                    activeToneBank.coerceIn(0, 16383),
+                    activeToneProgram.coerceIn(0, 127),
+                    activeToneCustom
+                )
+                val existing = stageSetlist.indexOfFirst { it.songName.equals(name, true) }
+                if (existing >= 0) stageSetlist[existing] = entry else stageSetlist.add(entry)
+                saveStageSetlist()
+                Toast.makeText(this, "Música salva na setlist", Toast.LENGTH_SHORT).show()
+                showStageSetlist()
+            }.setNegativeButton("CANCELAR", null).show()
+    }
+
+    private fun recallStageSetlistEntry(entry: StageSetlistEntry) {
+        if (!ready) return
+        clearPerformanceState()
+        releasePhysicalMidiState()
+        synthPianoKeyboard?.releaseAll()
+        NativeSynth.panic()
+        val customPreset = if (entry.custom) userTonePresets.firstOrNull {
+            it.name == entry.toneName && it.soundFont == entry.soundFont &&
+                it.bank == entry.bank && it.program == entry.program
+        } else null
+        if (customPreset != null) {
+            applyUserTonePreset(customPreset)
+        } else {
+            val builtInIndex = Presets.list.indexOfFirst {
+                it.sf == entry.soundFont && it.prog == entry.program && it.name == entry.toneName
+            }
+            if (builtInIndex >= 0) {
+                choose(builtInIndex)
+            } else {
+                activeToneName = entry.toneName
+                activeToneSf = entry.soundFont
+                activeToneBank = entry.bank
+                activeToneProgram = entry.program
+                activeToneCustom = entry.custom
+                NativeSynth.programBank(activeToneSf, activeToneBank, activeToneProgram)
+                saveProfilePerformance()
+                updateDrumLibraryHeader()
+                renderGrid()
+            }
+        }
+        stageScreenRefresh?.invoke()
+        Toast.makeText(this, "Música carregada: " + entry.songName, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showStageSetlist() {
+        loadStageSetlist()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        if (stageSetlist.isEmpty()) {
+            panel.addView(label(
+                "Sua setlist está vazia. Adicione uma música na tela PALCO para guardar o timbre associado.",
+                12, Color.WHITE, false
+            ))
+        } else {
+            stageSetlist.toList().forEachIndexed { index, entry ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(Color.parseColor("#182432"), Color.parseColor("#34465B"), 1, 10)
+                    setPadding(dp(10), dp(8), dp(8), dp(8))
+                }
+                val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                info.addView(label((index + 1).toString() + ". " + entry.songName, 12, Color.WHITE, true))
+                info.addView(label("Timbre: " + entry.toneName, 9, muted, false))
+                row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(smkAction("CARREGAR", Color.parseColor("#36C9A5")).apply {
+                    setOnClickListener {
+                        recallStageSetlistEntry(entry)
+                        showStageSetlist()
+                    }
+                }, LinearLayout.LayoutParams(dp(92), dp(38)))
+                row.setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity).setTitle("REMOVER MÚSICA?")
+                        .setMessage(entry.songName)
+                        .setPositiveButton("REMOVER") { _, _ ->
+                            val currentIndex = stageSetlist.indexOf(entry)
+                            if (currentIndex >= 0) stageSetlist.removeAt(currentIndex)
+                            saveStageSetlist()
+                            showStageSetlist()
+                        }.setNegativeButton("CANCELAR", null).show()
+                    true
+                }
+                panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            }
+        }
+        val scroll = ScrollView(this).apply { addView(panel) }
+        AlertDialog.Builder(this).setTitle("SETLIST · " + stageSetlist.size + " MÚSICAS")
+            .setView(scroll).setPositiveButton("FECHAR", null)
+            .setNeutralButton("ADICIONAR TIMBRE ATUAL") { _, _ -> addCurrentToneToSetlist() }
+            .show()
+    }
+
     private fun buildStageScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
+        loadStageSetlist()
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -2738,9 +2912,9 @@ class MainActivity : Activity() {
         titleBlock.addView(label("PALCO", 20, ink, true))
         titleBlock.addView(label("Instrumento pronto para execução física", 10, secondary, false))
         header.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(smkAction("TIMBRES", Color.parseColor("#39B9E8")).apply {
-            setOnClickListener { setMainScreen(2) }
-        }, LinearLayout.LayoutParams(dp(96), dp(44)).apply { rightMargin = dp(6) })
+        header.addView(smkAction("SETLIST", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { showStageSetlist() }
+        }, LinearLayout.LayoutParams(dp(86), dp(44)).apply { rightMargin = dp(6) })
         header.addView(smkAction("CENAS", Color.parseColor("#A78BFA")).apply {
             setOnClickListener { showTonePresetManager() }
         }, LinearLayout.LayoutParams(dp(82), dp(44)))
@@ -2780,10 +2954,13 @@ class MainActivity : Activity() {
         val toneSub = label("Perfil " + (if (liveProfile) "IGREJA / AO VIVO" else "CASA / ESTUDO"), 10, secondary, false)
         toneInfo.addView(toneSub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         toneCard.addView(toneInfo, LinearLayout.LayoutParams(0, -2, 1f))
-        toneCard.addView(smkAction("ABRIR MIXER", Color.parseColor("#36C9A5")).apply {
-            setOnClickListener { setMainScreen(1) }
-        }, LinearLayout.LayoutParams(dp(116), dp(44)))
+        toneCard.addView(smkAction("TIMBRES", Color.parseColor("#36C9A5")).apply {
+            setOnClickListener { setMainScreen(2) }
+        }, LinearLayout.LayoutParams(dp(100), dp(44)))
         content.addView(toneCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        content.addView(smkAction("＋ ADICIONAR MÚSICA À SETLIST", Color.parseColor("#A78BFA")).apply {
+            setOnClickListener { addCurrentToneToSetlist() }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
 
         val levelsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
