@@ -246,6 +246,7 @@ class MainActivity : Activity() {
     private var reverbSwitchControl: Switch? = null
     private var delaySwitchControl: Switch? = null
     private var ready = false
+    private val audioOutputSuspended = AtomicBoolean(false)
     @Volatile private var drumMode = false
     private var selectedPreset = 1
     private var activeToneName = ""
@@ -11187,14 +11188,38 @@ class MainActivity : Activity() {
         // o backend; nativeInfo também aciona a recuperação caso o stream tenha parado.
         requestMusicAudioFocus()
         if (ready) {
-            NativeSynth.gain(if (audioFocusScale > 0f) masterLevel * audioFocusScale else 0f)
-            val audioState = NativeSynth.info()
-            if (::info.isInitialized) info.text = audioState
-
-            // A política de mídia do Android gerencia a rota padrão entre o SMK e o alto-falante.
-            // Ao retornar, só verificamos se a saída anterior realmente desapareceu.
             scheduleMidiReconnect()
-            onAudioDevicesChanged()
+            if (audioOutputSuspended.compareAndSet(true, false)) {
+                // O onStop libera o endpoint USB. A retomada é serializada na mesma
+                // executor de rotas para não competir com uma troca de dispositivo.
+                try {
+                    outputRouteExecutor.execute {
+                        val resumed = try {
+                            if (useAudioTrackBackend) startTabletAudioTrack()
+                            else NativeSynth.resumeOutput()
+                        } catch (_: Exception) { false }
+                        ui.post {
+                            if (!activityDestroyed && ready) {
+                                if (resumed) {
+                                    NativeSynth.gain(if (audioFocusScale > 0f) masterLevel * audioFocusScale else 0f)
+                                    if (::info.isInitialized) info.text = NativeSynth.info()
+                                    onAudioDevicesChanged()
+                                    android.util.Log.i("KeysWorship", "Saída de áudio retomada ao voltar para o app")
+                                } else {
+                                    audioOutputSuspended.set(true)
+                                    status("Não foi possível retomar o áudio · abra DIAGNÓSTICO", false)
+                                }
+                            }
+                        }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    audioOutputSuspended.set(true)
+                }
+            } else {
+                NativeSynth.gain(if (audioFocusScale > 0f) masterLevel * audioFocusScale else 0f)
+                if (::info.isInitialized) info.text = NativeSynth.info()
+                onAudioDevicesChanged()
+            }
         }
     }
 
@@ -11212,6 +11237,27 @@ class MainActivity : Activity() {
         }
         releaseMusicAudioFocus()
         super.onPause()
+    }
+
+    override fun onStop() {
+        // Não deixe um stream USB silencioso continuar segurando a rota global
+        // enquanto outro app (YouTube/música) está em primeiro plano.
+        if (ready && audioOutputSuspended.compareAndSet(false, true)) {
+            try {
+                outputRouteExecutor.execute {
+                    try {
+                        if (useAudioTrackBackend) stopTabletAudioTrack()
+                        else NativeSynth.suspendOutput()
+                        android.util.Log.i("KeysWorship", "Saída suspensa em onStop; rota do Android liberada")
+                    } catch (error: Exception) {
+                        android.util.Log.e("KeysWorship", "Falha ao suspender saída em onStop", error)
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                audioOutputSuspended.set(false)
+            }
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -11240,8 +11286,13 @@ class MainActivity : Activity() {
         ui.removeCallbacks(audioDeviceChangeTask)
         try { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) { }
         releaseMusicAudioFocus()
-        // O serviço mantém o motor nativo ativo durante a sessão de palco.
-        // Ao encerrar a sessão, a ação correspondente interrompe o serviço e o backend.
+        // A Activity é dona do renderer: ao ser destruída, fecha AudioTrack e
+        // FluidSynth/AAudio. O serviço não deve manter um stream órfão após a tela sair.
+        try { stopTabletAudioTrack() } catch (_: Exception) { }
+        try { NativeSynth.stop() } catch (_: Exception) { }
+        ready = false
+        audioOutputSuspended.set(true)
+        try { stopService(Intent(this, AudioEngineService::class.java)) } catch (_: Exception) { }
         super.onDestroy()
     }
 }
