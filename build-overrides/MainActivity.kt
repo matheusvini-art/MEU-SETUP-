@@ -53,9 +53,9 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
-    private val bg = Color.parseColor("#0E1116")
-    private val card = Color.parseColor("#1B222C")
-    private val muted = Color.parseColor("#8A94A3")
+    private val bg = Color.parseColor("#0B0F15")
+    private val card = Color.parseColor("#171F2A")
+    private val muted = Color.parseColor("#9AA8B8")
     private lateinit var dot: View
     private lateinit var status: TextView
     private lateinit var info: TextView
@@ -331,24 +331,40 @@ class MainActivity : Activity() {
 
     private fun accentSurface(color: Int, radius: Int = 12) = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
-        intArrayOf(shadeColor(color, 1.16f), shadeColor(color, 0.72f))
+        intArrayOf(
+            mixColor(color, Color.parseColor("#29394A"), 0.30f),
+            mixColor(color, Color.parseColor("#151F2A"), 0.22f)
+        )
     ).apply {
         cornerRadius = dp(radius).toFloat()
-        setStroke(dp(1), shadeColor(color, 1.34f))
+        setStroke(dp(1), mixColor(color, Color.parseColor("#A9BED4"), 0.72f))
     }
 
     private fun padColor(index: Int): Int =
         customPadColors[index] ?: drumPads[index].color
 
+    private fun mixColor(foreground: Int, background: Int, amount: Float): Int {
+        val a = amount.coerceIn(0f, 1f)
+        return Color.rgb(
+            (Color.red(foreground) * a + Color.red(background) * (1f - a)).toInt(),
+            (Color.green(foreground) * a + Color.green(background) * (1f - a)).toInt(),
+            (Color.blue(foreground) * a + Color.blue(background) * (1f - a)).toInt()
+        )
+    }
+
     private fun padBackground(color: Int, editing: Boolean): GradientDrawable =
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(shadeColor(color, 1.18f), shadeColor(color, 0.62f))
+            intArrayOf(
+                mixColor(color, Color.parseColor("#263344"), 0.25f),
+                mixColor(color, Color.parseColor("#131B26"), 0.16f)
+            )
         ).apply {
             cornerRadius = dp(17).toFloat()
             setStroke(
                 dp(if (editing) 2 else 1),
-                if (editing) Color.WHITE else shadeColor(color, 1.35f)
+                if (editing) Color.parseColor("#F2F6FC")
+                else mixColor(color, Color.parseColor("#56677D"), 0.58f)
             )
         }
 
@@ -1331,8 +1347,8 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = if (compactLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             background = gradientSurface(
-                Color.parseColor("#172A40"), Color.parseColor("#080F18"),
-                Color.parseColor("#1C2A3B"), 1, 0
+                Color.parseColor("#111923"), Color.parseColor("#090D13"),
+                Color.parseColor("#182331"), 1, 0
             )
             setPadding(dp(if (compactLayout || tightLandscape) 8 else 14), dp(if (compactLayout || tightLandscape) 8 else 12),
                 dp(if (compactLayout || tightLandscape) 8 else 14), dp(if (compactLayout || tightLandscape) 8 else 12))
@@ -1342,8 +1358,8 @@ class MainActivity : Activity() {
         val sidebar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientSurface(
-                Color.parseColor("#1D2D40"), Color.parseColor("#101A27"),
-                Color.parseColor("#2C3D52"), 1, 22
+                Color.parseColor("#18212D"), Color.parseColor("#101721"),
+                Color.parseColor("#293648"), 1, 22
             )
             elevation = dp(7).toFloat()
             setPadding(dp(if (compactLayout) 10 else if (tightLandscape) 12 else 17), dp(if (compactLayout || tightLandscape) 10 else 17),
@@ -1392,8 +1408,8 @@ class MainActivity : Activity() {
         val connectionCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientSurface(
-                Color.parseColor("#26364A"), Color.parseColor("#1A2635"),
-                Color.parseColor("#3A506A"), 1, 15
+                Color.parseColor("#222D3B"), Color.parseColor("#171F2A"),
+                Color.parseColor("#344458"), 1, 15
             )
             setPadding(dp(13), dp(12), dp(13), dp(12))
         }
@@ -1426,8 +1442,8 @@ class MainActivity : Activity() {
         })
         outputButton = tile(selectedOutputLabel(), 11).apply {
             background = gradientSurface(
-                Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
-                Color.parseColor("#44658D"), 1, 12
+                Color.parseColor("#202D3D"), Color.parseColor("#161F2B"),
+                Color.parseColor("#344B65"), 1, 12
             )
             elevation = dp(2).toFloat()
             maxLines = 2
@@ -1526,7 +1542,7 @@ class MainActivity : Activity() {
         markBurst(responseRow, velocityCurve)
 
         effectsButton = tile("AMBIENTE + EFEITOS", 11).apply {
-            background = rounded(Color.parseColor("#243D5E"), Color.parseColor("#3D7BFF"), 1, 12)
+            background = rounded(Color.parseColor("#1D3544"), Color.parseColor("#3D7BFF"), 1, 12)
             setOnClickListener { showPadEffectsDialog() }
         }
         sidebar.addView(effectsButton, LinearLayout.LayoutParams(-1, dp(40)).apply {
@@ -1536,8 +1552,8 @@ class MainActivity : Activity() {
         val delayMeterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientSurface(
-                Color.parseColor("#243247"), Color.parseColor("#1A2533"),
-                Color.parseColor("#30445D"), 1, 11
+                Color.parseColor("#202B38"), Color.parseColor("#171F2A"),
+                Color.parseColor("#354458"), 1, 11
             )
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
@@ -1613,8 +1629,8 @@ class MainActivity : Activity() {
 
         knobsButton = tile("CONFIGURAR KNOBS K1–K8", 10).apply {
             background = gradientSurface(
-                Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
-                Color.parseColor("#44658D"), 1, 12
+                Color.parseColor("#202D3D"), Color.parseColor("#161F2B"),
+                Color.parseColor("#344B65"), 1, 12
             )
             elevation = dp(2).toFloat()
             setOnClickListener { showKnobMappingDialog() }
@@ -1677,7 +1693,7 @@ class MainActivity : Activity() {
         val mainPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientSurface(
-                Color.parseColor("#1A2635"), Color.parseColor("#101821"),
+                Color.parseColor("#171F2A"), Color.parseColor("#101821"),
                 Color.parseColor("#34485F"), 1, 22
             )
             elevation = dp(8).toFloat()
@@ -1710,7 +1726,7 @@ class MainActivity : Activity() {
         gridHeader.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
         drumKitButton = tile("PRESETS DE DRUMS", 9).apply {
             background = gradientSurface(
-                Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
+                Color.parseColor("#27394F"), Color.parseColor("#161F2B"),
                 Color.parseColor("#3D5877"), 1, 9
             )
             setPadding(dp(9), dp(6), dp(9), dp(6))
@@ -1728,8 +1744,8 @@ class MainActivity : Activity() {
         gridHeader.addView(drumKitButton)
         returnTimbresButton = tile("TIMBRES", 9).apply {
             background = gradientSurface(
-                Color.parseColor("#263B55"), Color.parseColor("#1A293B"),
-                Color.parseColor("#44658D"), 1, 9
+                Color.parseColor("#202D3D"), Color.parseColor("#161F2B"),
+                Color.parseColor("#344B65"), 1, 9
             )
             setPadding(dp(8), dp(6), dp(8), dp(6))
             isAllCaps = false
@@ -1741,7 +1757,7 @@ class MainActivity : Activity() {
         })
         editPadsButton = tile("EDITAR PADS", 9).apply {
             background = gradientSurface(
-                Color.parseColor("#27394F"), Color.parseColor("#1A293B"),
+                Color.parseColor("#27394F"), Color.parseColor("#161F2B"),
                 Color.parseColor("#3D5877"), 1, 9
             )
             setPadding(dp(8), dp(6), dp(8), dp(6))
@@ -1812,8 +1828,8 @@ class MainActivity : Activity() {
         val pianoSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = gradientSurface(
-                Color.parseColor("#162536"), Color.parseColor("#101923"),
-                Color.parseColor("#30445D"), 1, 13
+                Color.parseColor("#182431"), Color.parseColor("#101720"),
+                Color.parseColor("#354458"), 1, 13
             )
             setPadding(dp(7), dp(5), dp(7), dp(6))
         }
@@ -1865,7 +1881,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = gradientSurface(
-                Color.parseColor("#182638"), Color.parseColor("#101923"),
+                Color.parseColor("#182431"), Color.parseColor("#101720"),
                 Color.parseColor("#31465E"), 1, 15
             )
             setPadding(dp(8), dp(7), dp(8), dp(7))
@@ -1882,8 +1898,8 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = gradientSurface(
-                    Color.parseColor("#26364A"), Color.parseColor("#1B2736"),
-                    Color.parseColor("#3A506A"), 1, 12
+                    Color.parseColor("#222D3B"), Color.parseColor("#1B2736"),
+                    Color.parseColor("#344458"), 1, 12
                 )
                 setPadding(dp(8), dp(4), dp(8), dp(4))
             }
@@ -1962,19 +1978,22 @@ class MainActivity : Activity() {
         val columns = when {
             presetLibrary -> 3
             drumMode -> 4
-            compactLayout -> 4
-            else -> 8
+            compactLayout -> 3
+            else -> 6
         }
         val rows = (itemCount + columns - 1) / columns
         val rowHeight = when {
-            presetLibrary -> 78
-            drumMode -> if (compactLayout) 64 else 72
-            compactLayout -> 72
-            else -> 76
+            presetLibrary -> if (compactLayout) 86 else 96
+            drumMode -> if (compactLayout) 84 else 96
+            compactLayout -> 78
+            else -> 86
         }
 
         for (r in 0 until rows) {
-            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
             grid.addView(line, LinearLayout.LayoutParams(-1, dp(rowHeight)))
             for (col in 0 until columns) {
                 val idx = r * columns + col
@@ -1988,18 +2007,18 @@ class MainActivity : Activity() {
                     val kit = drumKits[idx]
                     val selected = idx == selectedDrumKit
                     t = tile("${kit.name}\n${kit.description}", 10).apply {
-                        background = if (selected) accentSurface(Color.parseColor("#536FB7"), 15)
+                        background = if (selected) accentSurface(Color.parseColor("#39BFAE"), 15)
                             else gradientSurface(
-                                Color.parseColor("#263447"), Color.parseColor("#1A2533"),
-                                Color.parseColor("#34465D"), 1, 15
+                                Color.parseColor("#232E3B"), Color.parseColor("#171F2A"),
+                                Color.parseColor("#344356"), 1, 15
                             )
-                        setTextColor(Color.WHITE)
-                        setPadding(dp(6), dp(5), dp(6), dp(5))
+                        setTextColor(Color.parseColor("#F1F5FA"))
+                        setPadding(dp(8), dp(7), dp(8), dp(7))
                         isAllCaps = false
                         maxLines = 2
                         includeFontPadding = false
-                        elevation = dp(if (selected) 5 else 2).toFloat()
-                        setShadowLayer(1.5f, 0f, dp(1).toFloat(), Color.parseColor("#55000000"))
+                        letterSpacing = 0.005f
+                        elevation = dp(if (selected) 3 else 1).toFloat()
                     }
                     t.setOnClickListener {
                         selectedDrumKit = idx
@@ -2015,18 +2034,61 @@ class MainActivity : Activity() {
                     }
                 } else if (drumMode) {
                     val padSource = if (customPadSamples.containsKey(idx)) "SAMPLE" else "KIT GM"
-                    t = tile(String.format(Locale.getDefault(), "%02d\n%s\n%s",
-                        idx + 1, drumPadTitle(idx), padSource), 10).apply {
+                    val padText = String.format(
+                        Locale.getDefault(), "%02d\n%s\n%s",
+                        idx + 1, drumPadTitle(idx), padSource
+                    )
+                    val titleStart = 3
+                    val titleEnd = padText.indexOf('\n', titleStart).let {
+                        if (it >= 0) it else padText.length
+                    }
+                    val sourceStart = (titleEnd + 1).coerceAtMost(padText.length)
+                    val styledPadText = android.text.SpannableString(padText).apply {
+                        setSpan(
+                            android.text.style.RelativeSizeSpan(0.78f), 0, 2,
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        setSpan(
+                            android.text.style.ForegroundColorSpan(Color.parseColor("#B6C5D6")),
+                            0, 2, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        if (titleEnd > titleStart) {
+                            setSpan(
+                                android.text.style.RelativeSizeSpan(1.08f),
+                                titleStart, titleEnd,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                            setSpan(
+                                android.text.style.StyleSpan(Typeface.BOLD),
+                                titleStart, titleEnd,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                        }
+                        if (sourceStart < padText.length) {
+                            setSpan(
+                                android.text.style.RelativeSizeSpan(0.72f),
+                                sourceStart, padText.length,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                            setSpan(
+                                android.text.style.ForegroundColorSpan(Color.parseColor("#9AAABD")),
+                                sourceStart, padText.length,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                        }
+                    }
+                    t = tile("", 10).apply {
+                        text = styledPadText
                         background = padBackground(padColor(idx), drumEditMode)
-                        setTextColor(Color.WHITE)
-                        setPadding(dp(6), dp(5), dp(6), dp(5))
+                        setTextColor(Color.parseColor("#F2F6FB"))
+                        setPadding(dp(5), dp(7), dp(5), dp(7))
                         gravity = Gravity.CENTER
                         maxLines = 3
                         includeFontPadding = false
-                        letterSpacing = 0.025f
-                        setLineSpacing(dp(2).toFloat(), 1.02f)
-                        setShadowLayer(2.5f, 0f, dp(1).toFloat(), Color.parseColor("#66000000"))
-                        elevation = dp(3).toFloat()
+                        letterSpacing = 0.012f
+                        setLineSpacing(dp(3).toFloat(), 1.02f)
+                        elevation = dp(2).toFloat()
+                        contentDescription = "Pad ${idx + 1}: ${drumPadTitle(idx)}"
                     }
                     t.setOnClickListener {
                         if (!ready) return@setOnClickListener
@@ -2039,25 +2101,24 @@ class MainActivity : Activity() {
                 } else {
                     val preset = Presets.list[idx]
                     val selected = idx == selectedPreset
-                    t = tile(preset.name, 11).apply {
-                        background = if (selected) accentSurface(preset.color, 15)
+                    t = tile(preset.name, 10).apply {
+                        background = if (selected) accentSurface(preset.color, 14)
                             else gradientSurface(
-                                Color.parseColor("#263447"), Color.parseColor("#1A2533"),
-                                Color.parseColor("#34465D"), 1, 15
+                                Color.parseColor("#232E3B"), Color.parseColor("#171F2A"),
+                                Color.parseColor("#344356"), 1, 14
                             )
-                        setTextColor(if (selected) Color.WHITE else Color.parseColor("#E7EDF5"))
-                        setPadding(dp(5), dp(5), dp(5), dp(5))
+                        setTextColor(if (selected) Color.WHITE else Color.parseColor("#E4EBF4"))
+                        setPadding(dp(7), dp(6), dp(7), dp(6))
                         gravity = Gravity.CENTER
                         maxLines = 2
                         includeFontPadding = false
-                        letterSpacing = 0.01f
-                        elevation = dp(if (selected) 5 else 2).toFloat()
-                        setShadowLayer(1.8f, 0f, dp(1).toFloat(), Color.parseColor("#66000000"))
+                        letterSpacing = 0.005f
+                        elevation = dp(if (selected) 3 else 1).toFloat()
                     }
                     t.setOnClickListener { if (ready) choose(idx) }
                 }
                 line.addView(t, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                    setMargins(dp(4), dp(5), dp(4), dp(5))
                 })
             }
         }
@@ -2849,27 +2910,27 @@ class MainActivity : Activity() {
         textSize = sp.toFloat()
         setTextColor(color)
         includeFontPadding = false
-        letterSpacing = if (bold) 0.025f else 0.008f
-        typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD)
+        letterSpacing = if (bold) 0.018f else 0.006f
+        typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.BOLD)
             else Typeface.create("sans-serif", Typeface.NORMAL)
     }
 
     private fun tile(text: String, sp: Int) = TextView(this).apply {
         this.text = text
         textSize = sp.toFloat()
-        setTextColor(Color.WHITE)
+        setTextColor(Color.parseColor("#EAF0F8"))
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
         gravity = Gravity.CENTER
         includeFontPadding = false
-        letterSpacing = 0.018f
+        letterSpacing = 0.012f
         background = gradientSurface(
-            Color.parseColor("#263447"), Color.parseColor("#1A2533"),
-            Color.parseColor("#33465D"), 1, 12
+            Color.parseColor("#263140"), Color.parseColor("#1A222E"),
+            Color.parseColor("#354357"), 1, 13
         )
         isClickable = true
         isFocusable = true
-        elevation = dp(2).toFloat()
-        setPadding(dp(6), dp(5), dp(6), dp(5))
+        elevation = dp(1).toFloat()
+        setPadding(dp(8), dp(7), dp(8), dp(7))
     }
 
     private fun toneLibraryKey(live: Boolean = liveProfile): String =
