@@ -5633,7 +5633,7 @@ class MainActivity : Activity() {
                 binding.channel == channel && binding.number == controller) {
                 savePerformanceActionBinding(index, null)
                 performanceActionCcDown[index] = false
-                performanceActionStatus[index]?.text = "MIDI não aprendido"
+                ui.post { performanceActionStatus[index]?.text = "MIDI não aprendido" }
             }
         }
         val faderEdit = faderPreferences.edit()
@@ -5646,7 +5646,7 @@ class MainActivity : Activity() {
                 binding.channel == channel && binding.controller == controller) {
                 faderBindings[index] = null
                 faderEdit.remove("f${index + 1}_cc").remove("f${index + 1}_channel")
-                faderTargetStatus[index]?.text = "MIDI não aprendido"
+                ui.post { faderTargetStatus[index]?.text = "MIDI não aprendido" }
                 fadersChanged = true
             }
         }
@@ -5656,7 +5656,7 @@ class MainActivity : Activity() {
                 binding.channel == channel && binding.controller == controller) {
                 knobBindings[index] = null
                 knobEdit.remove("k${index + 1}_cc").remove("k${index + 1}_channel")
-                knobTargetStatus[index]?.text = "MIDI não aprendido"
+                ui.post { knobTargetStatus[index]?.text = "MIDI não aprendido" }
                 knobsChanged = true
             }
         }
