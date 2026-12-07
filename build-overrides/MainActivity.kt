@@ -2848,7 +2848,89 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Música carregada: " + entry.songName, Toast.LENGTH_SHORT).show()
     }
 
-    private fun showStageSetlist() {
+
+    private fun exportStageSetlist() {
+        loadStageSetlist()
+        val root = org.json.JSONObject().put("format", "keys-worship-setlist").put("version", 1)
+        val entries = org.json.JSONArray()
+        stageSetlist.forEach { entry ->
+            entries.put(org.json.JSONObject()
+                .put("song", entry.songName).put("tone", entry.toneName)
+                .put("sf", entry.soundFont).put("bank", entry.bank)
+                .put("program", entry.program).put("custom", entry.custom))
+        }
+        root.put("entries", entries)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_SUBJECT, "Keys Worship · Setlist")
+            putExtra(Intent.EXTRA_TEXT, root.toString(2))
+        }
+        try { startActivity(Intent.createChooser(share, "Exportar setlist")) }
+        catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível compartilhar a setlist", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestStageSetlistImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivityForResult(intent, 8806) }
+        catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir o arquivo da setlist", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importStageSetlist(uri: Uri) {
+        Thread {
+            var imported = mutableListOf<StageSetlistEntry>()
+            var failure: String? = null
+            try {
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException("Não foi possível ler o arquivo.")
+                val root = org.json.JSONObject(raw)
+                if (root.optString("format") != "keys-worship-setlist" ||
+                    root.optInt("version", -1) != 1) {
+                    throw IllegalArgumentException("Este arquivo não é uma setlist Keys Worship compatível.")
+                }
+                val entries = root.optJSONArray("entries")
+                    ?: throw IllegalArgumentException("A lista de músicas está vazia ou inválida.")
+                for (i in 0 until entries.length()) {
+                    val item = entries.optJSONObject(i) ?: continue
+                    val song = item.optString("song").trim().take(48)
+                    val tone = item.optString("tone").trim().take(64)
+                    val sf = item.optInt("sf", -1)
+                    val bank = item.optInt("bank", -1)
+                    val program = item.optInt("program", -1)
+                    if (song.isNotBlank() && tone.isNotBlank() && sf in 0 until MAX_SOUND_FONT_SLOTS &&
+                        bank in 0..16383 && program in 0..127) {
+                        imported.add(StageSetlistEntry(song, tone, sf, bank, program, item.optBoolean("custom", false)))
+                    }
+                }
+                if (imported.isEmpty()) throw IllegalArgumentException("O arquivo não contém músicas válidas.")
+            } catch (error: Exception) {
+                failure = error.message ?: "Falha ao importar setlist."
+            }
+            runOnUiThread {
+                if (failure != null) {
+                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                } else {
+                    imported.forEach { incoming ->
+                        val index = stageSetlist.indexOfFirst { it.songName.equals(incoming.songName, true) }
+                        if (index >= 0) stageSetlist[index] = incoming else stageSetlist.add(incoming)
+                    }
+                    saveStageSetlist()
+                    Toast.makeText(this, imported.size.toString() + " músicas importadas", Toast.LENGTH_LONG).show()
+                    showStageSetlist()
+                }
+            }
+        }.start()
+    }
+
+    private fun showStageSetlist()
         loadStageSetlist()
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2891,6 +2973,17 @@ class MainActivity : Activity() {
                 panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             }
         }
+        val backupRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        backupRow.addView(smkAction("EXPORTAR", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { exportStageSetlist() }
+        }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(5) })
+        backupRow.addView(smkAction("IMPORTAR", Color.parseColor("#A78BFA")).apply {
+            setOnClickListener { requestStageSetlistImport() }
+        }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        panel.addView(backupRow, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(5) })
         val scroll = ScrollView(this).apply { addView(panel) }
         AlertDialog.Builder(this).setTitle("SETLIST · " + stageSetlist.size + " MÚSICAS")
             .setView(scroll).setPositiveButton("FECHAR", null)
@@ -7338,6 +7431,11 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 8806) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) importStageSetlist(uri)
+            return
+        }
         if (requestCode == REQUEST_PAD_AUDIO) {
             val index = pendingPadPickerIndex
             pendingPadPickerIndex = -1
