@@ -515,6 +515,8 @@ class MainActivity : Activity() {
     private val performanceActionNames = arrayOf("ARP", "NOTE REPEAT", "SCALE", "CHORD", "LATCH", "PANIC", "FX")
     private val performanceActionBindings = arrayOfNulls<MidiActionBinding>(7)
     private val performanceActionStatus = arrayOfNulls<TextView>(7)
+    private val performanceActionCcDown = BooleanArray(7)
+    private val performanceActionNoteDown = BooleanArray(7)
     private val performanceActionPreferences by lazy {
         getSharedPreferences("smk_performance_action_midi", MODE_PRIVATE)
     }
@@ -5326,6 +5328,8 @@ class MainActivity : Activity() {
                         defaultKnobTargets.copyInto(knobTargets)
                         faderBindings.fill(null)
                         performanceActionBindings.fill(null)
+                        performanceActionCcDown.fill(false)
+                        performanceActionNoteDown.fill(false)
                         faderPickupArmed.fill(false)
                         faderLastMidiValues.fill(-1)
                         knobPreferences.edit().clear().apply()
@@ -5410,6 +5414,8 @@ class MainActivity : Activity() {
             }
         }
         savePerformanceActionBinding(index, MidiActionBinding(channel, statusType, number))
+        performanceActionCcDown[index] = false
+        performanceActionNoteDown[index] = false
         pendingPerformanceActionLearn = -1
         ui.post {
             performanceActionStatus[index]?.text =
@@ -5466,7 +5472,10 @@ class MainActivity : Activity() {
         }
         val mappedAction = findPerformanceAction(channel, 0xB0, controller)
         if (mappedAction >= 0) {
-            if (value >= 64) applyPerformanceAction(mappedAction)
+            val pressed = value >= 64
+            val risingEdge = pressed && !performanceActionCcDown[mappedAction]
+            performanceActionCcDown[mappedAction] = pressed
+            if (risingEdge) applyPerformanceAction(mappedAction)
             return true
         }
 
@@ -8527,11 +8536,18 @@ class MainActivity : Activity() {
             }
             val mappedAction = findPerformanceAction(inputChannel, 0x90, a)
             if (mappedAction >= 0) {
-                applyPerformanceAction(mappedAction)
+                if (!performanceActionNoteDown[mappedAction]) {
+                    performanceActionNoteDown[mappedAction] = true
+                    applyPerformanceAction(mappedAction)
+                }
                 return
             }
         } else if (isNoteOff) {
-            if (findPerformanceAction(inputChannel, 0x90, a) >= 0) return
+            val mappedAction = findPerformanceAction(inputChannel, 0x90, a)
+            if (mappedAction >= 0) {
+                performanceActionNoteDown[mappedAction] = false
+                return
+            }
         }
 
         if (command == 0x80 || command == 0x90) {
