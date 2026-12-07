@@ -7699,7 +7699,7 @@ class MainActivity : Activity() {
         animateDrumPad(index, true, 190L)
         try { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Exception) {}
         if (customPadSamples.containsKey(index)) {
-            NativeSynth.playCustomPad(index)
+            NativeSynth.playCustomPad(index, 100)
         } else {
             val note = drumPadNote(index)
             val velocity = shapePadVelocityForIndex(index, 120)
@@ -8722,7 +8722,7 @@ class MainActivity : Activity() {
                     if (!drumEditMode) {
                         try { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Exception) {}
                         if (customPadSamples.containsKey(padIndex)) {
-                            NativeSynth.playCustomPad(padIndex)
+                            NativeSynth.playCustomPad(padIndex, velocity)
                             physicalPadActiveOutputNotes[inputChannel][a] = -2
                         } else {
                             NativeSynth.noteOn(9, outputNote, velocity)
