@@ -449,7 +449,9 @@ class MainActivity : Activity() {
         val toneEqMid: Float = 0.5f,
         val toneEqHigh: Float = 0.5f,
         val masterCompressor: Float = 0f,
-        val toneChorus: Float = 0f
+        val toneChorus: Float = 0f,
+        val delaySyncMode: Int = 0,
+        val delayManualMs: Int = 340
     )
     private data class DecodedPadAudio(val samples: FloatArray, val sampleRate: Int)
     private class FloatSampleBuffer {
@@ -6147,7 +6149,9 @@ class MainActivity : Activity() {
                         toneEqMid = item.optDouble("toneEqMid", 0.5).toFloat().coerceIn(0f, 1f),
                         toneEqHigh = item.optDouble("toneEqHigh", 0.5).toFloat().coerceIn(0f, 1f),
                         masterCompressor = item.optDouble("masterCompressor", 0.0).toFloat().coerceIn(0f, 1f),
-                        toneChorus = item.optDouble("toneChorus", 0.0).toFloat().coerceIn(0f, 1f)
+                        toneChorus = item.optDouble("toneChorus", 0.0).toFloat().coerceIn(0f, 1f),
+                        delaySyncMode = item.optInt("delaySyncMode", 0).coerceIn(0, 5),
+                        delayManualMs = item.optInt("delayManualMs", 340).coerceIn(20, 1550)
                     )
                 )
             }
@@ -6201,6 +6205,8 @@ class MainActivity : Activity() {
                     .put("toneEqHigh", preset.toneEqHigh.toDouble())
                     .put("masterCompressor", preset.masterCompressor.toDouble())
                     .put("toneChorus", preset.toneChorus.toDouble())
+                    .put("delaySyncMode", preset.delaySyncMode)
+                    .put("delayManualMs", preset.delayManualMs)
             )
         }
         userTonePreferences.edit().putString(toneLibraryKey(), array.toString()).apply()
@@ -6675,7 +6681,9 @@ class MainActivity : Activity() {
                         toneEqMid = toneEqMid,
                         toneEqHigh = toneEqHigh,
                         masterCompressor = masterCompressor,
-                        toneChorus = toneChorus
+                        toneChorus = toneChorus,
+                        delaySyncMode = delaySyncMode,
+                        delayManualMs = delayManualMs
                     )
                 )
                 persistUserTonePresets()
@@ -6796,10 +6804,13 @@ class MainActivity : Activity() {
         toneEqHigh = preset.toneEqHigh.coerceIn(0f, 1f)
         masterCompressor = preset.masterCompressor.coerceIn(0f, 1f)
         toneChorus = preset.toneChorus.coerceIn(0f, 1f)
+        delaySyncMode = preset.delaySyncMode.coerceIn(0, 5)
+        delayManualMs = preset.delayManualMs.coerceIn(20, 1550)
         NativeSynth.setToneShaping(toneCutoff, toneDrive)
         NativeSynth.setToneEq(toneEqLow, toneEqMid, toneEqHigh)
         NativeSynth.setMasterCompressor(masterCompressor)
         NativeSynth.setChorus(toneChorus)
+        NativeSynth.setDelayTimeMs(currentDelayTimeMs())
         savePerformanceControlSettings()
         saveProfileEffects()
         saveProfilePerformance()
