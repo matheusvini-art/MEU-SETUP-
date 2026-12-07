@@ -606,6 +606,7 @@ class MainActivity : Activity() {
                     NativeSynth.setDrumVolume(drumLevel)
                     NativeSynth.setPad(padEnabled, padVolume)
                     NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+                    NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
                     restoreSavedPadSamples()
 
                     if (!outputManuallySelected) {
@@ -2630,6 +2631,7 @@ class MainActivity : Activity() {
             NativeSynth.setDrumVolume(drumLevel)
             NativeSynth.setPad(padEnabled, padVolume)
             NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
             restoreSavedPadSamples()
         }
 
@@ -3021,6 +3023,7 @@ class MainActivity : Activity() {
         saveProfileEffects()
         syncEffects()
         updateReverbMeter()
+        updateMixerEffectUi()
         ui.post { reverbValueLabel?.text = (reverbLevel * 100f).toInt().toString() + "%" }
     }
 
@@ -3029,6 +3032,7 @@ class MainActivity : Activity() {
         saveProfileEffects()
         syncEffects()
         updateDelayMeter()
+        updateMixerEffectUi()
         ui.post { delayValueLabel?.text = (delayLevel * 100f).toInt().toString() + "%" }
     }
 
@@ -3104,6 +3108,7 @@ class MainActivity : Activity() {
         syncEffects()
         updateQuickEffectButtons()
         updateReverbMeter()
+        updateMixerEffectUi()
         ui.post {
             reverbSwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
         }
@@ -3115,6 +3120,7 @@ class MainActivity : Activity() {
         syncEffects()
         updateQuickEffectButtons()
         updateDelayMeter()
+        updateMixerEffectUi()
         ui.post {
             delaySwitchControl?.let { if (it.isChecked != enabled) it.isChecked = enabled }
         }
@@ -4128,6 +4134,7 @@ class MainActivity : Activity() {
             NativeSynth.setDrumVolume(drumLevel)
             NativeSynth.setPad(padEnabled, padVolume)
             NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
             if (drumMode) NativeSynth.drumKit(drumKits[selectedDrumKit].program)
             else applyActiveTone()
             ready = true
