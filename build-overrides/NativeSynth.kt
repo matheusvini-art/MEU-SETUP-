@@ -12,6 +12,8 @@ object NativeSynth {
     private const val PANIC = 6
     private const val PAD_PLAY = 9
     private const val PROG_BANK = 12
+    private const val CHANNEL_PRESSURE = 13
+    private const val KEY_PRESSURE = 14
 
     private external fun nativeInit(gmPath: String, kawaiPath: String, outputDeviceId: Int): Boolean
     private external fun nativeLoadExtraSoundFont(path: String): Int
@@ -71,6 +73,12 @@ object NativeSynth {
     fun audioFramePosition(): Long = nativeAudioFramePosition()
     fun cc(ch: Int, num: Int, value: Int) = nativeEvent(CC, ch, num, value)
     fun bend(ch: Int, value14: Int) = nativeEvent(BEND, ch, value14, 0)
+    /** Polyphonic aftertouch (MIDI 0xA0), por nota. */
+    fun keyPressure(ch: Int, key: Int, pressure: Int) =
+        nativeEvent(KEY_PRESSURE, ch, key.coerceIn(0, 127), pressure.coerceIn(0, 127))
+    /** Channel aftertouch (MIDI 0xD0), por canal. */
+    fun channelPressure(ch: Int, pressure: Int) =
+        nativeEvent(CHANNEL_PRESSURE, ch, pressure.coerceIn(0, 127), 0)
     fun gain(value: Float) = nativeEvent(GAIN, 0, (value * 1000).toInt(), 0)
     fun panic() = nativeEvent(PANIC, 0, 0, 0)
     fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(deviceId)

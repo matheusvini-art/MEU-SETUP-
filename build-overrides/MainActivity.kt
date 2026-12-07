@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.SharedPreferences
 import android.media.AudioAttributes
+import android.media.AudioRouting
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -137,6 +138,8 @@ class MainActivity : Activity() {
     @Volatile private var tabletAudioTrack: AudioTrack? = null
     @Volatile private var tabletTrackRunning = false
     @Volatile private var lastTabletRouteRequestStatus = "Ainda não solicitada"
+    @Volatile private var lastTabletActualRouteId = -1
+    private var tabletAudioRoutingListener: AudioRouting.OnRoutingChangedListener? = null
     private var tabletTrackThread: Thread? = null
     private val tabletRouteRefreshTask = Runnable { refreshTabletAudioRouteNow() }
     private var liveProfile = false
@@ -1257,6 +1260,50 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun actualTabletRouteId(track: AudioTrack): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return -1
+        return try { track.routedDevice?.id ?: -1 } catch (_: Exception) { -1 }
+    }
+
+    /** A preferência do AudioTrack não garante a rota física efetiva. */
+    private fun updateTabletRouteSnapshot(track: AudioTrack, requestedDeviceId: Int) {
+        val actual = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) try { track.routedDevice } catch (_: Exception) { null } else null
+        val preferred = try { track.preferredDevice } catch (_: Exception) { null }
+        lastTabletActualRouteId = actual?.id ?: -1
+        val actualText = actual?.let { "${it.productName} (ID ${it.id})" } ?: "rota não informada pelo Android"
+        lastTabletRouteRequestStatus = when {
+            requestedDeviceId > 0 && actual?.id == requestedDeviceId -> "Rota confirmada: $actualText"
+            requestedDeviceId > 0 -> "Preferência solicitada: ${preferred?.productName ?: "ID $requestedDeviceId"}; rota real: $actualText (não confirmada)"
+            else -> "Automático · rota real: $actualText"
+        }
+    }
+
+    private fun waitForTabletRoute(track: AudioTrack, requestedDeviceId: Int, timeoutMs: Long = 650L): Int {
+        var actual = actualTabletRouteId(track)
+        if (requestedDeviceId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val start = android.os.SystemClock.elapsedRealtime()
+            while (actual != requestedDeviceId && android.os.SystemClock.elapsedRealtime() - start < timeoutMs) {
+                android.os.SystemClock.sleep(50L)
+                actual = actualTabletRouteId(track)
+            }
+        }
+        updateTabletRouteSnapshot(track, requestedDeviceId)
+        return actual
+    }
+
+    private fun installTabletRoutingListener(track: AudioTrack) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val listener = AudioRouting.OnRoutingChangedListener { _ ->
+            if (tabletAudioTrack === track) {
+                val preferredId = try { track.preferredDevice?.id ?: -1 } catch (_: Exception) { -1 }
+                updateTabletRouteSnapshot(track, preferredId)
+                ui.post { if (tabletAudioTrack === track && !activityDestroyed) { updateOutputButton(); updateLivePerformanceInfo() } }
+            }
+        }
+        try { track.addOnRoutingChangedListener(listener, ui); tabletAudioRoutingListener = listener }
+        catch (error: Exception) { lastTabletRouteRequestStatus = "Monitor de rota indisponível: ${error.message}" }
+    }
+
     private fun startTabletAudioTrack(): Boolean {
         val sampleRate = NativeSynth.sampleRate().coerceIn(8000, 192000)
         val channelMask = AudioFormat.CHANNEL_OUT_STEREO
@@ -1295,54 +1342,26 @@ class MainActivity : Activity() {
 
         try {
             val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
-            // Tablets usam AudioTrack. Em AUTO, quando o SMK expõe o endpoint
-            // USB de áudio, ele alimenta fisicamente o P2 do teclado; por isso
-            // pedimos essa rota especificamente para o AudioTrack do tablet.
-            // Uma escolha manual continua tendo prioridade sobre o SMK automático.
-            val automaticTabletTarget = if (!outputManuallySelected)
-                preferredKeyboardOutputId() ?: -1 else -1
-            val targetDeviceId = when {
-                selectedOutputDeviceId > 0 -> selectedOutputDeviceId
-                automaticTabletTarget > 0 -> automaticTabletTarget
-                else -> -1
-            }
-            val preferred = if (targetDeviceId > 0) {
-                manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                    .firstOrNull { it.id == targetDeviceId }
-            } else null
-            // A rota USB é uma preferência do AudioTrack, não condição para
-            // iniciar o motor. Se o firmware recusar a preferência, mantemos
-            // o mixer vivo e deixamos o Android usar a rota de mídia disponível.
+            // USB-C expõe MIDI e USB Audio em endpoints independentes. O áudio
+            // sintetizado pelo app segue para o USB Audio do SMK e daí ao AUDIO P2.
+            val automaticTarget = if (!outputManuallySelected) preferredKeyboardOutputId() ?: -1 else -1
+            val targetDeviceId = when { selectedOutputDeviceId > 0 -> selectedOutputDeviceId; automaticTarget > 0 -> automaticTarget; else -> -1 }
+            val preferred = if (targetDeviceId > 0) manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == targetDeviceId } else null
             if (targetDeviceId > 0 && preferred == null) {
-                lastTabletRouteRequestStatus =
-                    "USB solicitado (ID $targetDeviceId), mas não encontrado na lista atual"
+                lastTabletRouteRequestStatus = "Dispositivo solicitado (ID $targetDeviceId), mas ausente na enumeração atual"
             } else if (preferred != null) {
                 val accepted = try { track.setPreferredDevice(preferred) } catch (error: Exception) {
-                    lastTabletRouteRequestStatus = "setPreferredDevice falhou: ${error.message}"
-                    false
+                    lastTabletRouteRequestStatus = "setPreferredDevice falhou: ${error.message}"; false
                 }
-                if (accepted) {
-                    lastTabletRouteRequestStatus =
-                        "Preferência enviada: ${preferred.productName} (ID ${preferred.id})"
-                } else {
-                    lastTabletRouteRequestStatus =
-                        "Android recusou a preferência USB; mantendo rota padrão"
+                if (!accepted) {
+                    lastTabletRouteRequestStatus = "Android recusou a preferência para ${preferred.productName}; usando rota padrão"
                     try { track.setPreferredDevice(null) } catch (_: Exception) { }
                 }
-            } else {
-                lastTabletRouteRequestStatus = "Rota automática do Android"
-            }
+            } else lastTabletRouteRequestStatus = "Preferência automática do Android"
             track.play()
-            // Alguns drivers só publicam a rota real depois de AudioTrack.play().
-            if (preferred != null) {
-                val confirmed = try { track.setPreferredDevice(preferred) } catch (_: Exception) {
-                    false
-                }
-                if (confirmed) {
-                    lastTabletRouteRequestStatus =
-                        "Preferência USB aplicada após play: ${preferred.productName} (ID ${preferred.id})"
-                }
-            }
+            // A aceitação da preferência não comprova o destino: consulta routedDevice.
+            if (preferred != null) try { track.setPreferredDevice(preferred) } catch (_: Exception) { }
+            waitForTabletRoute(track, targetDeviceId)
         } catch (_: Exception) {
             try { track.release() } catch (_: Exception) { }
             return false
@@ -1355,6 +1374,8 @@ class MainActivity : Activity() {
         }
 
         tabletAudioTrack = track
+        installTabletRoutingListener(track)
+        waitForTabletRoute(track, if (selectedOutputDeviceId > 0) selectedOutputDeviceId else if (!outputManuallySelected) preferredKeyboardOutputId() ?: -1 else -1, 150L)
         tabletTrackRunning = true
         val worker = Thread {
             val block = ShortArray(512) // 256 frames, stereo PCM16
@@ -1424,23 +1445,28 @@ class MainActivity : Activity() {
         val track = tabletAudioTrack ?: return false
         val preferred = if (deviceId > 0) {
             val manager = audioManager ?: (getSystemService(AUDIO_SERVICE) as AudioManager)
-            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                .firstOrNull { it.id == deviceId } ?: return false
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == deviceId } ?: run {
+                lastTabletRouteRequestStatus = "Saída solicitada (ID $deviceId) não está mais conectada"; return false
+            }
         } else null
         return try {
             val accepted = track.setPreferredDevice(preferred)
-            val alreadyRouted = deviceId > 0 &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                track.routedDevice?.id == deviceId
-            accepted || alreadyRouted
-        } catch (_: Exception) {
-            false
-        }
+            if (!accepted && preferred != null) { lastTabletRouteRequestStatus = "Android recusou a preferência para ${preferred.productName}"; return false }
+            val actual = waitForTabletRoute(track, deviceId, 700L)
+            if (deviceId > 0) {
+                val confirmed = actual == deviceId
+                if (!confirmed) lastTabletRouteRequestStatus += " · destino solicitado ainda não é a rota efetiva"
+                confirmed
+            } else accepted
+        } catch (error: Exception) { lastTabletRouteRequestStatus = "Falha ao alterar rota: ${error.message}"; false }
     }
 
     private fun stopTabletAudioTrack() {
         tabletTrackRunning = false
         val track = tabletAudioTrack
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) tabletAudioRoutingListener?.let { try { track?.removeOnRoutingChangedListener(it) } catch (_: Exception) { } }
+        tabletAudioRoutingListener = null
+        lastTabletActualRouteId = -1
         try { track?.pause(); track?.flush(); track?.stop() } catch (_: Exception) { }
         tabletTrackThread?.interrupt()
         try { tabletTrackThread?.join(1200) } catch (_: InterruptedException) {
@@ -1629,7 +1655,7 @@ class MainActivity : Activity() {
                         if (activityDestroyed || requestId != outputRouteRequest.get()) return@post
                         status(
                             if (routeOk) successMessage
-                            else "O Android não aceitou a saída selecionada",
+                            else "Rota solicitada não confirmada · $lastTabletRouteRequestStatus",
                             routeOk
                         )
                         updateOutputButton()
@@ -1722,7 +1748,8 @@ class MainActivity : Activity() {
 
         if (!outputManuallySelected) {
             selectedOutputDeviceId = -1
-            if (ready && (smkEndpointChanged || manualRouteWasLost)) {
+            val tabletRouteMismatch = useAudioTrackBackend && currentSmkId > 0 && tabletAudioTrack?.let { actualTabletRouteId(it) != currentSmkId } != false
+            if (ready && (smkEndpointChanged || manualRouteWasLost || tabletRouteMismatch)) {
                 val targetId = currentSmkId
                 val reason = if (targetId > 0)
                     "SMK-37 conectado · renegociando saída USB/P2"
@@ -8499,7 +8526,7 @@ class MainActivity : Activity() {
             "Saída ativa AAudio ID: ${runCatching { NativeSynth.activeOutputDeviceId() }.getOrDefault(-1)}",
             "Saídas Android:\n$outputs",
             "AudioTrack rota solicitada: $trackPreferredRoute",
-            "AudioTrack rota real: $trackActualRoute",
+            "AudioTrack rota real: $trackActualRoute · ID $lastTabletActualRouteId",
             "AudioTrack tentativa de rota: $lastTabletRouteRequestStatus",
             "AudioTrack: estado=${track?.state ?: "não criado"} · playState=${track?.playState ?: "não criado"} · worker ativo=${tabletTrackThread?.isAlive == true}",
             "Foco de áudio: escala $audioFocusScale",
@@ -9834,6 +9861,7 @@ class MainActivity : Activity() {
         if (ready) {
             notesToRelease.forEach { (channel, note) -> NativeSynth.noteOff(channel, note) }
             for (channel in 0 until 16) {
+                NativeSynth.channelPressure(channel, 0)
                 NativeSynth.cc(channel, 64, 0) // solta sustain
                 NativeSynth.cc(channel, 1, 0)  // limpa modulação pendente
                 NativeSynth.bend(channel, 8192)
@@ -10004,10 +10032,25 @@ class MainActivity : Activity() {
         }
 
         when (command) {
+            0xA0 -> {
+                // Polyphonic Key Pressure: aplica aftertouch à nota de saída,
+                // respeitando transposição e mapeamento físico dos pads.
+                val mappedPad = mappedPhysicalPadIndex(inputChannel, a)
+                    ?: if (drumMode) (0 until 16).firstOrNull { drumPads[it].note == a } else null
+                val padChannel = inputChannel == 9 || mappedPad != null || drumMode
+                val pressureChannel = if (padChannel) 9 else inputChannel
+                val pressureNote = if (padChannel) mappedPad?.let { drumPadNote(it) } ?: a
+                    else physicalOutputNotes[inputChannel][a].takeIf { it in 0..127 } ?: transformPhysicalNote(a)
+                if (pressureNote in 0..127) NativeSynth.keyPressure(pressureChannel, pressureNote, b)
+            }
             0xB0 -> {
                 if (!handleMidiControlChange(inputChannel, a, b)) {
                     NativeSynth.cc(inputChannel, a, b)
                 }
+            }
+            0xD0 -> {
+                // Channel Pressure também atende controles configurados em aftertouch.
+                NativeSynth.channelPressure(inputChannel, a)
             }
             0xE0 -> {
                 val bend14 = (b shl 7) or a
@@ -10675,6 +10718,7 @@ class MainActivity : Activity() {
             // Uma troca de cabo pode acontecer enquanto o app está em segundo plano.
             // Ao voltar, reconcilia MIDI e rota sem reiniciar os SoundFonts.
             scheduleMidiReconnect()
+            onAudioDevicesChanged()
             val smkOutputId = preferredKeyboardOutputId()
             if (!outputManuallySelected) {
                 if (useAudioTrackBackend) {

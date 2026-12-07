@@ -30,6 +30,16 @@ Aplicativo Android de sintetizador para teclado MIDI, com teclado virtual multit
 5. Toque em **TESTAR**. No seletor de saída, o destino identificado como **Saída AUDIO do SMK · P2 3,5 mm** representa o conector P2 do teclado.
 6. Escolha um timbre, ajuste os efeitos e salve sua combinação em **MEUS TIMBRES**.
 
+## Arquitetura do SMK-37 Pro
+
+O SMK-37 Pro é tratado como controlador MIDI e interface de áudio USB independente. Pelo USB-C, o Android pode enumerar a interface MIDI e a saída USB Audio separadamente: o MIDI transporta mensagens de teclas, pads, knobs, faders e rodas; o áudio sintetizado pelo Keys Worship segue pela saída USB Audio do SMK até o conector AUDIO P2 de 3,5 mm. O conector MIDI OUT de 3,5 mm é outro caminho físico e não deve ser confundido com o P2 de áudio.
+
+O caminho de tecla preserva Note-On, velocity e Note-Off; Pitch Bend e CC são encaminhados como controles; Polyphonic Key Pressure (0xA0) e Channel Pressure (0xD0) são encaminhados como aftertouch. O canal MIDI 1 é o padrão melódico e o canal 10 é o padrão para pads/bateria. MIDI Suite pode personalizar canais e mensagens; por isso o app mantém MIDI Learn e não presume uma tabela fixa de CC para knobs e faders.
+
+A saída P2 recebe o áudio USB enviado pelo host. A fonte sonora interna do SMK e o áudio recebido do aplicativo são caminhos diferentes. O diagnóstico do app distingue preferência de saída e rota efetiva: setPreferredDevice é tratado como solicitação, enquanto routedDevice e o callback de roteamento confirmam o destino real do AudioTrack quando o Android fornece essa informação.
+
+Ao remover o USB, o app descarta os IDs antigos e retorna à rota automática do Android; ao reconectar, enumera MIDI e áudio novamente sem exigir reinício do processo. As animações RGB fluidas permanecem no app; a sincronização física envia cores-base estáticas para evitar congestionamento MIDI.
+
 ## Compatibilidade de áudio
 
 A arquitetura não presume que tablet e celular precisem de motores diferentes. Em qualquer formato de aparelho, o aplicativo tenta primeiro AAudio (PCM Float/PCM 16-bit, compartilhado/exclusivo e alternativas de desempenho). Após iniciar, verifica se os callbacks estão realmente processando áudio. Se a abertura falhar ou os callbacks não começarem, reinicializa o mesmo FluidSynth usando AudioTrack PCM16 pelo mixer de mídia do Android. A rota automática segue uma prioridade explícita: se o Android expuser a saída USB de áudio do **SMK-37 Pro**, o aplicativo solicita esse dispositivo para enviar o som ao **P2 do teclado**; se o SMK não estiver conectado, usa a rota padrão do Android. A escolha manual permanece disponível para outros destinos.

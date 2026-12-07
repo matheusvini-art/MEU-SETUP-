@@ -33,6 +33,8 @@ int fluid_synth_noteoff(fluid_synth_t*, int, int);
 void fluid_synth_set_gen(fluid_synth_t*, int, int, float);
 int fluid_synth_cc(fluid_synth_t*, int, int, int);
 int fluid_synth_pitch_bend(fluid_synth_t*, int, int);
+int fluid_synth_key_pressure(fluid_synth_t*, int, int, int);
+int fluid_synth_channel_pressure(fluid_synth_t*, int, int);
 int fluid_synth_program_select(fluid_synth_t*, int, int, int, int);
 typedef struct _fluid_sfont_t fluid_sfont_t;
 typedef struct _fluid_preset_t fluid_preset_t;
@@ -51,7 +53,7 @@ int fluid_synth_all_notes_off(fluid_synth_t*, int);
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KeysSynth", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KeysSynth", __VA_ARGS__)
 
-enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS, EV_PROG_BANK };
+enum { EV_ON, EV_OFF, EV_CC, EV_BEND, EV_PROG, EV_GAIN, EV_PANIC, EV_PAD, EV_EFFECTS, EV_PAD_PLAY, EV_PAD_STOP, EV_PAD_EFFECTS, EV_PROG_BANK, EV_CHANNEL_PRESSURE, EV_KEY_PRESSURE };
 static constexpr int PAD_CHANNEL = 14;
 // Cada timbre mantém o envelope natural de release definido no SoundFont.
 struct Ev {
@@ -284,6 +286,16 @@ static void apply(const Ev& e) {
         case EV_BEND: {
             fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
             fluid_synth_pitch_bend(target, e.ch, e.a);
+            break;
+        }
+        case EV_CHANNEL_PRESSURE: {
+            fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
+            fluid_synth_channel_pressure(target, e.ch, e.a);
+            break;
+        }
+        case EV_KEY_PRESSURE: {
+            fluid_synth_t* target = (e.ch == 9) ? g_padSyn : g_syn;
+            fluid_synth_key_pressure(target, e.ch, e.a, e.b);
             break;
         }
         case EV_GAIN: {

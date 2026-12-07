@@ -1,4 +1,4 @@
-# Keys Worship — checklist das 46 melhorias
+# Keys Worship — checklist das 47 melhorias
 
 > Status do código: implementado e compilado no CI. A validação física final ainda depende do SMK-37 Pro e das saídas de áudio do usuário.
 
@@ -57,6 +57,7 @@
 - [x] 44. Note-On e Note-Off agendados como par na mesma referência de frames.
 - [x] 45. Tokens de geração e PANIC invalidam liberações atrasadas e eventos pendentes.
 - [x] 46. Trocas de ARP/Repeat liberam vozes diretas e agendadas antes de mudar o modo.
+- [x] 47. Aftertouch MIDI Polyphonic Key Pressure (0xA0) e Channel Pressure (0xD0) encaminhados ao barramento correto do sintetizador..
 
 ## Melhorias adicionais já integradas
 - Tap Tempo com mediana de vários toques e reancoragem do relógio.
@@ -72,7 +73,7 @@
 ## Validação física ainda necessária
 - Confirmar no SMK-37 Pro os CC/notas reais enviados por cada fader, knob e botão.
 - Testar speaker, P2, USB-C e saída externa/P10 com o equipamento disponível.
-- Testar ARP, Repeat, notas sustentadas, PANIC, troca de cena e alternância de aplicativos durante execução.
+- Testar ARP, Repeat, notas sustentadas, aftertouch, PANIC, troca de cena e alternância de aplicativos durante execução.
 - Testar samples estéreo e sensibilidade de velocity no aparelho real.
 
 A compilação automatizada valida sintaxe, integração Kotlin/C++, Manifest e montagem do projeto; ela não substitui os testes de áudio e MIDI no hardware físico.
