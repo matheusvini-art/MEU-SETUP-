@@ -3111,7 +3111,7 @@ class MainActivity : Activity() {
                     stageScreenRefresh?.invoke()
                     Toast.makeText(
                         this,
-                        imported.size.toString() + " músicas importadas. SoundFonts externos precisam estar nos mesmos slots.",
+                        imported.size.toString() + " músicas importadas. SoundFonts e packs de pads precisam existir nos mesmos slots/nomes.",
                         Toast.LENGTH_LONG
                     ).show()
                     showStageSetlist()
