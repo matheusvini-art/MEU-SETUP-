@@ -42,14 +42,14 @@ jobs:
           for permission in permissions:
               name = permission.split('"')[1]
               if name not in text:
-                  text = text.replace("<application", permission + "\\n    <application", 1)
+                  text = text.replace("<application", permission + chr(10) + "    <application", 1)
           service = (
               '<service android:name=".AudioEngineService" '
               'android:enabled="true" android:exported="false" '
               'android:stopWithTask="false" android:foregroundServiceType="mediaPlayback" />'
           )
           if ".AudioEngineService" not in text:
-              text = text.replace("</application>", "        " + service + "\\n    </application>", 1)
+              text = text.replace("</application>", "        " + service + chr(10) + "    </application>", 1)
           manifest.write_text(text, encoding="utf-8")
           PY
           test -f KeysWorship2/app/build.gradle.kts
