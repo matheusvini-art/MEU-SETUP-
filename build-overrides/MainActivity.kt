@@ -116,6 +116,10 @@ class MainActivity : Activity() {
     private var selectedDrumCategory = "TODOS"
     private var categoryStrip: LinearLayout? = null
     private var categoryScroll: HorizontalScrollView? = null
+    private var padsCategoryStrip: LinearLayout? = null
+    private var padsCategoryScroll: HorizontalScrollView? = null
+    private var tonesCategoryStrip: LinearLayout? = null
+    private var tonesCategoryScroll: HorizontalScrollView? = null
     private val categoryButtons = mutableListOf<Pair<String, TextView>>()
     private val soundFontPacks = mutableListOf<SoundFontPack>()
     private val soundFontLibraryPreferences by lazy {
@@ -1731,12 +1735,14 @@ class MainActivity : Activity() {
 
         val padCategories = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         categoryStrip = padCategories
+        padsCategoryStrip = padCategories
         val padCategoryScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(padCategories, android.view.ViewGroup.LayoutParams(-2, -1))
             visibility = View.GONE
         }
         categoryScroll = padCategoryScroll
+        padsCategoryScroll = padCategoryScroll
         main.addView(padCategoryScroll, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(4) })
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(1), dp(1), dp(1), dp(1)) }
         val gridScroll = ScrollView(this).apply {
@@ -2072,12 +2078,14 @@ class MainActivity : Activity() {
 
         val toneCategories = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         categoryStrip = toneCategories
+        tonesCategoryStrip = toneCategories
         val toneCategoryScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
             addView(toneCategories, android.view.ViewGroup.LayoutParams(-2, -1))
         }
         categoryScroll = toneCategoryScroll
+        tonesCategoryScroll = toneCategoryScroll
         page.addView(toneCategoryScroll, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(6) })
 
         val controls = LinearLayout(this).apply {
@@ -2347,8 +2355,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateCategoryStrip() {
-        val strip = categoryStrip ?: return
-        val scroll = categoryScroll ?: return
+        val strip = if (drumMode) padsCategoryStrip ?: return else tonesCategoryStrip ?: return
+        val scroll = if (drumMode) padsCategoryScroll ?: return else tonesCategoryScroll ?: return
         strip.removeAllViews()
         categoryButtons.clear()
 
