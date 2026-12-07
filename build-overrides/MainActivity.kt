@@ -175,6 +175,8 @@ class MainActivity : Activity() {
     @Volatile private var performanceTicker: Runnable? = null
     @Volatile private var performanceStepIndex = 0
     @Volatile private var performanceNextFrame = 0L
+    private var lastTempoTapMs = 0L
+    private val tempoTapIntervals = mutableListOf<Long>()
     @Volatile private var pitchWheelChannel = -1
     @Volatile private var pitchWheelController = -1 // -1 = MIDI Pitch Bend (14-bit)
     @Volatile private var modulationWheelChannel = -1
@@ -2278,6 +2280,33 @@ class MainActivity : Activity() {
 
     private var ambienceButton: TextView? = null
 
+
+    private fun tapTempo() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val previous = lastTempoTapMs
+        lastTempoTapMs = now
+        if (previous > 0L) {
+            val interval = now - previous
+            if (interval in 250L..2000L) {
+                tempoTapIntervals.add(interval)
+                while (tempoTapIntervals.size > 5) tempoTapIntervals.removeAt(0)
+                val sorted = tempoTapIntervals.sorted()
+                val median = sorted[sorted.size / 2]
+                performanceTempo = (60000L / median).toInt().coerceIn(30, 240)
+                savePerformanceControlSettings()
+                applyDelayTime()
+                performanceScreenRefresh?.invoke()
+                Toast.makeText(this, "Tempo definido: \${performanceTempo} BPM", Toast.LENGTH_SHORT).show()
+            } else {
+                tempoTapIntervals.clear()
+                Toast.makeText(this, "Toque novamente em um intervalo regular", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            tempoTapIntervals.clear()
+            Toast.makeText(this, "Toque mais algumas vezes para medir o BPM", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun buildPerformanceScreen(
         ink: Int, secondary: Int, amber: Int, panel: Int, raised: Int, edge: Int
     ): View {
@@ -2420,6 +2449,9 @@ class MainActivity : Activity() {
             savePerformanceControlSettings()
             applyDelayTime()
         }
+        rhythmCard.addView(smkAction("TAP TEMPO · TOQUE NO PULSO", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { tapTempo() }
+        }, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(6) })
         addPerformanceSlider("GATE / DURAÇÃO", performanceGate, 100, "%", 10) {
             performanceGate = it
             savePerformanceControlSettings()
@@ -6354,6 +6386,9 @@ class MainActivity : Activity() {
         addSlider("ANDAMENTO", performanceTempo, 240, " BPM", 30) {
             performanceTempo = it; savePerformanceControlSettings(); applyDelayTime()
         }
+        panel.addView(smkAction("TAP TEMPO", Color.parseColor("#39B9E8")).apply {
+            setOnClickListener { tapTempo() }
+        }, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(6) })
         addSlider("DURAÇÃO / GATE", performanceGate, 100, "%", 10) {
             performanceGate = it; savePerformanceControlSettings()
         }
