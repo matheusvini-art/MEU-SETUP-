@@ -7459,6 +7459,7 @@ class MainActivity : Activity() {
             "Foco de áudio: escala $audioFocusScale",
             "Performance: ARP=$softwareArpEnabled · Repeat=$softwareRepeatEnabled · Scale=$softwareScaleEnabled · Chord=$softwareChordEnabled",
             "Performance clock: thread ativa=${performanceClockThread?.isAlive == true} · notas seguradas=${synchronized(performanceHeldNotes) { performanceHeldNotes.size }} · vozes agendadas=${synchronized(performanceActiveNotes) { performanceActiveNotes.size }}",
+            "Audio frame clock: ${if (ready) NativeSynth.audioFramePosition() else 0L} frames · ARP/Repeat agendados no motor nativo",
             "Performance settings: BPM=$performanceTempo · Gate=$performanceGate% · Swing=$performanceSwing% · divisão=1/$performanceRate",
             "Tone FX: EQ=$eqLowDb/$eqMidDb/$eqHighDb dB · Chorus=$toneChorus · Compressor=$masterCompressor",
             "Delay: modo=$delayModeLabel · tempo=" + currentDelayTimeMs() + " ms",
