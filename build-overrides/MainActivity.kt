@@ -170,6 +170,7 @@ class MainActivity : Activity() {
     private var performanceClockHandler: Handler? = null
     @Volatile private var performanceTicker: Runnable? = null
     @Volatile private var performanceStepIndex = 0
+    @Volatile private var performanceNextFrame = 0L
     @Volatile private var pitchWheelChannel = -1
     @Volatile private var pitchWheelController = -1 // -1 = MIDI Pitch Bend (14-bit)
     @Volatile private var modulationWheelChannel = -1
@@ -5541,6 +5542,7 @@ class MainActivity : Activity() {
             if (performanceTicker != null || activityDestroyed) return
             val clock = performanceClock()
             performanceStepIndex = 0
+            performanceNextFrame = 0L
             val task = object : Runnable {
                 override fun run() {
                     if (performanceTicker !== this) return
@@ -5574,16 +5576,29 @@ class MainActivity : Activity() {
                             listOf(ordered[performanceStepIndex % ordered.size])
                         } else all
                         val duration = (interval * performanceGate / 100L).coerceIn(20L, interval)
+                        val sampleRate = NativeSynth.sampleRate().coerceAtLeast(8000)
+                        val nowFrame = NativeSynth.audioFramePosition()
+                        val intervalFrames = (sampleRate.toLong() * interval / 1000L).coerceAtLeast(1L)
+                        if (performanceNextFrame == 0L) performanceNextFrame = nowFrame + sampleRate / 100L
+                        // Se a thread acordar atrasada, pula batidas perdidas e preserva a grade musical.
+                        while (performanceNextFrame <= nowFrame + sampleRate / 200L)
+                            performanceNextFrame += intervalFrames
+                        val startDelayFrames = (performanceNextFrame - nowFrame)
+                            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+                        val releaseFrames = (sampleRate.toLong() * duration / 1000L)
+                            .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
                         triggered.forEach { (ch, note, vel) ->
-                            NativeSynth.noteOn(ch, note, vel)
                             val activeKey = ch * 128 + note
-                            synchronized(performanceActiveNotes) {
-                                performanceActiveNotes.add(activeKey)
-                            }
-                            val releaseFrames = (NativeSynth.sampleRate().toLong() * duration / 1000L)
-                                .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-                            NativeSynth.scheduleNoteOff(ch, note, releaseFrames)
+                            synchronized(performanceActiveNotes) { performanceActiveNotes.add(activeKey) }
+                            NativeSynth.scheduleNoteOn(ch, note, vel, startDelayFrames)
+                            NativeSynth.scheduleNoteOff(
+                                ch, note, (startDelayFrames.toLong() + releaseFrames)
+                                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            )
                         }
+                        val swingFrames = if (performanceStepIndex % 2 == 1)
+                            (intervalFrames * performanceSwing / 100.0 * 0.45).toLong() else 0L
+                        performanceNextFrame += intervalFrames + swingFrames
                         performanceStepIndex++
                     }
                     if (performanceTicker === this) {
@@ -5601,6 +5616,7 @@ class MainActivity : Activity() {
             performanceTicker?.let { performanceClockHandler?.removeCallbacks(it) }
             performanceTicker = null
             performanceStepIndex = 0
+            performanceNextFrame = 0L
             if (releaseVoices) synchronized(performanceActiveNotes) {
                 performanceActiveNotes.toList().also { performanceActiveNotes.clear() }
             } else emptyList()
