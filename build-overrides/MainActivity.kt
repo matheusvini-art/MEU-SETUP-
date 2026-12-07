@@ -897,10 +897,10 @@ class MainActivity : Activity() {
         val full = selectedOutputLabel()
         outputButton.contentDescription = full
         outputButton.text = when {
-            full.contains("SMK", true) -> "SMK · P2"
+            full.contains("SMK", true) -> "P2"
             full.contains("Bluetooth", true) -> "BT"
-            full.contains("Alto-falante", true) -> "FALANTE"
-            full.contains("Fone", true) -> "FONE"
+            full.contains("Alto-falante", true) -> "SPK"
+            full.contains("Fone", true) -> "HP"
             else -> "SAÍDA"
         }
     }
@@ -1598,10 +1598,17 @@ class MainActivity : Activity() {
             }
         }
         line.addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(5) })
-        statusLabel = label("CONECTANDO", 9, ink, true)
+        statusLabel = label("CONECTANDO", 9, ink, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         line.addView(statusLabel)
         connection.addView(line)
-        info = label("USB / MIDI", 8, secondary, false).apply { setPadding(dp(12), dp(3), 0, 0) }
+        info = label("USB / MIDI", 8, secondary, false).apply {
+            setPadding(dp(12), dp(3), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         connection.addView(info)
         header.addView(connection, LinearLayout.LayoutParams(dp(105), -1))
 
@@ -2127,7 +2134,13 @@ class MainActivity : Activity() {
     private fun setMasterMuted(muted: Boolean) {
         masterMuted = muted
         if (ready) NativeSynth.gain(if (muted) 0f else masterLevel * audioFocusScale)
-        masterMuteButton?.text = if (muted) "ATIVAR ÁUDIO" else "MUDO"
+        masterMuteButton?.apply {
+            text = if (muted) "ATIVAR ÁUDIO" else "MUDO"
+            background = rounded(
+                if (muted) Color.parseColor("#2BA77B") else Color.parseColor("#E35B63"),
+                if (muted) Color.parseColor("#2BA77B") else Color.parseColor("#E35B63"), 1, 9
+            )
+        }
     }
 
     private fun updateMasterUi() {
@@ -2323,7 +2336,7 @@ class MainActivity : Activity() {
         val rows = (itemCount + columns - 1) / columns
         val rowHeight = when {
             presetLibrary -> 84
-            drumMode -> if (tightLandscape) 78 else 94
+            drumMode -> if (tightLandscape) 70 else 94
             compactLayout -> 78
             else -> 86
         }
@@ -2607,6 +2620,7 @@ class MainActivity : Activity() {
         drumLevel = level.coerceIn(0f, 1f)
         saveProfilePerformance()
         if (ready) NativeSynth.setDrumVolume(drumLevel)
+        ui.post { padVolumeValueLabel?.text = (drumLevel * 100f).toInt().toString() + "%" }
     }
 
     private fun setPadVolume(level: Float) {
@@ -2622,6 +2636,7 @@ class MainActivity : Activity() {
         saveProfilePerformance()
         if (ready) NativeSynth.setPad(padEnabled, padVolume)
         updatePadMeter()
+        updateQuickEffectButtons()
         ui.post {
             padLayerSwitch?.let { if (it.isChecked != enabled) it.isChecked = enabled }
         }
