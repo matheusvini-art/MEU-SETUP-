@@ -1838,14 +1838,20 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(3))
         }
         master.addView(masterValueLabel)
+
         val faderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         val masterFaderView = VerticalFader((masterLevel / 1.5f).coerceIn(0f, 1f)) { value ->
             if (masterMuted && value > 0f) setMasterMuted(false)
             setMasterLevel(value * 1.5f)
         }
         masterFader = masterFaderView
-        faderRow.addView(masterFaderView, LinearLayout.LayoutParams(dp(60), 0, 1f).apply { rightMargin = dp(5) })
-        val vuColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        faderRow.addView(masterFaderView, LinearLayout.LayoutParams(dp(60), 0, 1f).apply {
+            rightMargin = dp(5)
+        })
+        val vuColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
         vuColumn.addView(label("VU", 8, secondary, true))
         val vuMeterView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -1854,20 +1860,61 @@ class MainActivity : Activity() {
             rotation = -90f
         }
         vuMeter = vuMeterView
-        vuColumn.addView(vuMeterView, LinearLayout.LayoutParams(dp(18), dp(126)).apply { topMargin = dp(10) })
+        vuColumn.addView(vuMeterView, LinearLayout.LayoutParams(dp(18), dp(126)).apply {
+            topMargin = dp(10)
+        })
         faderRow.addView(vuColumn, LinearLayout.LayoutParams(dp(28), -1))
         master.addView(faderRow, LinearLayout.LayoutParams(-1, 0, 1f))
+
         val masterMute = smkAction(if (masterMuted) "ATIVAR" else "MUDO", Color.parseColor("#E35B63")).apply {
             textSize = 9f
             setOnClickListener { setMasterMuted(!masterMuted) }
         }
         masterMuteButton = masterMute
-        master.addView(masterMute, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
+        master.addView(masterMute, LinearLayout.LayoutParams(-1, dp(40)).apply {
+            topMargin = dp(6)
+        })
         master.addView(label("ARRASTE PARA AJUSTAR", 8, secondary, false).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, 0)
         })
-        page.addView(master, LinearLayout.LayoutParams(dp(166), -1).apply { rightMargin = dp(7) })
+        page.addView(master, LinearLayout.LayoutParams(dp(166), -1).apply {
+            rightMargin = dp(7)
+        })
+
+        val rack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#131820"), edge, 1, 11)
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+        }
+
+        val targetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        keyboardFxTab = smkAction("TECLADO", amber, effectsTargetBus == 0).apply {
+            textSize = 9f
+            setOnClickListener { selectEffectsTarget(0) }
+        }
+        padsFxTab = smkAction("PADS / DRUMS", Color.parseColor("#36C9A5"), effectsTargetBus == 1).apply {
+            textSize = 9f
+            setOnClickListener { selectEffectsTarget(1) }
+        }
+        targetRow.addView(keyboardFxTab, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+            rightMargin = dp(5)
+        })
+        targetRow.addView(padsFxTab, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+            leftMargin = dp(5)
+        })
+        rack.addView(targetRow, LinearLayout.LayoutParams(-1, dp(38)))
+
+        effectsBusLabel = label("", 9, secondary, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(6))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        rack.addView(effectsBusLabel, LinearLayout.LayoutParams(-1, dp(26)))
 
         fun effectCard(
             title: String,
@@ -1883,7 +1930,10 @@ class MainActivity : Activity() {
                 background = rounded(Color.parseColor("#181D25"), edge, 1, 11)
                 setPadding(dp(9), dp(9), dp(9), dp(8))
             }
-            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
             top.addView(label(title, 12, ink, true), LinearLayout.LayoutParams(0, dp(32), 1f))
             val toggle = smkAction(if (enabled) "ON" else "OFF", color, enabled).apply {
                 textSize = 8f
@@ -1892,7 +1942,9 @@ class MainActivity : Activity() {
             }
             top.addView(toggle, LinearLayout.LayoutParams(dp(48), dp(32)))
             cardView.addView(top)
-            cardView.addView(label("NÍVEL", 9, secondary, true).apply { setPadding(0, dp(12), 0, 0) })
+            cardView.addView(label("NÍVEL", 9, secondary, true).apply {
+                setPadding(0, dp(12), 0, 0)
+            })
             val value = label((initial * 100f).toInt().toString() + "%", 17, color, true)
             cardView.addView(value)
             val slider = SeekBar(this).apply {
@@ -1911,7 +1963,8 @@ class MainActivity : Activity() {
             }
             cardView.addView(slider, LinearLayout.LayoutParams(-1, dp(44)))
             cardView.addView(View(this), LinearLayout.LayoutParams(-1, dp(1)).apply {
-                topMargin = dp(8); bottomMargin = dp(8)
+                topMargin = dp(8)
+                bottomMargin = dp(8)
             })
             cardView.addView(smkAction("↺  RESET", color).apply {
                 textSize = 8f
@@ -1922,36 +1975,69 @@ class MainActivity : Activity() {
                     toggle.text = "OFF"
                 }
             }, LinearLayout.LayoutParams(-1, dp(36)))
+
             when (title) {
-                "DELAY" -> { quickDelayButton = toggle; delayValueLabel = value; delayMeterText = value }
-                "REVERB" -> { quickReverbButton = toggle; reverbValueLabel = value; reverbMeterText = value }
-                "AMBIÊNCIA" -> { ambienceButton = toggle; ambienceValueLabel = value; padMeterText = value }
+                "DELAY" -> {
+                    quickDelayButton = toggle
+                    delayEffectValue = value
+                    delayValueLabel = value
+                    delayEffectSlider = slider
+                    delayEffectToggle = toggle
+                }
+                "REVERB" -> {
+                    quickReverbButton = toggle
+                    reverbEffectValue = value
+                    reverbValueLabel = value
+                    reverbEffectSlider = slider
+                    reverbEffectToggle = toggle
+                }
+                "PAD LAYER" -> {
+                    ambienceButton = toggle
+                    ambienceValueLabel = value
+                    padMeterText = value
+                }
             }
             return cardView
         }
 
         val cards = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val delay = effectCard(
+
+        val delayCard = effectCard(
             "DELAY", Color.parseColor("#3CA7F5"), delayLevel, delayEnabled,
-            { setDelayEnabled(it) }, { setDelayLevel(it) },
-            { setDelayLevel(0f); setDelayEnabled(false) }
+            { setCurrentDelayEnabled(it) },
+            { setCurrentDelayLevel(it) },
+            {
+                setCurrentDelayLevel(0f)
+                setCurrentDelayEnabled(false)
+            }
         )
-        val reverb = effectCard(
+        val reverbCard = effectCard(
             "REVERB", Color.parseColor("#A78BFA"), reverbLevel, reverbEnabled,
-            { setReverbEnabled(it) }, { setReverbLevel(it) },
-            { setReverbLevel(0f); setReverbEnabled(false) }
+            { setCurrentReverbEnabled(it) },
+            { setCurrentReverbLevel(it) },
+            {
+                setCurrentReverbLevel(0f)
+                setCurrentReverbEnabled(false)
+            }
         )
-        val ambience = effectCard(
-            "AMBIÊNCIA", Color.parseColor("#36C9A5"), padVolume, padEnabled,
-            { setPadEnabled(it) }, { setPadVolume(it) },
-            { setPadVolume(0f); setPadEnabled(false) }
+        val ambienceCard = effectCard(
+            "PAD LAYER", Color.parseColor("#36C9A5"), padVolume, padEnabled,
+            { setPadEnabled(it) },
+            { setPadVolume(it) },
+            {
+                setPadVolume(0f)
+                setPadEnabled(false)
+            }
         )
-        listOf(delay, reverb, ambience).forEachIndexed { index, card ->
+
+        listOf(delayCard, reverbCard, ambienceCard).forEachIndexed { index, card ->
             cards.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply {
                 if (index < 2) rightMargin = dp(7)
             })
         }
-        page.addView(cards, LinearLayout.LayoutParams(0, -1, 1f))
+        rack.addView(cards, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(rack, LinearLayout.LayoutParams(0, -1, 1f))
+        updateMixerEffectUi()
         return page
     }
 
