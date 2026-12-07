@@ -45,3 +45,7 @@ A compilação valida integração de código, não o comportamento elétrico/f�
 7. Conferir no diagnóstico os IDs solicitados e os dispositivos efetivamente roteados.
 
 O fabricante não documenta todos os descritores USB nem todos os mapeamentos possíveis; não inventar esses detalhes. O teste físico final continua necessário em cada combinação de hardware.
+
+## Automação de compilação
+
+O workflow Android do repositório remonta o projeto a partir dos arquivos de origem, copia os overrides Kotlin/C++ e compila o APK. O resultado da compilação automatizada é separado da validação física de áudio e MIDI no SMK-37 Pro.
