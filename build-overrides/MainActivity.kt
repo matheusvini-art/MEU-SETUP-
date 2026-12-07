@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.SharedPreferences
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -67,6 +68,33 @@ class MainActivity : Activity() {
     private var pianoRangeLabel: TextView? = null
     private var compactLayout = false
     private var tightLandscape = false
+    private var mainScreen = 0
+    private var mainScreenTabs = mutableListOf<TextView>()
+    private var mainScreenContainer: FrameLayout? = null
+    private var padsScreen: View? = null
+    private var mixerScreen: View? = null
+    private var keyboardScreen: View? = null
+    private var masterFader: VerticalFader? = null
+    private var masterValueLabel: TextView? = null
+    private var masterMuteButton: TextView? = null
+    private var vuMeter: ProgressBar? = null
+    private var padVolumeValueLabel: TextView? = null
+    private var padSensitivityValueLabel: TextView? = null
+    private var delayValueLabel: TextView? = null
+    private var reverbValueLabel: TextView? = null
+    private var ambienceValueLabel: TextView? = null
+    private var sustainButton: TextView? = null
+    private var splitButton: TextView? = null
+    private var transposeValueLabel: TextView? = null
+    private var octaveValueLabel: TextView? = null
+    private var toneNameLabel: TextView? = null
+    @Volatile private var padSensitivity = 1.0f
+    @Volatile private var masterMuted = false
+    @Volatile private var octaveShift = 0
+    @Volatile private var transposeSemitones = 0
+    @Volatile private var sustainEnabled = false
+    @Volatile private var splitEnabled = false
+    private val splitPoint = 60
     private var useAudioTrackBackend = false
     @Volatile private var tabletAudioTrack: AudioTrack? = null
     @Volatile private var tabletTrackRunning = false
@@ -336,18 +364,18 @@ class MainActivity : Activity() {
     private val knobTargetStatus = arrayOfNulls<TextView>(8)
     @Volatile private var pendingKnobLearn = -1
     private val drumPads = listOf(
-        DrumPad("BUMBO", 36, 0xFF3D7BFF.toInt()),
-        DrumPad("CAIXA", 38, 0xFFF39A38.toInt()),
-        DrumPad("ARO", 37, 0xFFE45B9A.toInt()),
-        DrumPad("CLAP", 39, 0xFF9164F7.toInt()),
-        DrumPad("CHIMBAL FECHADO", 42, 0xFF16B8C8.toInt()),
-        DrumPad("CHIMBAL ABERTO", 46, 0xFF38B889.toInt()),
-        DrumPad("CRASH", 49, 0xFFE0B83F.toInt()),
-        DrumPad("RIDE", 51, 0xFF7D8CFF.toInt()),
-        DrumPad("TOM BAIXO", 43, 0xFFFF6B5E.toInt()),
-        DrumPad("TOM MÉDIO", 47, 0xFF00A99D.toInt()),
-        DrumPad("TOM ALTO", 50, 0xFFB06BE8.toInt()),
-        DrumPad("PERCUSSÃO", 54, 0xFFE45B9A.toInt()),
+        DrumPad("BUMBO", 36, 0xFFEF5350.toInt()),
+        DrumPad("CAIXA", 38, 0xFFFFA726.toInt()),
+        DrumPad("HI-HAT", 42, 0xFFFFD54F.toInt()),
+        DrumPad("PALMA", 39, 0xFF66BB6A.toInt()),
+        DrumPad("TOM 1", 43, 0xFF4285F4.toInt()),
+        DrumPad("TOM 2", 47, 0xFF26C6DA.toInt()),
+        DrumPad("TOM 3", 50, 0xFF5C6BC0.toInt()),
+        DrumPad("TOM 4", 45, 0xFF7986CB.toInt()),
+        DrumPad("CRASH", 49, 0xFFAB47BC.toInt()),
+        DrumPad("RIDE", 51, 0xFF7E57C2.toInt()),
+        DrumPad("FX", 54, 0xFF26A69A.toInt()),
+        DrumPad("LOOP", 82, 0xFF8793A3.toInt()),
         DrumPad("COWBELL", 56, 0xFF73B5FF.toInt()),
         DrumPad("TAMBORIM", 70, 0xFF57CDB0.toInt()),
         DrumPad("BELL", 53, 0xFFCF9B37.toInt()),
@@ -458,6 +486,8 @@ class MainActivity : Activity() {
         liveProfile = getSharedPreferences("keys_worship_ui", MODE_PRIVATE)
             .getBoolean("profile_live", false)
         ensurePadBankInitialized(liveProfile, migrateLegacy = true)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        padSensitivity = responsePreferences.getFloat("pad_sensitivity", 1.0f).coerceIn(0.25f, 1.5f)
         loadProfilePerformance(liveProfile)
         loadUserTonePresets(liveProfile)
         loadProfileEffects(liveProfile)
