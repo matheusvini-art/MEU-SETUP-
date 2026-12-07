@@ -245,10 +245,6 @@ static void clearReverbBuffers(bool padBus = false) {
 
 static void apply(const Ev& e) {
     if (!g_syn || !g_padSyn) return;
-    if ((e.t == EV_ON || e.t == EV_OFF) && e.noteToken != 0 &&
-        e.ch >= 0 && e.ch < 16 && e.a >= 0 && e.a < 128 &&
-        g_noteGeneration[e.ch][e.a].load(std::memory_order_acquire) != e.noteToken)
-        return;
     switch (e.t) {
         case EV_ON: {
             // Canal 10 MIDI (índice 9) é dedicado ao barramento dos pads/drums.
