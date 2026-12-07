@@ -2762,6 +2762,10 @@ class MainActivity : Activity() {
         ).coerceIn(0f, 1f)
         reverbEnabled = profileEffectsPreferences.getBoolean(profileEffectKey("reverb_on", live), true)
         delayEnabled = profileEffectsPreferences.getBoolean(profileEffectKey("delay_on", live), true)
+        padReverbLevel = profileEffectsPreferences.getFloat(profileEffectKey("pad_reverb_level", live), 0f).coerceIn(0f, 1f)
+        padDelayLevel = profileEffectsPreferences.getFloat(profileEffectKey("pad_delay_level", live), 0f).coerceIn(0f, 1f)
+        padReverbEnabled = profileEffectsPreferences.getBoolean(profileEffectKey("pad_reverb_on", live), false)
+        padDelayEnabled = profileEffectsPreferences.getBoolean(profileEffectKey("pad_delay_on", live), false)
     }
 
     private fun saveProfileEffects() {
@@ -2770,6 +2774,10 @@ class MainActivity : Activity() {
             .putFloat(profileEffectKey("delay_level"), delayLevel)
             .putBoolean(profileEffectKey("reverb_on"), reverbEnabled)
             .putBoolean(profileEffectKey("delay_on"), delayEnabled)
+            .putFloat(profileEffectKey("pad_reverb_level"), padReverbLevel)
+            .putFloat(profileEffectKey("pad_delay_level"), padDelayLevel)
+            .putBoolean(profileEffectKey("pad_reverb_on"), padReverbEnabled)
+            .putBoolean(profileEffectKey("pad_delay_on"), padDelayEnabled)
             .apply()
     }
 
@@ -2781,25 +2789,28 @@ class MainActivity : Activity() {
         delaySwitchControl?.let { if (it.isChecked != delayEnabled) it.isChecked = delayEnabled }
         padLayerSwitch?.let { if (it.isChecked != padEnabled) it.isChecked = padEnabled }
         updateQuickEffectButtons()
+        updateMixerEffectUi()
     }
 
     private fun updateQuickEffectButtons() {
         ui.post {
+            val reverbOn = if (effectsTargetBus == 0) reverbEnabled else padReverbEnabled
+            val delayOn = if (effectsTargetBus == 0) delayEnabled else padDelayEnabled
             quickReverbButton?.apply {
-                text = if (reverbEnabled) "ON" else "OFF"
+                text = if (reverbOn) "ON" else "OFF"
                 background = rounded(
-                    if (reverbEnabled) Color.parseColor("#A78BFA") else Color.parseColor("#202630"),
-                    if (reverbEnabled) Color.parseColor("#A78BFA") else Color.parseColor("#303743"), 1, 9
+                    if (reverbOn) Color.parseColor("#A78BFA") else Color.parseColor("#202630"),
+                    if (reverbOn) Color.parseColor("#A78BFA") else Color.parseColor("#303743"), 1, 9
                 )
-                setTextColor(if (reverbEnabled) Color.parseColor("#17130A") else Color.WHITE)
+                setTextColor(if (reverbOn) Color.parseColor("#17130A") else Color.WHITE)
             }
             quickDelayButton?.apply {
-                text = if (delayEnabled) "ON" else "OFF"
+                text = if (delayOn) "ON" else "OFF"
                 background = rounded(
-                    if (delayEnabled) Color.parseColor("#3CA7F5") else Color.parseColor("#202630"),
-                    if (delayEnabled) Color.parseColor("#3CA7F5") else Color.parseColor("#303743"), 1, 9
+                    if (delayOn) Color.parseColor("#3CA7F5") else Color.parseColor("#202630"),
+                    if (delayOn) Color.parseColor("#3CA7F5") else Color.parseColor("#303743"), 1, 9
                 )
-                setTextColor(if (delayEnabled) Color.parseColor("#10151B") else Color.WHITE)
+                setTextColor(if (delayOn) Color.parseColor("#10151B") else Color.WHITE)
             }
             ambienceButton?.apply {
                 text = if (padEnabled) "ON" else "OFF"
@@ -2812,8 +2823,111 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun selectEffectsTarget(bus: Int) {
+        effectsTargetBus = bus.coerceIn(0, 1)
+        updateMixerEffectUi()
+        updateQuickEffectButtons()
+    }
+
+    private fun updateMixerEffectUi() {
+        val keyBus = effectsTargetBus == 0
+        val delay = if (keyBus) delayLevel else padDelayLevel
+        val reverb = if (keyBus) reverbLevel else padReverbLevel
+        val delayOn = if (keyBus) delayEnabled else padDelayEnabled
+        val reverbOn = if (keyBus) reverbEnabled else padReverbEnabled
+
+        effectsBusLabel?.text = if (keyBus)
+            "EFEITOS APLICADOS SOMENTE AO TECLADO"
+        else
+            "EFEITOS APLICADOS SOMENTE AOS PADS / DRUMS"
+
+        delayEffectSlider?.let {
+            val progress = (delay * 100f).toInt().coerceIn(0, 100)
+            if (it.progress != progress) it.progress = progress
+        }
+        reverbEffectSlider?.let {
+            val progress = (reverb * 100f).toInt().coerceIn(0, 100)
+            if (it.progress != progress) it.progress = progress
+        }
+        delayEffectValue?.text = (delay * 100f).toInt().toString() + "%"
+        reverbEffectValue?.text = (reverb * 100f).toInt().toString() + "%"
+        delayEffectToggle?.apply {
+            text = if (delayOn) "ON" else "OFF"
+            background = rounded(
+                if (delayOn) Color.parseColor("#3CA7F5") else Color.parseColor("#202630"),
+                if (delayOn) Color.parseColor("#3CA7F5") else Color.parseColor("#303743"), 1, 9
+            )
+            setTextColor(if (delayOn) Color.parseColor("#10151B") else Color.WHITE)
+        }
+        reverbEffectToggle?.apply {
+            text = if (reverbOn) "ON" else "OFF"
+            background = rounded(
+                if (reverbOn) Color.parseColor("#A78BFA") else Color.parseColor("#202630"),
+                if (reverbOn) Color.parseColor("#A78BFA") else Color.parseColor("#303743"), 1, 9
+            )
+            setTextColor(if (reverbOn) Color.parseColor("#17130A") else Color.WHITE)
+        }
+        keyboardFxTab?.apply {
+            background = if (keyBus) rounded(Color.parseColor("#FFB020"), Color.parseColor("#FFB020"), 1, 9)
+                else rounded(Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
+            setTextColor(if (keyBus) Color.parseColor("#17130A") else Color.WHITE)
+        }
+        padsFxTab?.apply {
+            background = if (!keyBus) rounded(Color.parseColor("#36C9A5"), Color.parseColor("#36C9A5"), 1, 9)
+                else rounded(Color.parseColor("#202630"), Color.parseColor("#303743"), 1, 9)
+            setTextColor(if (!keyBus) Color.parseColor("#10151B") else Color.WHITE)
+        }
+    }
+
     private fun syncEffects() {
-        if (ready) NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+        if (ready) {
+            NativeSynth.setEffects(reverbLevel, delayLevel, reverbEnabled, delayEnabled)
+            NativeSynth.setPadEffects(padReverbLevel, padDelayLevel, padReverbEnabled, padDelayEnabled)
+        }
+    }
+
+    private fun setPadReverbLevel(level: Float) {
+        padReverbLevel = level.coerceIn(0f, 1f)
+        saveProfileEffects()
+        syncEffects()
+        updateMixerEffectUi()
+    }
+
+    private fun setPadDelayLevel(level: Float) {
+        padDelayLevel = level.coerceIn(0f, 1f)
+        saveProfileEffects()
+        syncEffects()
+        updateMixerEffectUi()
+    }
+
+    private fun setPadReverbEnabled(enabled: Boolean) {
+        padReverbEnabled = enabled
+        saveProfileEffects()
+        syncEffects()
+        updateMixerEffectUi()
+    }
+
+    private fun setPadDelayEnabled(enabled: Boolean) {
+        padDelayEnabled = enabled
+        saveProfileEffects()
+        syncEffects()
+        updateMixerEffectUi()
+    }
+
+    private fun setCurrentReverbLevel(level: Float) {
+        if (effectsTargetBus == 0) setReverbLevel(level) else setPadReverbLevel(level)
+    }
+
+    private fun setCurrentDelayLevel(level: Float) {
+        if (effectsTargetBus == 0) setDelayLevel(level) else setPadDelayLevel(level)
+    }
+
+    private fun setCurrentReverbEnabled(enabled: Boolean) {
+        if (effectsTargetBus == 0) setReverbEnabled(enabled) else setPadReverbEnabled(enabled)
+    }
+
+    private fun setCurrentDelayEnabled(enabled: Boolean) {
+        if (effectsTargetBus == 0) setDelayEnabled(enabled) else setPadDelayEnabled(enabled)
     }
 
     private fun setReverbLevel(level: Float) {
