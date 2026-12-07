@@ -93,7 +93,7 @@ class SynthPianoKeyboard(
     }
 
     private fun isNoteHighlighted(note: Int): Boolean =
-        isNoteHighlighted(note) || externalNotes.any { it.second == note }
+        (noteHolders[note] ?: 0) > 0 || externalNotes.any { it.second == note }
 
     fun releaseAll() {
         val notes = noteHolders.keys.toList()
