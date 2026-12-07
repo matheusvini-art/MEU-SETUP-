@@ -3103,8 +3103,14 @@ class MainActivity : Activity() {
                     setPadding(dp(10), dp(8), dp(8), dp(8))
                 }
                 val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val scene = userTonePresets.firstOrNull { it.name == entry.toneName }
+                val sceneDetails = scene?.let {
+                    "BPM ${it.performanceTempo} · " +
+                        (if (it.reverbEnabled) "Reverb" else "Sem reverb") + " · " +
+                        (if (it.delayEnabled) "Delay" else "Sem delay")
+                } ?: "Timbre: " + entry.toneName
                 info.addView(label((index + 1).toString() + ". " + entry.songName, 12, Color.WHITE, true))
-                info.addView(label("Timbre: " + entry.toneName, 9, muted, false))
+                info.addView(label(sceneDetails, 9, muted, false))
                 row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
                 row.addView(smkAction("↑", Color.parseColor("#39B9E8")).apply {
                     setOnClickListener {
