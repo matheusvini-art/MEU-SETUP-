@@ -1345,6 +1345,7 @@ class MainActivity : Activity() {
         tabletTrackRunning = true
         val worker = Thread {
             val block = ShortArray(512) // 256 frames, stereo PCM16
+            var noProgressWrites = 0
             while (tabletTrackRunning && !Thread.currentThread().isInterrupted) {
                 try {
                     NativeSynth.renderPcm(block)
@@ -1360,14 +1361,30 @@ class MainActivity : Activity() {
                                 failed = true
                                 break
                             }
-                            else -> Thread.yield()
+                            else -> {
+                                // WRITE_BLOCKING normalmente aguarda espaço. Se o driver
+                                // começar a devolver zero continuamente, evita um loop ativo
+                                // e aciona a mesma recuperação de rota do USB desconectado.
+                                Thread.sleep(2)
+                                if (offset == 0) {
+                                    noProgressWrites += 1
+                                    if (noProgressWrites >= 150) {
+                                        failed = true
+                                        break
+                                    }
+                                } else {
+                                    noProgressWrites = 0
+                                }
+                            }
                         }
                     }
                     if (failed) {
                         tabletTrackRunning = false
                         ui.post {
-                            if (!activityDestroyed)
-                                status("A saída de áudio do tablet foi desconectada", false)
+                            if (!activityDestroyed) {
+                                status("Saída de áudio interrompida · tentando recuperar a rota", false)
+                                scheduleTabletAudioRouteRefresh()
+                            }
                         }
                         break
                     }
@@ -1726,8 +1743,15 @@ class MainActivity : Activity() {
             outputRouteExecutor.execute {
                 var refreshed = false
                 try {
-                    stopTabletAudioTrack()
-                    refreshed = startTabletAudioTrack()
+                    var attempt = 0
+                    while (!refreshed && attempt < 3 && !activityDestroyed && ready) {
+                        stopTabletAudioTrack()
+                        refreshed = startTabletAudioTrack()
+                        if (!refreshed) {
+                            attempt += 1
+                            Thread.sleep(250L * attempt)
+                        }
+                    }
                 } catch (_: Exception) {
                     refreshed = false
                 } finally {
